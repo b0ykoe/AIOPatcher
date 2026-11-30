@@ -7,6 +7,7 @@ public sealed class AptUpdateCheckTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "aiop-apt-" + Guid.NewGuid().ToString("N"));
     private string Sources => Path.Combine(_dir, "sources.list.d");
+    private string Main => Path.Combine(_dir, "sources.list");
     private string Backup => Path.Combine(_dir, "aiopatcher-disabled");
 
     public AptUpdateCheckTests() => Directory.CreateDirectory(Sources);
@@ -122,7 +123,7 @@ public sealed class AptUpdateCheckTests : IDisposable
     }
 
     [Fact]
-    public void Classify_ThirdPartyFileFixable_DistroAndMixedFilesNot()
+    public void Classify_ThirdPartySourcesFixable_DistroNot()
     {
         File.WriteAllText(Path.Combine(Sources, "nodesource.list"), "deb [signed-by=/k.gpg] https://deb.nodesource.com/node_18.x jammy main\n");
         File.WriteAllText(Path.Combine(Sources, "mixed.list"), "deb https://gone.example.org/apt stable main\ndeb https://fine.example.org/apt stable main\n");
@@ -135,13 +136,96 @@ public sealed class AptUpdateCheckTests : IDisposable
             new("https://temp.example.org/apt stable", "Temporary failure resolving", false),
         ];
 
-        var result = AptSources.Classify(broken, Sources).ToDictionary(b => b.Source);
+        var result = AptSources.Classify(broken, Sources, Main).ToDictionary(b => b.Source);
 
         Assert.True(result["https://deb.nodesource.com/node_18.x jammy"].Fixable);
         Assert.EndsWith("nodesource.list", result["https://deb.nodesource.com/node_18.x jammy"].File);
-        Assert.False(result["https://gone.example.org/apt stable"].Fixable); // Datei enthält auch eine funktionierende Quelle
+        Assert.True(result["https://gone.example.org/apt stable"].Fixable); // nur die kaputte Zeile, die andere bleibt
         Assert.False(result["http://de.archive.ubuntu.com/ubuntu jammy"].Fixable); // Distribution: nie anfassen
         Assert.Null(result["https://temp.example.org/apt stable"].File);
+    }
+
+    [Fact]
+    public void Classify_CdromInMainList_IsFixable_DistroLinesThereNot()
+    {
+        File.WriteAllText(Main, """
+            deb [check-date=no] file:/cdrom jammy main restricted
+            deb http://de.archive.ubuntu.com/ubuntu jammy main
+            """);
+        BrokenAptSource[] broken =
+        [
+            new("file:/cdrom jammy", "File not found - /cdrom/dists/jammy/Release; no longer has a Release file", true),
+            new("http://de.archive.ubuntu.com/ubuntu jammy", "404", true),
+        ];
+
+        var result = AptSources.Classify(broken, Sources, Main).ToDictionary(b => b.Source);
+
+        Assert.True(result["file:/cdrom jammy"].Fixable);
+        Assert.Equal(Main, result["file:/cdrom jammy"].File);
+        Assert.False(result["http://de.archive.ubuntu.com/ubuntu jammy"].Fixable);
+    }
+
+    [Fact]
+    public void Classify_CdromWrittenAsMedium_MatchesTheFileMessageOfApt()
+    {
+        File.WriteAllText(Main, "deb cdrom:[Ubuntu-Server 22.04.1 LTS _Jammy Jellyfish_]/ jammy main restricted\n");
+        BrokenAptSource[] broken = [new("file:/cdrom jammy", "no longer has a Release file", true)];
+
+        var result = AptSources.Classify(broken, Sources, Main).Single();
+
+        Assert.True(result.Fixable);
+        Assert.Equal(Main, result.File);
+    }
+
+    [Fact]
+    public void DisableBroken_CommentsOutOnlyTheBrokenLine_AndKeepsABackup()
+    {
+        File.WriteAllText(Main, """
+            # Ubuntu sources
+            deb [check-date=no] file:/cdrom jammy main restricted
+            deb http://de.archive.ubuntu.com/ubuntu jammy main
+
+            """);
+        var fixable = AptSources.Classify([new("file:/cdrom jammy", "no longer has a Release file", true)], Sources, Main);
+
+        var change = Assert.Single(AptSources.DisableBroken(fixable, Sources, Backup, Main));
+
+        Assert.Null(change.MovedTo);
+        Assert.Equal(Main, change.File);
+        var text = File.ReadAllText(Main);
+        Assert.Contains("# deb [check-date=no] file:/cdrom jammy main restricted", text);
+        Assert.Contains("disabled by AIOPatcher", text);
+        // apt sieht die Zeile nicht mehr, die übrige Quelle bleibt
+        Assert.Equal([new AptSources.Entry("http://de.archive.ubuntu.com/ubuntu", "jammy")], AptSources.ParseList(text));
+        Assert.Contains("deb [check-date=no] file:/cdrom jammy main restricted", File.ReadAllText(change.Backup!)); // Sicherung unverändert
+    }
+
+    [Fact]
+    public void DisableBroken_MovesTheFileWhenEveryEntryIsBroken()
+    {
+        var file = Path.Combine(Sources, "nodesource.list");
+        File.WriteAllText(file, "deb https://deb.nodesource.com/node_18.x jammy main\ndeb-src https://deb.nodesource.com/node_18.x jammy main\n");
+        var fixable = AptSources.Classify([new("https://deb.nodesource.com/node_18.x jammy", "404", true)], Sources, Main);
+
+        var change = Assert.Single(AptSources.DisableBroken(fixable, Sources, Backup, Main));
+
+        Assert.False(File.Exists(file));
+        Assert.NotNull(change.MovedTo);
+        Assert.StartsWith(Path.Combine(Backup, "nodesource.list."), change.MovedTo);
+    }
+
+    [Fact]
+    public void CommentOut_RefusesFilesOutsideAptAndDeb822()
+    {
+        var outside = Path.Combine(_dir, "other.list");
+        File.WriteAllText(outside, "deb https://gone.example.org/apt stable main\n");
+        var deb822 = Path.Combine(Sources, "third-party.sources");
+        File.WriteAllText(deb822, "Types: deb\nURIs: https://gone.example.org/apt\nSuites: stable\nComponents: main\n");
+
+        Assert.Null(AptSources.CommentOut(outside, ["https://gone.example.org/apt stable"], Sources, Backup, Main));
+        Assert.Null(AptSources.CommentOut(deb822, ["https://gone.example.org/apt stable"], Sources, Backup, Main));
+        Assert.Contains("deb https://gone.example.org/apt stable main", File.ReadAllText(outside));
+        Assert.Contains("URIs: https://gone.example.org/apt", File.ReadAllText(deb822));
     }
 
     [Fact]

@@ -23,6 +23,16 @@ Written for users, not as a list of commits.
   a pending update is. The value comes from the local NVD database, so it costs no extra request — it stays empty
   until the first full download of that database has finished (Settings → Local CVE database).
 
+### Improved
+- **Dead package sources are switched off on their own (Linux/apt):** so far AIOPatcher could only disable a whole
+  file under `/etc/apt/sources.list.d` in which every source was dead. A single dead entry — most often the
+  installation DVD (`file:/cdrom`) that Ubuntu leaves behind in `/etc/apt/sources.list` — was shown on the host page
+  as "permanently broken, please remove it yourself". At the next patch the agent now comments out exactly that
+  entry and keeps a copy of the file in `/etc/apt/aiopatcher-disabled`, so one `cp` brings it back. The same applies
+  to a file that still holds working sources: only the dead lines go. Sources of Debian, Ubuntu and Proxmox are
+  never touched, and nothing happens unless "Disable broken package sources" is on and the host's agent allows it
+  (`allowSourceFixes`).
+
 ### Upgrade notes
 - Removing old kernels is a change to the system, so each host has to allow it as well: set `allowSystemChanges` to
   `true` in the agent's `policy.json` (`sudo aiopatcher-agent policy set allowSystemChanges true`). A host that does not

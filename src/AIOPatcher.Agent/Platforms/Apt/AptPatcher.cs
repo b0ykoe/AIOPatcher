@@ -42,13 +42,20 @@ public sealed partial class AptPatcher : IPatchPlatform
         else if (fixable.Count > 0)
         {
             var disabled = new List<string>();
-            foreach (var file in fixable.Select(b => b.File!).Distinct())
+            foreach (var change in AptSources.DisableBroken(fixable))
             {
-                if (AptSources.Disable(file) is { } moved)
+                if (change.MovedTo is { } moved)
                 {
-                    log($"[agent] Disabled broken package source {file} (moved to {moved}; to restore: mv {moved} {file}).");
-                    disabled.Add(Path.GetFileName(file));
+                    log($"[agent] Disabled broken package source file {change.File} (moved to {moved}; to restore: mv {moved} {change.File}).");
                 }
+                else
+                {
+                    var what = change.Sources.Count == 1 ? "entry" : "entries";
+                    log($"[agent] Commented out the broken {what} {string.Join(", ", change.Sources)} in {change.File} " +
+                        $"(backup: {change.Backup}; to restore: cp {change.Backup} {change.File}).");
+                }
+
+                disabled.AddRange(change.Sources);
             }
 
             if (disabled.Count > 0)
