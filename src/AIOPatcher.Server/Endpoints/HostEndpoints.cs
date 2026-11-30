@@ -86,8 +86,9 @@ public static class HostEndpoints
 
 /// <param name="UpdateHosts">Hosts, deren Agent den AIOPatcher-Server aktualisieren kann (Setup mit aiopatcher-update).</param>
     /// <param name="RunningUpdateJob">Laufender bzw. wartender Server-Update-Job.</param>
+    /// <param name="RepositoryUrl">Repository auf GitHub, für den Link an der Versionsanzeige (Patchnotes).</param>
     public sealed record ServerInfoDto(string Version, string TimeZone, DateTime NowUtc, string? LatestVersion, string? ReleaseUrl, bool UpdateAvailable,
-        IReadOnlyList<ServerUpdateHostDto>? UpdateHosts = null, Guid? RunningUpdateJob = null);
+        IReadOnlyList<ServerUpdateHostDto>? UpdateHosts = null, Guid? RunningUpdateJob = null, string? RepositoryUrl = null);
 
     public sealed record ServerUpdateHostDto(Guid Id, string Name);
 
@@ -141,7 +142,8 @@ public static class HostEndpoints
         int? ImageCheckHours = null,
         DateTime? LastScanAt = null,
         bool MappingManual = false,
-        ContainerManagementEndpoints.ManagementDto? ContainerManagement = null);
+        ContainerManagementEndpoints.ManagementDto? ContainerManagement = null,
+        ReleaseReadinessReport? Release = null);
 
     /// <summary>Modul des Agents: vorhanden, lokal (policy.json) oder im Dashboard abgeschaltet. Required = nicht abschaltbar.</summary>
     public sealed record HostModuleDto(string Id, bool Available, bool DisabledLocally, bool DisabledInDashboard, bool Required, IReadOnlyList<string> Actions);
@@ -214,7 +216,7 @@ public static class HostEndpoints
             IncludeInPlansAsync(request.HostIds ?? [], db, audit, ct));
         op.MapPut("/hosts/plan", (BulkPlanAssignmentRequest request, AppDbContext db, AuditLog audit, CancellationToken ct) =>
             AssignPlanAsync(request.HostIds ?? [], request.PlanId, request.GroupId, db, audit, ct));
-        api.MapGet("/server-info", async (ServerClock clock, ReleaseCheck releases, AppDbContext db, CancellationToken ct) =>
+        api.MapGet("/server-info", async (ServerClock clock, ReleaseCheck releases, AIOPatcherOptions options, AppDbContext db, CancellationToken ct) =>
         {
             var hosts = (await db.Hosts.AsNoTracking().Where(h => !h.IsRevoked && h.ReportedModules != null && h.ReportedModules.Contains(AgentModules.ServerUpdate))
                     .OrderBy(h => h.Name).ToListAsync(ct))
@@ -225,7 +227,7 @@ public static class HostEndpoints
                 .Where(j => j.Type == JobType.ServerUpdate && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running))
                 .Select(j => (Guid?)j.Id).FirstOrDefaultAsync(ct);
             return new ServerInfoDto(AgentDownloads.AgentVersion, clock.ZoneName, DateTime.UtcNow,
-                releases.Latest?.Version, releases.Latest?.Url, releases.UpdateAvailable, hosts, running);
+                releases.Latest?.Version, releases.Latest?.Url, releases.UpdateAvailable, hosts, running, options.RepositoryUrl);
         });
         api.MapPost("/server/update", StartServerUpdate).RequireAuthorization(UserAccounts.AdminPolicy);
         // Einstellungen → Allgemein: "Jetzt prüfen" (höchstens einmal pro Minute, sonst gilt das letzte Ergebnis)
@@ -241,6 +243,7 @@ public static class HostEndpoints
             UpdateAllAgentsNow(db, audit, downloads, features, ct, request?.HostIds));
         op.MapDelete("/hosts/{id:guid}/reboot-check", DismissRebootCheck);
         op.MapPost("/hosts/{id:guid}/containers/recheck", RecheckContainers);
+        op.MapPost("/hosts/{id:guid}/release-check", RecheckRelease);
         api.MapGet("/hosts/{id:guid}/containers/{name}/vulnerabilities", ContainerVulnerabilities);
         op.MapPost("/hosts/{id:guid}/containers/{name}/update", UpdateContainer);
         op.MapPost("/hosts/{id:guid}/containers/update-all", UpdateAllContainers);
@@ -420,13 +423,17 @@ public static class HostEndpoints
             host.AgentUpdateOutcome, host.AgentUpdateFromVersion, host.AgentUpdateToVersion, host.AgentUpdateMessage, host.AgentUpdateAt,
             status.State, status.Reason, status.NextOfferAt);
 
+        var release = features.IsOn(Feature.ReleaseReadiness)
+            ? ReleaseServerModule.Parse(await db.ReleaseReadiness.AsNoTracking().FirstOrDefaultAsync(r => r.HostId == id, ct))
+            : null;
+
         // Uptime ab Systemstart weiterzählen statt den Wert der letzten Meldung zu zeigen
         var uptime = host.BootedAt is { } booted ? DateTime.UtcNow - booted : host.Uptime;
         return Results.Ok(new HostDetailDto(summary, host.KernelVersion, uptime, host.EnrolledAt, host.CertificateExpiresAt, updates, addresses,
             host.IntegrationId, host.Integration?.Name, host.ExternalId, await ContainersAsync(db, id, ct, features), agentUpdate,
             host.ProtocolVersion, ModulesOf(host), BrokenSourcesOf(host), features.IsOn(Feature.AptSourceFixes),
             features.IsOn(Feature.RebootCheck) ? RebootCheck.Result(host) : null,
-            host.UpdateScanHours, host.ImageCheckHours, lastScanAt, host.MappingManual, ContainerManagementEndpoints.Management(host)));
+            host.UpdateScanHours, host.ImageCheckHours, lastScanAt, host.MappingManual, ContainerManagementEndpoints.Management(host), release));
     }
 
     private static List<BrokenAptSource>? BrokenSourcesOf(ManagedHost host)
@@ -868,6 +875,25 @@ public static class HostEndpoints
     }
 
     /// <summary>Container neu prüfen: Images sofort bei der Registry abfragen, Agent meldet seine Container beim nächsten Abruf.</summary>
+    /// <summary>"Jetzt prüfen" am Distro-Upgrade-Check: der Agent soll die Bereitschaft beim nächsten Abruf neu melden.</summary>
+    private static async Task<IResult> RecheckRelease(Guid id, AppDbContext db, FeatureFlags features, CancellationToken ct)
+    {
+        if (!features.IsOn(Feature.ReleaseReadiness))
+        {
+            return Results.BadRequest(new { error = L.T("Der Schalter „Upgrade-Bereitschaft“ ist aus.", "The \"Upgrade readiness\" switch is off.") });
+        }
+
+        var host = await db.Hosts.FindAsync([id], ct);
+        if (host is null)
+        {
+            return Results.NotFound();
+        }
+
+        host.ReleaseCheckRequestedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
+    }
+
     private static async Task<IResult> RecheckContainers(Guid id, AppDbContext db, IServiceProvider services, CancellationToken ct)
     {
         var host = await db.Hosts.FindAsync([id], ct);

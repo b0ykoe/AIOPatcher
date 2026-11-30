@@ -46,6 +46,7 @@ import { MappingCard } from "../components/MappingCard";
 import { CveCell } from "../components/CveCell";
 import { ContainerTable } from "../components/ContainerTable";
 import { RebootCheckAlert } from "../components/RebootCheckAlert";
+import { ReleaseReadinessCard } from "../components/ReleaseReadinessCard";
 import { NativeUpdatesButton } from "../components/NativeUpdatesButton";
 import { HostMetricsPanel } from "../components/metrics/HostMetricsPanel";
 import { SoftwareTab } from "../components/SoftwareTab";
@@ -383,6 +384,7 @@ export function HostDetailPage() {
                 </Card>
               )}
               <HostMonitoringCard row={monitoring} onChanged={() => void load()} />
+              <ReleaseReadinessCard hostId={h.id} release={host.release} onChanged={() => void load()} />
               <Card>
                 <CardTitle>{t("hostDetail.facts")}</CardTitle>
                 <Stack gap="xs">

@@ -90,6 +90,7 @@ public abstract class ServerModule
         new ComplianceServerModule(AgentModules.RemoteAccess, ModuleActions.Status),
         new ComplianceServerModule(AgentModules.Users, ModuleActions.List),
         new MonitoringServerModule(),
+        new ReleaseServerModule(),
         new AgentServerModule(renewOnly: false),
     ];
 

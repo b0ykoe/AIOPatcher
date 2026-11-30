@@ -75,7 +75,11 @@ public static class AgentModules
     /// <summary>update: den AIOPatcher-Server auf diesem Host aktualisieren (nur wo das Setup aiopatcher-update eingerichtet hat).</summary>
     public const string ServerUpdate = "serverupdate";
 
-    public static readonly string[] All = [System, Updates, Software, Docker, Services, Metrics, Firewall, RemoteAccess, Users, Agent, Monitoring, ServerUpdate];
+    /// <summary>check: Bereitschaft für das nächste Distro-Release prüfen (nur lesen, apt-Systeme).</summary>
+    public const string Release = "release";
+
+    public static readonly string[] All =
+        [System, Updates, Software, Docker, Services, Metrics, Firewall, RemoteAccess, Users, Agent, Monitoring, ServerUpdate, Release];
 
     /// <summary>Ohne diese geht nichts: nicht abschaltbar.</summary>
     public static readonly string[] Required = [System, Agent];
@@ -119,6 +123,9 @@ public static class ModuleActions
 
     /// <summary>docker.composecache: Inhalt dieser Compose-Dateien schicken (neuer Hash in der Inventur), für den sofort offenen Editor.</summary>
     public const string ComposeCache = "composecache";
+
+    /// <summary>release.check: Bereitschaft für das nächste Distro-Release prüfen (nur lesen).</summary>
+    public const string Check = "check";
 }
 
 /// <summary>docker.packages: Paketliste dieser Images lesen (je Image ein Container; docker cp, nur lesen).</summary>
@@ -303,6 +310,7 @@ public sealed record RenewAnswer(string CertificateSigningRequestPem);
 [JsonSerializable(typeof(ImagePackagesResult))]
 [JsonSerializable(typeof(RunningServices))]
 [JsonSerializable(typeof(HostMetrics))]
+[JsonSerializable(typeof(ReleaseReadinessReport))]
 [JsonSerializable(typeof(FirewallStatus))]
 [JsonSerializable(typeof(RemoteAccessList))]
 [JsonSerializable(typeof(UserList))]

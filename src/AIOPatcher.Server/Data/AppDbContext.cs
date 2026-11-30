@@ -38,6 +38,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<VulnerabilityAck> VulnerabilityAcks => Set<VulnerabilityAck>();
     public DbSet<AIOPatcher.Server.Services.FeatureToggle> FeatureToggles => Set<AIOPatcher.Server.Services.FeatureToggle>();
     public DbSet<HostCompliance> HostCompliance => Set<HostCompliance>();
+    public DbSet<HostReleaseReadiness> ReleaseReadiness => Set<HostReleaseReadiness>();
     public DbSet<AgentTaskRecord> AgentTasks => Set<AgentTaskRecord>();
     public DbSet<HostMetricSample> MetricSamples => Set<HostMetricSample>();
     public DbSet<SsoSettingsRecord> SsoSettings => Set<SsoSettingsRecord>();
@@ -419,6 +420,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasOne(x => x.Host).WithOne().HasForeignKey<HostCompliance>(x => x.HostId).OnDelete(DeleteBehavior.Cascade);
             e.Property(x => x.FirewallProduct).HasMaxLength(32);
             e.Property(x => x.AppliedFirewallHash).HasMaxLength(32);
+        });
+
+        b.Entity<HostReleaseReadiness>(e =>
+        {
+            e.HasKey(x => x.HostId);
+            e.HasOne(x => x.Host).WithOne().HasForeignKey<HostReleaseReadiness>(x => x.HostId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Codename).HasMaxLength(40);
+            e.Property(x => x.TargetName).HasMaxLength(60);
+            e.Property(x => x.Method).HasMaxLength(32);
         });
 
         b.Entity<FirewallProfile>(e =>

@@ -24,6 +24,7 @@ export type Feature =
   | "LegacyAgentProtocol"
   | "AptSourceFixes"
   | "RebootCheck"
+  | "ReleaseReadiness"
   | "AutoUpdateControl"
   | "Metrics"
   | "MonitoringClients"

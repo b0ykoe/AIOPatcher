@@ -41,6 +41,9 @@ public enum Feature
     /// <summary>Laufende Dienste/Container vor und nach Neustarts vergleichen und Fehlendes melden (nur lesen).</summary>
     RebootCheck,
 
+    /// <summary>Bereitschaft der Linux-Hosts für das nächste Distro-Release prüfen (nur lesen; upgradet nichts).</summary>
+    ReleaseReadiness,
+
     /// <summary>Eigene Update-Automatik der Hosts (unattended-upgrades, Windows Update) aus dem Dashboard an-/abschalten.</summary>
     AutoUpdateControl,
 
@@ -100,6 +103,7 @@ public sealed class FeatureFlags(AIOPatcherOptions options)
         new(Feature.LegacyAgentProtocol, true, FeatureRisk.Medium, "hosts"),
         new(Feature.AptSourceFixes, true, FeatureRisk.Low, "hosts"),
         new(Feature.RebootCheck, true, FeatureRisk.Low, "hosts"),
+        new(Feature.ReleaseReadiness, true, FeatureRisk.Low, "hosts"),
         new(Feature.AutoUpdateControl, true, FeatureRisk.Medium, "hosts"),
         new(Feature.Metrics, true, FeatureRisk.Low, "hosts"),
         new(Feature.MonitoringClients, false, FeatureRisk.High, "hosts"),

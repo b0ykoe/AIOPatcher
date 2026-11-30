@@ -69,6 +69,9 @@ public sealed class ManagedHost
     /// <summary>"Container neu prüfen" im Dashboard: Agent soll seine Container gleich wieder melden.</summary>
     public DateTime? ContainersRequestedAt { get; set; }
 
+    /// <summary>"Jetzt prüfen" am Distro-Upgrade-Check: Agent soll die Bereitschaft gleich wieder melden (release.check).</summary>
+    public DateTime? ReleaseCheckRequestedAt { get; set; }
+
     /// <summary>Laut letztem monitoring.status: policy.json erlaubt Änderungen an Monitoring-Clients (null = noch nie gemeldet).</summary>
     public bool? MonitoringChangesAllowed { get; set; }
     public DateTime? MonitoringScannedAt { get; set; }

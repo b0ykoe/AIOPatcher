@@ -736,6 +736,45 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.ToTable("MetricSamples", (string)null);
                 });
 
+            modelBuilder.Entity("AIOPatcher.Server.Data.HostReleaseReadiness", b =>
+                {
+                    b.Property<Guid>("HostId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Blockers")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CheckedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Codename")
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Json")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TargetName")
+                        .HasMaxLength(60)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("UpgradeAvailable")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Warnings")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("HostId");
+
+                    b.ToTable("ReleaseReadiness");
+                });
+
             modelBuilder.Entity("AIOPatcher.Server.Data.HostUpdateSummary", b =>
                 {
                     b.Property<Guid>("HostId")
@@ -1297,6 +1336,9 @@ namespace AIOPatcher.Server.Data.Migrations
 
                     b.Property<bool>("RebootRequired")
                         .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ReleaseCheckRequestedAt")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("ReportedModules")
                         .HasMaxLength(4000)
@@ -2998,6 +3040,17 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.HasOne("AIOPatcher.Server.Data.ManagedHost", "Host")
                         .WithMany()
                         .HasForeignKey("HostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Host");
+                });
+
+            modelBuilder.Entity("AIOPatcher.Server.Data.HostReleaseReadiness", b =>
+                {
+                    b.HasOne("AIOPatcher.Server.Data.ManagedHost", "Host")
+                        .WithOne()
+                        .HasForeignKey("AIOPatcher.Server.Data.HostReleaseReadiness", "HostId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 

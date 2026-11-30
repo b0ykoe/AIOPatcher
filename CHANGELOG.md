@@ -22,8 +22,21 @@ Written for users, not as a list of commits.
   CVSS base score of its CVEs (0–10, red from 9, orange from 7, yellow from 4), so you can see at a glance how severe
   a pending update is. The value comes from the local NVD database, so it costs no extra request — it stays empty
   until the first full download of that database has finished (Settings → Local CVE database).
+- **Distro upgrade readiness (Debian/Ubuntu):** a "Distro upgrade" card on every Linux host now shows which release
+  would come next and what still stands in the way. Once a day the agent looks at held and half-configured packages,
+  updates still pending in the running release, a pending reboot, free space in `/` and `/boot`, third-party package
+  sources that still point at the old release, services that change major version with the release (PostgreSQL,
+  MariaDB/MySQL, PHP-FPM, Samba as a domain controller) and — the classic reason a server does not come back — whether
+  GRUB still has a valid install device. Blockers mean the upgrade would fail as it stands, notes mean someone has to
+  decide first. "Check now" asks the host again right away. Ubuntu is asked with its own `do-release-upgrade -c`,
+  Debian follows the release order, and a Proxmox host is pointed at the distribution's own upgrade guide instead of
+  a release name. The check only reads: AIOPatcher never upgrades a release itself. The switch is "Check distro
+  upgrade readiness" (Settings → Features & security), on by default.
 
 ### Improved
+- **The version at the bottom of the navigation is a link now:** "AIOPatcher v0.17.3" below the menu opens the
+  matching release on GitHub, so the release notes are one click away instead of a search for the repository. With
+  the version check switched off the link goes to the repository itself.
 - **Dead package sources are switched off on their own (Linux/apt):** so far AIOPatcher could only disable a whole
   file under `/etc/apt/sources.list.d` in which every source was dead. A single dead entry — most often the
   installation DVD (`file:/cdrom`) that Ubuntu leaves behind in `/etc/apt/sources.list` — was shown on the host page

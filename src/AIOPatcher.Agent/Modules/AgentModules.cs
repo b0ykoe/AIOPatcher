@@ -403,6 +403,23 @@ public sealed class ServerUpdateModule : IAgentModule
     public static string StripAnsi(string line) => System.Text.RegularExpressions.Regex.Replace(line, @"\x1B\[[0-9;]*[A-Za-z]", "");
 }
 
+/// <summary>
+/// release.check: Bereitschaft für das nächste Distro-Release prüfen (Debian/Ubuntu). Reiner Lese-Auftrag – er
+/// aktualisiert keine Paketlisten, ändert keine Quellen und upgradet nichts; er sammelt nur Befunde für das Dashboard.
+/// </summary>
+public sealed class ReleaseModule : IAgentModule
+{
+    public string Id => AgentModules.Release;
+    public bool Available => OperatingSystem.IsLinux() && ReleaseReadinessCheck.Available;
+    public IReadOnlyList<string> Actions { get; } = [ModuleActions.Check];
+
+    public async Task<TaskOutcome> ExecuteAsync(AgentTask task, TaskContext context, CancellationToken ct)
+    {
+        var report = await ReleaseReadinessCheck.CollectAsync(context.Log, ct);
+        return Json.Ok(ReleaseReadiness.Summarize(report), report, PullJsonContext.Default.ReleaseReadinessReport);
+    }
+}
+
 /// <summary>agent.update (Self-Update) und agent.renew (Client-Zertifikat). Neustart erst nach der Antwort.</summary>
 public sealed class AgentSelfModule(SelfMaintenance maintenance, AgentState state) : IAgentModule
 {

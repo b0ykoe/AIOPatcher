@@ -392,6 +392,33 @@ export interface HostDetail {
   imageCheckHours: number | null;
   /** letzter erfolgreicher Update-Scan */
   lastScanAt: string | null;
+  /** Bereitschaft für das nächste Distro-Release (null = noch nicht geprüft, kein apt-System oder Schalter aus) */
+  release: ReleaseReadiness | null;
+}
+
+export type ReadinessSeverity = "Blocker" | "Warning" | "Info";
+
+/** Ein Befund des Upgrade-Checks. Titel kommt per i18n aus `code`, `detail` ist der Text des Agents (englisch). */
+export interface ReadinessFinding {
+  code: string;
+  severity: ReadinessSeverity;
+  detail: string | null;
+}
+
+/** Weg zum nächsten Release: Ubuntu-Werkzeug, apt (Debian), Proxmox (eigener Pfad) oder keiner bekannt. */
+export type ReleaseMethod = "do-release-upgrade" | "apt" | "proxmox" | "none";
+
+/** Ergebnis von release.check: nur gelesen, AIOPatcher upgradet selbst nichts. */
+export interface ReleaseReadiness {
+  distroId: string | null;
+  codename: string | null;
+  versionId: string | null;
+  /** Nächstes Release, wie der Host es nennt; null = keines verfügbar. */
+  targetName: string | null;
+  method: ReleaseMethod;
+  upgradeAvailable: boolean;
+  findings: ReadinessFinding[];
+  checkedAtUtc: string;
 }
 
 export type AiProvider = "anthropic" | "openai" | "compatible";
@@ -703,6 +730,8 @@ export interface ServerInfo {
   /** Hosts, deren Agent den Server aktualisieren kann (Setup mit aiopatcher-update) */
   updateHosts: { id: string; name: string }[] | null;
   runningUpdateJob: string | null;
+  /** Repository auf GitHub, für den Link an der Versionsanzeige (Patchnotes); null = keines eingetragen */
+  repositoryUrl: string | null;
 }
 
 const weekdayKeys = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
