@@ -8,6 +8,8 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-11-30
+
 ### Added
 - **Distro upgrade report, and one button that checks every Linux host:** Reports now has two tabs, and the new
   "Distro upgrade" tab lists each Linux host with the release it runs, the release that would come next, and what
