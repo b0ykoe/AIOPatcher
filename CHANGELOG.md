@@ -8,11 +8,18 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.17.3] - 2026-11-30
+
 ### Fixed
-- **CVE matching no longer stops when one source is blocked:** CISA refuses its KEV feed for some servers (HTTP 403),
-  and that single failure aborted the whole run, so no update ever got its CVEs and the Security page stayed empty at
-  0. Every source now runs on its own, and when cisa.gov refuses the download AIOPatcher falls back to CISA's official
-  mirror on GitHub. Settings → Checks says "Only reachable via the mirror" when that happens.
+- **CVE matching no longer stops when one source is blocked:** CISA refuses its KEV feed to some servers (HTTP 403),
+  and that single failure aborted the whole run — no update ever got its CVEs, the "Vulnerabilities" column stayed on
+  "…" and Security kept counting 0. Every source is now asked on its own, so a blocked one only costs its own data.
+  For KEV, AIOPatcher falls back to CISA's official mirror on GitHub when cisa.gov refuses the download, and
+  Settings → Checks then reports "Only reachable via the mirror" instead of a failure.
+
+### Upgrade notes
+- Nothing to do: the first matching run starts half a minute after the server starts, then every 15 minutes. Packages
+  listed as "new" stay without CVEs — they are not installed yet, so there is nothing to fix.
 
 ## [0.17.2] - 2026-11-25
 
