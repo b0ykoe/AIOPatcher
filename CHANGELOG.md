@@ -8,6 +8,14 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Improved
+- **A patch plan that waits for you now shows up on the start page:** a group can need your approval before it
+  starts — the templates set that for Proxmox nodes — and a run can be paused by a failed host or a maintenance
+  window that ran out. Both now appear in the "x things need you" card on the overview, with the plan and the group
+  it is stuck on. If a single plan is waiting, you can approve it right there; otherwise the card takes you to the
+  run. This is worth seeing: a waiting plan patches nothing further, and because its run stays open, the next
+  maintenance window starts nothing either.
+
 ## [0.18.0] - 2026-11-30
 
 ### Added

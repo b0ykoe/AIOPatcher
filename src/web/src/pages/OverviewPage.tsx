@@ -3,10 +3,10 @@ import { Link } from "react-router";
 import { Alert, Anchor, Badge, Button, Card, Group, Progress, SimpleGrid, Stack, Text, ThemeIcon, Title, Tooltip } from "@mantine/core";
 import {
   IconAlertTriangle, IconBug, IconCalendarCog, IconCircleCheck, IconClock, IconClockPlay, IconHandStop, IconHeartbeat, IconListCheck, IconPackage, IconPlugConnectedX, IconPlus,
-  IconRefresh, IconServer, IconShieldExclamation, IconUsersGroup, IconWand,
+  IconRefresh, IconServer, IconShieldCheck, IconShieldExclamation, IconUsersGroup, IconWand,
 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, describeJob, formatDateTime, formatRelative, formatWindowStart, type BulkJobResult, type HostSummary, type Job, type Overview, type Runbook } from "../api";
+import { api, describeJob, formatDateTime, formatRelative, formatWindowStart, type BulkJobResult, type HostSummary, type Job, type Overview, type Runbook, type RunSummary } from "../api";
 import { useCan, useShell, useSimple } from "../App";
 import { useSiteScope } from "../siteScope";
 import { useFeatures } from "../features";
@@ -14,7 +14,7 @@ import { levelColor, levelOf } from "../components/metrics/charts";
 import { AssignPlanModal } from "../components/plans/AssignPlanModal";
 import { openSetupWizard } from "../components/SetupWizard";
 import { UpdateBanner } from "../components/UpdateBanner";
-import { CardTitle, confirmAction, HostStatusLabel, JobStatusBadge, notifyError, reportBulk, StatCard } from "../components/ui";
+import { CardTitle, confirmAction, HostStatusLabel, JobStatusBadge, notifyError, notifySuccess, reportBulk, StatCard } from "../components/ui";
 import { TemplatePicker } from "./PlansPage";
 import { HypervisorCard } from "../components/plans/HypervisorCard";
 
@@ -92,7 +92,14 @@ export function OverviewPage() {
   const offline = active.filter((h) => h.status === "Offline");
   const unplanned = active.filter((h) => !h.planId && !h.planExcluded);
   const doublePatch = active.filter((h) => h.autoPatch.enabled && h.nativeAutoUpdatesEnabled);
+  // Läufe, die auf einen Menschen warten: Freigabe vor einer Gruppe oder nach einem Fehler angehalten.
+  const lastRuns = plans.map((p) => p.lastRun).filter((r): r is RunSummary => r !== null);
+  const waitingRuns = lastRuns.filter((r) => r.status === "WaitingApproval");
+  const pausedRuns = lastRuns.filter((r) => r.status === "Paused");
   const names = (list: HostSummary[]) => list.slice(0, 4).map((h) => h.name).join(", ") + (list.length > 4 ? ` +${list.length - 4}` : "");
+  const runNames = (list: RunSummary[]) =>
+    list.slice(0, 3).map((r) => (r.currentWaveName ? `${r.runbookName} → ${r.currentWaveName}` : r.runbookName)).join(", ")
+    + (list.length > 3 ? ` +${list.length - 3}` : "");
 
   const run = (ids: string[], type: "Patch" | "Reboot", title: string, message: string, danger = false) =>
     confirmAction({
@@ -109,7 +116,43 @@ export function OverviewPage() {
       },
     });
 
+  const approve = (r: RunSummary) =>
+    confirmAction({
+      title: t("simple.approveTitle", { plan: r.runbookName, wave: r.currentWaveName ?? "" }),
+      message: t("simple.approveText"),
+      confirmLabel: t("simple.approveNow"),
+      onConfirm: async () => {
+        try {
+          await api.post(`/api/runbook-runs/${r.id}/approve`);
+          notifySuccess(t("run.approved"));
+          load();
+        } catch (e) {
+          notifyError(e);
+        }
+      },
+    });
+
   const todos: Todo[] = [];
+  if (waitingRuns.length > 0) {
+    todos.push({
+      key: "approval", color: "violet", icon: <IconShieldCheck size={14} />, title: t("simple.approvalTitle", { count: waitingRuns.length }),
+      text: `${runNames(waitingRuns)}. ${t("simple.approvalText")}`,
+      action: waitingRuns.length === 1 && can.operate
+        ? <Button size="compact-xs" variant="light" color="violet" onClick={() => approve(waitingRuns[0])}>{t("simple.approveNow")}</Button>
+        : <Button size="compact-xs" component={Link} to={waitingRuns.length === 1 ? `/runs/${waitingRuns[0].id}` : "/auto-patch"} variant="light" color="violet">{t("simple.showRun")}</Button>,
+    });
+  }
+  if (pausedRuns.length > 0) {
+    todos.push({
+      key: "runPaused", color: "yellow", icon: <IconHandStop size={14} />, title: t("simple.pausedTitle", { count: pausedRuns.length }),
+      text: `${runNames(pausedRuns)}. ${pausedRuns.length === 1 && pausedRuns[0].message ? pausedRuns[0].message : t("simple.pausedText")}`,
+      action: (
+        <Button size="compact-xs" component={Link} to={pausedRuns.length === 1 ? `/runs/${pausedRuns[0].id}` : "/auto-patch"} variant="light" color="yellow">
+          {t("simple.showRun")}
+        </Button>
+      ),
+    });
+  }
   if (kev.length > 0) {
     todos.push({
       key: "kev", color: "red", icon: <IconBug size={14} />, title: t("simple.kevTitle", { count: kev.length }), text: `${t("simple.kevText")} ${names(kev)}`,
