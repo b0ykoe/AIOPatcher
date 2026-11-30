@@ -505,11 +505,21 @@ function VersionInfo() {
   );
 
   if (!info.updateAvailable || !info.latestVersion) {
+    // Die Version führt zu den Patchnotes: zur Release der laufenden Version, sonst zum Repository.
+    const url = info.releaseUrl ?? info.repositoryUrl;
+    const state = info.latestVersion ? t("update.upToDate") : t("update.unknown");
     return (
       <Group gap={6} px={6} py={2} wrap="nowrap">
         <IconCircleCheck size={14} color="var(--mantine-color-teal-5)" opacity={info.latestVersion ? 1 : 0} aria-hidden />
-        <Tooltip label={info.latestVersion ? t("update.upToDate") : t("update.unknown")} position="right">
-          {version}
+        <Tooltip label={url ? `${state} · ${t("update.openOnGithub")}` : state} position="right">
+          {url
+            ? (
+              <Anchor href={url} target="_blank" rel="noreferrer" size="xs" c="dimmed" ff="monospace" underline="hover"
+                aria-label={t("update.openOnGithub")}>
+                AIOPatcher v{info.version}
+              </Anchor>
+            )
+            : version}
         </Tooltip>
         <div style={{ flex: 1 }} />
         {refresh}

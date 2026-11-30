@@ -72,6 +72,14 @@ public sealed class AIOPatcherOptions
     public const string DefaultUpdateCheckRepository = "b0ykoe/AIOPatcher";
 
     /// <summary>
+    /// Adresse des Repositorys auf GitHub, für den Link an der Versionsanzeige (Patchnotes nachlesen).
+    /// null, wenn kein Repository eingetragen ist.
+    /// </summary>
+    public string? RepositoryUrl => string.IsNullOrWhiteSpace(UpdateCheckRepository)
+        ? null
+        : $"https://github.com/{UpdateCheckRepository.Trim().Trim('/')}";
+
+    /// <summary>
     /// Funktionen, die im Dashboard nicht eingeschaltet werden können (kommagetrennt), z. B. "AppUpdates,OpnsenseUpdates".
     /// Namen siehe Einstellungen → Funktionen &amp; Sicherheit. Schutz auch gegen einen kompromittierten Admin-Login.
     /// </summary>
