@@ -24,6 +24,7 @@ import { api, formatRelative } from "../api";
 import { useCan } from "../App";
 import { CardTitle, EmptyState, errorText, notifyError, PageHeader } from "../components/ui";
 import { VulnHostsPanel, type VulnHost } from "../components/VulnActions";
+import { epssColor, pct, severityColor } from "../severity";
 
 interface CveScore {
   version: string;
@@ -102,11 +103,6 @@ export const normalizeCveId = (input: string): string | null => {
   const m = /^(?:CVE-)?(\d{4})-(\d{4,7})$/i.exec(input.trim());
   return m ? `CVE-${m[1]}-${m[2]}` : null;
 };
-
-const severityColor = (s: string | null | undefined) =>
-  s === "CRITICAL" ? "red" : s === "HIGH" ? "orange" : s === "MEDIUM" ? "yellow" : s === "LOW" ? "teal" : "gray";
-const epssColor = (e: number | null) => (e === null ? "gray" : e >= 0.1 ? "red" : e >= 0.01 ? "orange" : "gray");
-const pct = (e: number) => `${(e * 100).toFixed(e < 0.01 ? 2 : 1)}%`;
 
 const RECENT_KEY = "aiopatcher.cveRecent";
 const readRecent = (): string[] => {

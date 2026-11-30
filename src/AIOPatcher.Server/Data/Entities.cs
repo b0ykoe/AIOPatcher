@@ -216,6 +216,9 @@ public sealed class PendingUpdate
     public string? Cves { get; set; }
     public bool IsKev { get; set; }
     public double? MaxEpss { get; set; }
+
+    /// <summary>Höchster CVSS-Basiswert der zugeordneten CVEs (0..10), aus dem NVD-Spiegel.</summary>
+    public double? MaxCvss { get; set; }
     public DateTime? CveCheckedAt { get; set; }
 }
 

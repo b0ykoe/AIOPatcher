@@ -22,7 +22,8 @@ public sealed class CveService(
     AIOPatcherOptions options,
     Notifier notifier,
     ILogger<CveService> logger,
-    FeatureFlags? features = null) : BackgroundService
+    FeatureFlags? features = null,
+    CveMirror? mirror = null) : BackgroundService
 {
     public const string HttpClientName = "cve";
 
@@ -107,6 +108,7 @@ public sealed class CveService(
             await TryAsync("OSV (container images)", () => ScanImagesAsync(db, onlyNew: true, now, ct), ct); // gerade eingelesene Images gleich abgleichen
         }
 
+        await TryAsync("CVSS (NVD mirror)", () => RefreshCvssAsync(db, ct), ct);
         await ApplyScoresAsync(db, notifier, ct);
     }
 
@@ -472,6 +474,63 @@ public sealed class CveService(
         }
     }
 
+    // --- 3b) CVSS aus dem lokalen NVD-Spiegel ---------------------------------------------------------
+
+    /// <summary>
+    /// Trägt den CVSS-Basiswert (0..10) aller bekannten CVEs aus dem NVD-Spiegel nach. Rein lokal, also keine
+    /// Abfrage nach außen; der Spiegel reicht Werte nach (NVD bewertet oft erst Tage später), deshalb jeden Durchlauf.
+    /// </summary>
+    public async Task RefreshCvssAsync(AppDbContext db, CancellationToken ct)
+    {
+        if (mirror?.Ready != true)
+        {
+            return; // Spiegel noch nicht aufgebaut oder abgeschaltet: Werte bleiben leer
+        }
+
+        var ids = (await db.PendingUpdates.Where(u => u.Cves != null && u.Cves != "").Select(u => u.Cves).ToListAsync(ct))
+            .SelectMany(CveMapping.Split)
+            .Concat(await db.HostVulnerabilities.Select(v => v.CveId).Distinct().ToListAsync(ct))
+            .Concat(await db.ImageVulnerabilities.Select(v => v.CveId).Distinct().ToListAsync(ct))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        var known = await db.CveInfos.Where(c => ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct);
+        foreach (var chunk in ids.Chunk(500))
+        {
+            Dictionary<string, CveMirror.Hit> hits;
+            try
+            {
+                hits = mirror.GetMany(chunk);
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException ex)
+            {
+                logger.LogWarning("CVE mirror not readable: {Message}", ex.Message);
+                return;
+            }
+
+            foreach (var (id, hit) in hits)
+            {
+                if (hit.Score is not { } score)
+                {
+                    continue; // zurückgezogen oder noch nicht bewertet
+                }
+
+                if (!known.TryGetValue(id, out var info))
+                {
+                    db.CveInfos.Add(known[id] = info = new CveInfo { Id = id });
+                }
+
+                info.Cvss = score;
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
     // --- 5) Lücken in installierten Paketen ohne verfügbares Update -----------------------------------
 
     /// <summary>
@@ -751,6 +810,7 @@ public sealed class CveService(
             var scored = CveMapping.Split(update.Cves).Select(id => infos.GetValueOrDefault(id)).OfType<CveInfo>().ToList();
             update.IsKev = scored.Any(c => c.IsKev);
             update.MaxEpss = scored.Max(c => c.Epss);
+            update.MaxCvss = scored.Max(c => c.Cvss);
         }
 
         // Pro Host: KEV-CVEs, die noch nicht gemeldet wurden

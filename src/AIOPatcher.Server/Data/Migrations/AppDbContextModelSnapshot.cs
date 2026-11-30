@@ -463,6 +463,9 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
+                    b.Property<double?>("Cvss")
+                        .HasColumnType("REAL");
+
                     b.Property<double?>("Epss")
                         .HasColumnType("REAL");
 
@@ -1853,6 +1856,9 @@ namespace AIOPatcher.Server.Data.Migrations
 
                     b.Property<bool>("IsSecurity")
                         .HasColumnType("INTEGER");
+
+                    b.Property<double?>("MaxCvss")
+                        .HasColumnType("REAL");
 
                     b.Property<double?>("MaxEpss")
                         .HasColumnType("REAL");

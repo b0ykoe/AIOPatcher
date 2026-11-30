@@ -1238,6 +1238,7 @@ const en: Translation = {
     kevSince: "In the CISA KEV catalog since {{date}}",
     ransomware: "Ransomware",
     epssHint: "Probability of exploitation within 30 days; higher than {{percentile}} % of all CVEs",
+    cvssHint: "CVSS base score (0–10) from NVD: how severe the vulnerability is",
     empty: "No data yet. The server matches against OSV, MSRC, KEV and EPSS every 15 minutes once agents have reported updates.",
     explain: "Sources: OSV.dev (Debian/Ubuntu advisories), Microsoft MSRC (Windows KBs), CISA KEV (actively exploited), FIRST EPSS (probability). Vulnerabilities without an update are only shown when they are in KEV or EPSS is at least 5 %.",
     kevHint: "At least one vulnerability is actively exploited according to CISA (KEV catalog). Patch soon.",

@@ -199,6 +199,8 @@ export interface UpdateItem {
   cves: string | null;
   isKev: boolean;
   maxEpss: number | null;
+  /** höchster CVSS-Basiswert der zugeordneten CVEs (0–10); null = unbekannt */
+  maxCvss: number | null;
 }
 
 /** App-eigener Update-Ablauf (Update-Rezept), vom Agent erkannt. */

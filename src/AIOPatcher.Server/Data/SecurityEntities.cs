@@ -10,6 +10,9 @@ public sealed class CveInfo
     public double? Epss { get; set; }
     public double? EpssPercentile { get; set; }
 
+    /// <summary>CVSS-Basiswert 0..10 der CVE (NVD-Spiegel, null = unbekannt oder Spiegel noch nicht da).</summary>
+    public double? Cvss { get; set; }
+
     /// <summary>Wird laut CISA aktiv ausgenutzt.</summary>
     public bool IsKev { get; set; }
     public DateTime? KevDateAdded { get; set; }

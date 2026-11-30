@@ -8,6 +8,12 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+- **The CVSS score next to KEV and EPSS:** every update and every entry on the Security page now shows the highest
+  CVSS base score of its CVEs (0–10, red from 9, orange from 7, yellow from 4), so you can see at a glance how severe
+  a pending update is. The value comes from the local NVD database, so it costs no extra request — it stays empty
+  until the first full download of that database has finished (Settings → Local CVE database).
+
 ## [0.17.3] - 2026-11-30
 
 ### Fixed

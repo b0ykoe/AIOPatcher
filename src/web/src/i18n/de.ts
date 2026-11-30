@@ -1237,6 +1237,7 @@ const de = {
     kevSince: "Im CISA-KEV-Katalog seit {{date}}",
     ransomware: "Ransomware",
     epssHint: "Wahrscheinlichkeit einer Ausnutzung in 30 Tagen; höher als bei {{percentile}} % aller CVEs",
+    cvssHint: "CVSS-Basiswert (0–10) der NVD: wie schwer die Lücke wiegt",
     empty: "Noch keine Daten. Der Server gleicht alle 15 Minuten mit OSV, MSRC, KEV und EPSS ab, sobald Agents Updates gemeldet haben.",
     explain: "Quellen: OSV.dev (Debian/Ubuntu-Sicherheitsmeldungen), Microsoft MSRC (Windows-KBs), CISA KEV (aktiv ausgenutzt), FIRST EPSS (Wahrscheinlichkeit). Lücken ohne Update werden nur angezeigt, wenn sie in KEV stehen oder EPSS mindestens 5 % beträgt.",
     kevHint: "Mindestens eine Lücke wird laut CISA aktiv ausgenutzt (KEV-Katalog). Zügig patchen.",

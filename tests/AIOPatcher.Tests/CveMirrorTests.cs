@@ -3,9 +3,13 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using AIOPatcher.Contracts;
+using AIOPatcher.Server.Data;
 using AIOPatcher.Server.Options;
+using AIOPatcher.Server.Services.Notifications;
 using AIOPatcher.Server.Services.Security;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AIOPatcher.Tests;
@@ -193,6 +197,30 @@ public sealed class CveMirrorTests : IDisposable
         _feeds.Fail = true;
         await _mirror.SyncAsync(CancellationToken.None);
         Assert.NotNull(_mirror.GetStatus().LastError);
+    }
+
+    [Fact]
+    public async Task Cvss_FromMirror_LandsOnCveInfoAndUpdate()
+    {
+        _feeds.Set("2003", Feed(Cve("CVE-2003-9999", "Hole in openssl", score: 9.1)));
+        _feeds.Set("modified", Feed());
+        await _mirror.SyncAsync(CancellationToken.None);
+
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        await db.Database.MigrateAsync();
+        var host = new ManagedHost { Site = new Site { Name = "Homelab" }, Name = "l2", Hostname = "l2", CertificateThumbprint = "a", OsFamily = OsFamily.Linux };
+        db.Hosts.Add(host);
+        db.PendingUpdates.Add(new PendingUpdate { Host = host, Name = "openssl", Cves = "CVE-2003-9999", CveCheckedAt = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        var service = new CveService(null!, null!, new AIOPatcherOptions(), new Notifier(), NullLogger<CveService>.Instance, null, _mirror);
+
+        await service.RefreshCvssAsync(db, CancellationToken.None);
+        await CveService.ApplyScoresAsync(db, new Notifier(), CancellationToken.None);
+
+        Assert.Equal(9.1, (await db.CveInfos.SingleAsync()).Cvss);
+        Assert.Equal(9.1, (await db.PendingUpdates.SingleAsync()).MaxCvss); // Badge "CVSS 9.1" in der Updateliste
     }
 
     // --- NVD-Feeds im Speicher --------------------------------------------------------------------------

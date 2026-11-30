@@ -8,6 +8,7 @@ import { api, formatDateTime } from "../api";
 import { useCan } from "../App";
 import { EmptyState, PageHeader, StatCard } from "../components/ui";
 import { AckModal, type VulnHost } from "../components/VulnActions";
+import { cvssColor, epssColor, pct } from "../severity";
 
 
 interface Vulnerability {
@@ -18,6 +19,7 @@ interface Vulnerability {
   kevDateAdded: string | null;
   epss: number | null;
   epssPercentile: number | null;
+  cvss: number | null;
   fixAvailable: boolean;
   sources: string[];
   hosts: VulnHost[];
@@ -38,8 +40,6 @@ const sourceLinks = (cve: string, sources: string[]) => {
   return links;
 };
 
-const epssColor = (e: number | null) => (e === null ? "gray" : e >= 0.1 ? "red" : e >= 0.01 ? "orange" : "gray");
-const pct = (e: number) => `${(e * 100).toFixed(e < 0.01 ? 2 : 1)}%`;
 
 export function SecurityPage() {
   const { t } = useTranslation();
@@ -137,6 +137,11 @@ export function SecurityPage() {
                       </Table.Td>
                       <Table.Td>
                         <Group gap="xs" wrap="nowrap">
+                          {v.cvss !== null && (
+                            <Tooltip label={t("security.cvssHint")}>
+                              <Badge size="sm" color={cvssColor(v.cvss)}>CVSS {v.cvss.toFixed(1)}</Badge>
+                            </Tooltip>
+                          )}
                           {v.isKev && (
                             <Tooltip label={t("security.kevSince", { date: v.kevDateAdded ? formatDateTime(v.kevDateAdded).split(",")[0] : "?" })}>
                               <Badge size="sm" color="red" variant="filled">KEV</Badge>

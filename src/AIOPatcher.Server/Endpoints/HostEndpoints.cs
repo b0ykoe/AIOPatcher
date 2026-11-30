@@ -94,7 +94,7 @@ public static class HostEndpoints
     public sealed record ServerUpdateRequest(Guid HostId);
 
     public sealed record UpdateDto(string Name, string? CurrentVersion, string? AvailableVersion, bool IsSecurity, string? Classification, DateTime FirstSeenAt, bool IsHeld,
-        string? Cves, bool IsKev, double? MaxEpss);
+        string? Cves, bool IsKev, double? MaxEpss, double? MaxCvss);
 
     /// <param name="UpdateBlocker">Warum "Aktualisieren" nicht geht: "notCompose", "portainer", "noFile", "agent" (Agent zu alt); null = geht.</param>
     /// <param name="Recipe">Update-Rezept des Compose-Projekts (z. B. mailcow update.sh): ersetzt "Aktualisieren" durch das Skript der App.</param>
@@ -395,7 +395,7 @@ public static class HostEndpoints
         var host = await db.Hosts.AsNoTracking().Include(h => h.Integration).SingleAsync(h => h.Id == id, ct);
         var updates = await db.PendingUpdates.Where(u => u.HostId == id)
             .OrderByDescending(u => u.IsSecurity).ThenBy(u => u.Name)
-            .Select(u => new UpdateDto(u.Name, u.CurrentVersion, u.AvailableVersion, u.IsSecurity, u.Classification, u.FirstSeenAt, false, u.Cves, u.IsKev, u.MaxEpss))
+            .Select(u => new UpdateDto(u.Name, u.CurrentVersion, u.AvailableVersion, u.IsSecurity, u.Classification, u.FirstSeenAt, false, u.Cves, u.IsKev, u.MaxEpss, u.MaxCvss))
             .ToListAsync(ct);
         var holds = await PatchRules.HoldsForHostAsync(db, host, DateTime.UtcNow, ct);
         if (holds.Count > 0)
