@@ -132,18 +132,18 @@ public static class CheckEndpoints
     private static async Task<List<CheckResult>> External(IHttpClientFactory httpFactory, FeatureFlags features, CancellationToken ct)
     {
         var http = httpFactory.CreateClient(CveService.HttpClientName);
-        var targets = new List<(string Key, string Url, bool Enabled)>
+        var targets = new List<(string Key, string[] Urls, bool Enabled)>
         {
-            ("osv", "https://api.osv.dev/v1/vulns/CVE-2024-3094", features.IsOn(Feature.CveLookup)),
-            ("nvd", CveMirror.FeedBaseUrl + "nvdcve-2.0-modified.meta", features.IsOn(Feature.CveLookup)),
-            ("kev", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", features.IsOn(Feature.CveLookup)),
-            ("epss", "https://api.first.org/data/v1/epss?cve=CVE-2024-3094", features.IsOn(Feature.CveLookup)),
-            ("msrc", "https://api.msrc.microsoft.com/cvrf/v3.0/updates", features.IsOn(Feature.CveLookup)),
-            ("dockerHub", "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/alpine:pull", features.IsOn(Feature.ContainerChecks)),
+            ("osv", ["https://api.osv.dev/v1/vulns/CVE-2024-3094"], features.IsOn(Feature.CveLookup)),
+            ("nvd", [CveMirror.FeedBaseUrl + "nvdcve-2.0-modified.meta"], features.IsOn(Feature.CveLookup)),
+            ("kev", CveService.KevUrls, features.IsOn(Feature.CveLookup)),
+            ("epss", ["https://api.first.org/data/v1/epss?cve=CVE-2024-3094"], features.IsOn(Feature.CveLookup)),
+            ("msrc", ["https://api.msrc.microsoft.com/cvrf/v3.0/updates"], features.IsOn(Feature.CveLookup)),
+            ("dockerHub", ["https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/alpine:pull"], features.IsOn(Feature.ContainerChecks)),
         };
 
         var results = new List<CheckResult>();
-        foreach (var (key, url, enabled) in targets)
+        foreach (var (key, urls, enabled) in targets)
         {
             if (!enabled)
             {
@@ -151,15 +151,34 @@ public static class CheckEndpoints
                 continue;
             }
 
+            // Mehrere Adressen = Quelle mit Spiegel (KEV): der Spiegel zählt als erreichbar, wird aber benannt.
             results.Add(await Measure(key, async () =>
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(15));
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-                return response.IsSuccessStatusCode
-                    ? (CheckStatus.Ok, L.T("Erreichbar.", "Reachable."))
-                    : (CheckStatus.Failed, $"HTTP {(int)response.StatusCode}");
+                (CheckStatus Status, string Message) last = (CheckStatus.Failed, "?");
+                for (var i = 0; i < urls.Length; i++)
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                    using var request = new HttpRequestMessage(HttpMethod.Get, urls[i]);
+                    try
+                    {
+                        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                        if (response.IsSuccessStatusCode)
+                        {
+                            return (CheckStatus.Ok, i == 0
+                                ? L.T("Erreichbar.", "Reachable.")
+                                : L.T("Nur über den Spiegel erreichbar.", "Only reachable via the mirror."));
+                        }
+
+                        last = (CheckStatus.Failed, $"HTTP {(int)response.StatusCode}");
+                    }
+                    catch (Exception ex) when (i < urls.Length - 1 && ex is HttpRequestException or TaskCanceledException or IOException)
+                    {
+                        last = (CheckStatus.Failed, ex is TaskCanceledException ? L.T("Zeitüberschreitung.", "Timed out.") : ex.Message);
+                    }
+                }
+
+                return last;
             }));
         }
 

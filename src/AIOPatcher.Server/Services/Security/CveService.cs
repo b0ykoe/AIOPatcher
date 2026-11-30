@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using AIOPatcher.Contracts;
 using AIOPatcher.Server.Data;
@@ -30,6 +31,13 @@ public sealed class CveService(
     private static readonly TimeSpan EpssMaxAge = TimeSpan.FromHours(24);
     private static readonly TimeSpan LookupMaxAge = TimeSpan.FromDays(3);
     private const int MaxAliasFetchesPerRun = 150;
+
+    /// <summary>CISA KEV: www.cisa.gov sperrt manche Server aus (HTTP 403), danach der offizielle Spiegel auf GitHub.</summary>
+    public static readonly string[] KevUrls =
+    [
+        "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+        "https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json",
+    ];
 
     private DateTime _kevRefreshedAt;
     private DateTime _msrcRefreshedAt;
@@ -75,39 +83,74 @@ public sealed class CveService(
     public async Task RunOnceAsync(AppDbContext db, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        if (now - _kevRefreshedAt > KevMaxAge)
+        if (now - _kevRefreshedAt > KevMaxAge && await TryAsync("CISA KEV", () => RefreshKevAsync(db, ct), ct))
         {
-            await RefreshKevAsync(db, ct);
             _kevRefreshedAt = now;
         }
 
-        if (now - _epssLoadedAt > EpssMaxAge)
+        if (now - _epssLoadedAt > EpssMaxAge && await TryAsync("EPSS table", () => LoadEpssTableAsync(ct), ct))
         {
-            await LoadEpssTableAsync(ct);
             _epssLoadedAt = now;
         }
 
-        await ResolvePendingAsync(db, now, ct);
-        await RefreshEpssAsync(db, now, ct);
+        await TryAsync("OSV/MSRC lookup", () => ResolvePendingAsync(db, now, ct), ct);
+        await TryAsync("EPSS scores", () => RefreshEpssAsync(db, now, ct), ct);
 
         if (now - _installedScannedAt > TimeSpan.FromHours(12))
         {
-            await ScanInstalledAsync(db, now, ct);
-            await ScanImagesAsync(db, onlyNew: false, now, ct);
+            await TryAsync("OSV (installed packages)", () => ScanInstalledAsync(db, now, ct), ct);
+            await TryAsync("OSV (container images)", () => ScanImagesAsync(db, onlyNew: false, now, ct), ct);
             _installedScannedAt = now;
         }
         else
         {
-            await ScanImagesAsync(db, onlyNew: true, now, ct); // gerade eingelesene Images gleich abgleichen
+            await TryAsync("OSV (container images)", () => ScanImagesAsync(db, onlyNew: true, now, ct), ct); // gerade eingelesene Images gleich abgleichen
         }
+
         await ApplyScoresAsync(db, notifier, ct);
+    }
+
+    /// <summary>
+    /// Ein Schritt des Durchlaufs. Fällt eine Quelle aus, läuft der Rest trotzdem weiter: sonst bliebe bei
+    /// gesperrtem KEV-Abruf jedes Update ohne CVEs.
+    /// </summary>
+    private async Task<bool> TryAsync(string source, Func<Task> step, CancellationToken ct)
+    {
+        try
+        {
+            await step();
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or JsonException && !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("{Source} failed, the other sources continue: {Message}", source, ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>Erste erreichbare Quelle; bei der letzten fällt der Fehler durch (der Aufrufer meldet ihn).</summary>
+    private async Task<JsonObject?> GetWithFallbackAsync(IReadOnlyList<string> urls, CancellationToken ct)
+    {
+        for (var i = 0; i < urls.Count - 1; i++)
+        {
+            try
+            {
+                return await Http.GetFromJsonAsync<JsonObject>(urls[i], ct);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException && !ct.IsCancellationRequested)
+            {
+                logger.LogWarning("{Url} not reachable ({Message}), trying the mirror", urls[i], ex.Message);
+            }
+        }
+
+        return await Http.GetFromJsonAsync<JsonObject>(urls[^1], ct);
     }
 
     // --- 1) CISA KEV ---------------------------------------------------------------------------------
 
     private async Task RefreshKevAsync(AppDbContext db, CancellationToken ct)
     {
-        var json = await Http.GetFromJsonAsync<JsonObject>("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", ct);
+        var json = await GetWithFallbackAsync(KevUrls, ct);
         var entries = (json?["vulnerabilities"] as JsonArray ?? []).OfType<JsonObject>()
             .Select(v => (Id: ((string?)v["cveID"])?.ToUpperInvariant(), Node: v))
             .Where(v => v.Id is not null)
@@ -418,21 +461,14 @@ public sealed class CveService(
     /// <summary>EPSS-Gesamttabelle (~3 MB gzip, ~400 000 CVEs), einmal täglich.</summary>
     private async Task LoadEpssTableAsync(CancellationToken ct)
     {
-        try
+        await using var stream = await Http.GetStreamAsync("https://epss.empiricalsecurity.com/epss_scores-current.csv.gz", ct);
+        await using var gzip = new System.IO.Compression.GZipStream(stream, System.IO.Compression.CompressionMode.Decompress);
+        using var reader = new StreamReader(gzip);
+        var table = CveMapping.ParseEpssCsv(reader);
+        if (table.Count > 0)
         {
-            await using var stream = await Http.GetStreamAsync("https://epss.empiricalsecurity.com/epss_scores-current.csv.gz", ct);
-            await using var gzip = new System.IO.Compression.GZipStream(stream, System.IO.Compression.CompressionMode.Decompress);
-            using var reader = new StreamReader(gzip);
-            var table = CveMapping.ParseEpssCsv(reader);
-            if (table.Count > 0)
-            {
-                _epss = table;
-                logger.LogInformation("EPSS table: {Count} CVEs", table.Count);
-            }
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException)
-        {
-            logger.LogWarning("EPSS table download failed: {Message}", ex.Message);
+            _epss = table;
+            logger.LogInformation("EPSS table: {Count} CVEs", table.Count);
         }
     }
 

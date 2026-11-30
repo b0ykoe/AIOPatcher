@@ -8,6 +8,12 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Fixed
+- **CVE matching no longer stops when one source is blocked:** CISA refuses its KEV feed for some servers (HTTP 403),
+  and that single failure aborted the whole run, so no update ever got its CVEs and the Security page stayed empty at
+  0. Every source now runs on its own, and when cisa.gov refuses the download AIOPatcher falls back to CISA's official
+  mirror on GitHub. Settings → Checks says "Only reachable via the mirror" when that happens.
+
 ## [0.17.2] - 2026-11-25
 
 ### Improved
