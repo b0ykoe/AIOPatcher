@@ -22,13 +22,15 @@ public class JobExecutorTests
         public PatchScope? LastScope { get; private set; }
         public IReadOnlyList<string>? LastHolds { get; private set; }
         public bool? LastFix { get; private set; }
+        public bool? LastRemoveKernels { get; private set; }
 
-        public Task<PatchOutcome> PatchAsync(PatchScope scope, IReadOnlyList<string> holds, bool fixBrokenSources, Action<string> log, CancellationToken ct)
+        public Task<PatchOutcome> PatchAsync(PatchScope scope, IReadOnlyList<string> holds, PatchOptions options, Action<string> log, CancellationToken ct)
         {
             PatchCalls++;
             LastScope = scope;
             LastHolds = holds;
-            LastFix = fixBrokenSources;
+            LastFix = options.FixBrokenSources;
+            LastRemoveKernels = options.RemoveOldKernels;
             return Task.FromResult(new PatchOutcome(success, success ? "3 upgraded, 0 newly installed, 0 to remove" : "apt-get exited with code 100."));
         }
 
@@ -51,6 +53,21 @@ public class JobExecutorTests
         await Run(new AgentJob(Guid.NewGuid(), JobType.Patch, PatchScope.All, false, FixBrokenSources: requested), new AgentPolicy(AllowSourceFixes: policyAllows), patcher);
 
         Assert.Equal(expected, patcher.LastFix);
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)] // policy.json allowSystemChanges: false hat Vorrang
+    [InlineData(false, true, false)] // Schalter im Dashboard aus
+    public async Task Patch_RemoveOldKernels_OnlyWhenServerAndPolicyAllow(bool requested, bool policyAllows, bool expected)
+    {
+        var patcher = new FakePatcher();
+        var result = await Run(new AgentJob(Guid.NewGuid(), JobType.Patch, PatchScope.All, false, RemoveOldKernels: requested),
+            new AgentPolicy(AllowSystemChanges: policyAllows), patcher);
+
+        Assert.Equal(expected, patcher.LastRemoveKernels);
+        // Abgelehnt wird mit Begründung, nicht stillschweigend
+        Assert.Equal(requested && !policyAllows, result.Summary.Contains("allowSystemChanges", StringComparison.Ordinal));
     }
 
     [Fact]

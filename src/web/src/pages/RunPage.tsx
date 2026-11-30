@@ -183,6 +183,11 @@ function WaveTitle({ wave }: { wave: RunWave }) {
           {tGlobal("run.rebootAllowed")}
         </Badge>
       )}
+      {wave.removeOldKernels && (
+        <Badge size="sm" color="orange">
+          {tGlobal("hostsPage.removeOldKernels")}
+        </Badge>
+      )}
       {wave.snapshotBeforePatch && (
         <Badge size="sm" color="grape">
           {tGlobal("run.snapshot")}

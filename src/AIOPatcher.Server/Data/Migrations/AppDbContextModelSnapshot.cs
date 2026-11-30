@@ -1726,6 +1726,9 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<bool>("RebootPerformed")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("RemoveOldKernels")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("RequestedBy")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -2238,6 +2241,9 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<int?>("PauseAfterMinutes")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("RemoveOldKernels")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("RequireApproval")
                         .HasColumnType("INTEGER");
 
@@ -2289,6 +2295,9 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<int?>("PauseAfterMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("RemoveOldKernels")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("RequireApproval")

@@ -19,6 +19,7 @@ public static class JobPlanner
     /// <summary>Grund für unbekannte Host-IDs (Aufrufer vergleichen darauf, gleiche Sprache innerhalb der Anfrage).</summary>
     public static string HostNotFound => L.T("Host existiert nicht.", "Host does not exist.");
 
+    /// <param name="removeOldKernels">Nur für Patch-Jobs: nach den Updates alte Kernel entfernen (Scan und Neustart ändern keine Pakete).</param>
     public static async Task<PlanResult> PlanAsync(
         AppDbContext db,
         IReadOnlyCollection<Guid> hostIds,
@@ -26,7 +27,8 @@ public static class JobPlanner
         PatchScope scope,
         bool allowReboot,
         string requestedBy,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool removeOldKernels = false)
     {
         var wanted = hostIds.ToHashSet();
 
@@ -67,6 +69,7 @@ public static class JobPlanner
                 Type = type,
                 Scope = scope,
                 AllowReboot = type == JobType.Reboot || allowReboot,
+                RemoveOldKernels = type == JobType.Patch && removeOldKernels,
                 RequestedBy = requestedBy,
             };
             db.Jobs.Add(job);

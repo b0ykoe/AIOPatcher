@@ -585,6 +585,9 @@ const de = {
     startsNextCheckin: "Jobs starten beim nächsten Check-in.",
     installConfirm: "Installieren",
     rebootAfter: "Danach neu starten, falls nötig",
+    removeOldKernels: "Alte Kernel entfernen",
+    removeOldKernelsHint: "Nur Linux (apt). Der laufende und der neueste Kernel bleiben immer.",
+    removeOldKernelsConfirm: " Alte Kernel werden entfernt.",
     scan: "Scannen",
     rebootTitle: "{{count}} Host(s) neu starten?",
     rebootText: "Angemeldete Benutzer werden getrennt.",
@@ -875,7 +878,7 @@ const de = {
     badgeHint: "Lokale Policy des Hosts weicht vom Standard ab (Details: Host → Einstellungen)",
     keys: {
       allowReboot: "Neustarts",
-      allowSystemChanges: "Firewall, SSH/RDP, Benutzer ändern",
+      allowSystemChanges: "Firewall, SSH/RDP, Benutzer ändern, alte Kernel entfernen",
       allowMonitoringChanges: "Monitoring-Clients verwalten",
       allowAutoUpdateChanges: "Update-Automatik steuern",
       allowAppUpdates: "Programm- und Container-Updates",

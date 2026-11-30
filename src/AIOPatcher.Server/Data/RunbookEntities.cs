@@ -50,6 +50,9 @@ public sealed class RunbookWave
     public PatchScope Scope { get; set; } = PatchScope.Security;
     public bool AllowReboot { get; set; }
 
+    /// <summary>Nach den Updates alte Kernelpakete entfernen (nur apt; der Host muss "allowSystemChanges" erlauben).</summary>
+    public bool RemoveOldKernels { get; set; }
+
     /// <summary>Vor dieser Welle auf Freigabe im Dashboard warten (z. B. vor dem PVE-Host).</summary>
     public bool RequireApproval { get; set; }
 
@@ -135,6 +138,7 @@ public sealed class RunbookRunWave
     public required string Name { get; set; }
     public PatchScope Scope { get; set; }
     public bool AllowReboot { get; set; }
+    public bool RemoveOldKernels { get; set; }
     public bool RequireApproval { get; set; }
     public bool Approved { get; set; }
     public bool SnapshotBeforePatch { get; set; }

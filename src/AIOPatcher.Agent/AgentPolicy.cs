@@ -23,8 +23,9 @@ public enum PatchPermission
 /// </param>
 /// <param name="DisabledModules">Module, die auf diesem Host nie laufen (z. B. "users", "firewall"); Aufträge dafür lehnt der Agent ab.</param>
 /// <param name="AllowSystemChanges">
-/// Firewall, SSH/RDP-Einstellungen und lokale Benutzer ändern lassen. Ab Werk aus: Diese Aktionen können einen Host
-/// aussperren oder übernehmen, daher muss sie jeder Host selbst freigeben (zusätzlich zu den Schaltern im Dashboard).
+/// Firewall, SSH/RDP-Einstellungen und lokale Benutzer ändern lassen sowie beim Patchen alte Kernel entfernen. Ab Werk
+/// aus: Diese Aktionen können einen Host aussperren, übernehmen oder nicht mehr starten lassen, daher muss sie jeder
+/// Host selbst freigeben (zusätzlich zu den Schaltern im Dashboard).
 /// </param>
 /// <param name="AllowSourceFixes">
 /// Dauerhaft kaputte Fremd-Paketquellen (404, Repo eingestellt) vor dem Patchen nach /etc/apt/aiopatcher-disabled

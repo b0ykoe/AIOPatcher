@@ -152,6 +152,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
                 Name = wave.Name,
                 Scope = wave.Scope,
                 AllowReboot = wave.AllowReboot,
+                RemoveOldKernels = wave.RemoveOldKernels,
                 RequireApproval = wave.RequireApproval,
                 SnapshotBeforePatch = wave.SnapshotBeforePatch,
                 RequireBackupWithinHours = wave.RequireBackupWithinHours,
@@ -408,7 +409,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         }
 
         var plan = await JobPlanner.PlanAsync(db, pending.Select(i => i.HostId!.Value).ToList(), JobType.Patch, wave.Scope, wave.AllowReboot,
-            $"runbook:{run.Runbook?.Name ?? "runbook"}", ct);
+            $"runbook:{run.Runbook?.Name ?? "runbook"}", ct, wave.RemoveOldKernels);
 
         foreach (var item in pending)
         {

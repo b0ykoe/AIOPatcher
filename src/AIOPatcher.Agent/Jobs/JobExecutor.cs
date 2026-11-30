@@ -221,8 +221,15 @@ public sealed class JobExecutor(
             log($"[agent] Held back by server rules: {string.Join(", ", holds)}");
         }
 
-        var fix = job.FixBrokenSources && policy.AllowSourceFixes;
-        var outcome = await patcher.PatchAsync(job.Scope, holds, fix, log, ct);
+        // Alte Kernel wegräumen ist ein Eingriff ins System: der Host muss es in seiner policy.json erlauben.
+        var removeKernels = job.RemoveOldKernels && policy.AllowSystemChanges;
+        if (job.RemoveOldKernels && !removeKernels)
+        {
+            log("[agent] Old kernels are not removed: the local policy forbids changes to the system (allowSystemChanges: false).");
+        }
+
+        var options = new PatchOptions(job.FixBrokenSources && policy.AllowSourceFixes, removeKernels);
+        var outcome = await patcher.PatchAsync(job.Scope, holds, options, log, ct);
         if (!outcome.Success)
         {
             return new JobExecutionResult(JobOutcome.Failed, outcome.Summary);
@@ -232,6 +239,11 @@ public sealed class JobExecutor(
         var updates = await inventory.ScanUpdatesAsync(ct);
         var info = await inventory.GetSystemInfoAsync(ct);
         var summary = outcome.Summary.TrimEnd('.') + ".";
+        if (job.RemoveOldKernels && !removeKernels)
+        {
+            summary += " Old kernels not removed: the local policy forbids changes to the system (allowSystemChanges: false).";
+        }
+
         if (updates is not null)
         {
             summary += $" Still pending afterwards: {updates.Count} ({updates.Count(u => u.IsSecurity)} security).";

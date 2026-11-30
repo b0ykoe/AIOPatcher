@@ -9,10 +9,24 @@ Written for users, not as a list of commits.
 ## [Unreleased]
 
 ### Added
+- **"Remove old kernels" when installing updates (Linux/apt):** every Linux host keeps its replaced kernels, and the
+  Security page counts their vulnerabilities even though the host can never boot them again. The install menu on a
+  host and on the host list now has a "Remove old kernels" switch, and patch plans have one per group
+  (Auto-patch → Plans). It is off by default. After the updates are installed, the agent removes the old
+  `linux-image`, `linux-headers` and `linux-modules` packages (also `proxmox-kernel`/`pve-kernel`) and writes to the
+  job log which packages went and how much space that freed. The running kernel and the newest installed one are
+  always kept, meta packages such as `linux-image-generic` are never touched, and the agent simulates the removal
+  first: if apt would touch anything but old kernels, it skips the clean-up and says so in the log. On a host whose
+  kernel comes from somewhere else (an LXC container) nothing is removed.
 - **The CVSS score next to KEV and EPSS:** every update and every entry on the Security page now shows the highest
   CVSS base score of its CVEs (0–10, red from 9, orange from 7, yellow from 4), so you can see at a glance how severe
   a pending update is. The value comes from the local NVD database, so it costs no extra request — it stays empty
   until the first full download of that database has finished (Settings → Local CVE database).
+
+### Upgrade notes
+- Removing old kernels is a change to the system, so each host has to allow it as well: set `allowSystemChanges` to
+  `true` in the agent's `policy.json` (`sudo aiopatcher-agent policy set allowSystemChanges true`). A host that does not
+  allow it installs the updates as usual and notes in the job log why the kernels stayed.
 
 ## [0.17.3] - 2026-11-30
 

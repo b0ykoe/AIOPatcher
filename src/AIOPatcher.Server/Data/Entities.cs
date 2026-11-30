@@ -243,6 +243,12 @@ public sealed class PatchJob
     public bool AllowReboot { get; set; }
     public JobStatus Status { get; set; } = JobStatus.Queued;
 
+    /// <summary>
+    /// Patch: nach den Updates alte Kernelpakete entfernen (nur apt). Der laufende und der neueste Kernel bleiben;
+    /// der Host muss es zusätzlich in seiner policy.json erlauben ("allowSystemChanges").
+    /// </summary>
+    public bool RemoveOldKernels { get; set; }
+
     /// <summary>"admin:&lt;name&gt;" oder "scheduler".</summary>
     public required string RequestedBy { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

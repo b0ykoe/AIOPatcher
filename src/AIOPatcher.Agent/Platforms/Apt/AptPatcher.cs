@@ -27,8 +27,9 @@ public sealed partial class AptPatcher : IPatchPlatform
     [GeneratedRegex(@"^\d+ upgraded, \d+ newly installed, \d+ to remove")]
     private static partial Regex SummaryLine();
 
-    public async Task<PatchOutcome> PatchAsync(PatchScope scope, IReadOnlyList<string> holds, bool fixBrokenSources, Action<string> log, CancellationToken ct)
+    public async Task<PatchOutcome> PatchAsync(PatchScope scope, IReadOnlyList<string> holds, PatchOptions options, Action<string> log, CancellationToken ct)
     {
+        var fixBrokenSources = options.FixBrokenSources;
         var (updateExit, check) = await UpdateListsAsync(log, ct);
         var note = "";
 
@@ -92,7 +93,8 @@ public sealed partial class AptPatcher : IPatchPlatform
             {
                 var none = scope == PatchScope.Security ? "No pending security updates." : "No pending updates.";
                 log($"[agent] {none}");
-                return new PatchOutcome(true, (held.Count > 0 ? $"{none} {held.Count} held back." : none) + warning);
+                var kernels = options.RemoveOldKernels ? await RemoveOldKernelsAsync(log, ct) : "";
+                return new PatchOutcome(true, (held.Count > 0 ? $"{none} {held.Count} held back." : none) + warning + kernels);
             }
 
             log($"[agent] {packages.Length} {(scope == PatchScope.Security ? "security " : "")}updates: {string.Join(", ", packages)}");
@@ -114,10 +116,82 @@ public sealed partial class AptPatcher : IPatchPlatform
             }
         }, ct);
 
-        return exit == 0
-            ? new PatchOutcome(true, (summary ?? "Updates installed.") + warning)
-            : new PatchOutcome(false, $"apt-get exited with code {exit}. See the log for details.");
+        if (exit != 0)
+        {
+            return new PatchOutcome(false, $"apt-get exited with code {exit}. See the log for details.");
+        }
+
+        // Erst nach den Updates: dann steht der neue Kernel schon installiert da und bleibt als "neuester" erhalten.
+        var removed = options.RemoveOldKernels ? await RemoveOldKernelsAsync(log, ct) : "";
+        return new PatchOutcome(true, (summary ?? "Updates installed.") + warning + removed);
     }
+
+    /// <summary>
+    /// Alte Kernel entfernen: laufender und neuester bleiben, der Rest wird gepurgt. Vorher simulieren und abbrechen,
+    /// sobald apt etwas anderes als alte Kernelpakete anfassen würde. Scheitert das, bleibt der Patch-Job erfolgreich
+    /// (die Updates sind installiert) – der Grund steht im Log und in der Zusammenfassung.
+    /// </summary>
+    private static async Task<string> RemoveOldKernelsAsync(Action<string> log, CancellationToken ct)
+    {
+        log("[agent] Removing old kernels (the running and the newest kernel are always kept).");
+        var query = await ProcessRunner.RunAsync("dpkg-query",
+            ["-W", "-f=${db:Status-Abbrev}\t${Package}\t${Installed-Size}\n"], UpdateTimeout, ct);
+        if (!query.Success)
+        {
+            return Skip("the installed packages could not be listed (dpkg-query).");
+        }
+
+        var running = ReadRunningKernel();
+        var plan = AptKernelCleanup.Plan(AptKernelCleanup.ParseInstalled(query.StandardOutput), running);
+        if (plan.Reason is { } reason)
+        {
+            return Skip(reason);
+        }
+
+        if (plan.Remove.Count == 0)
+        {
+            log($"[agent] No old kernels to remove (installed: {string.Join(", ", plan.KeptAbis)}).");
+            return " No old kernels to remove.";
+        }
+
+        var packages = plan.Remove.Select(p => p.Name).ToArray();
+        log($"[agent] Running kernel {running}, keeping {string.Join(" and ", plan.KeptAbis)}; " +
+            $"removing {plan.RemovedAbis.Count} old kernel(s): {string.Join(", ", plan.RemovedAbis)}.");
+        log($"[agent] {packages.Length} package(s): {string.Join(", ", packages)}");
+
+        var simulation = await ProcessRunner.RunAsync("apt-get", ["-s", "-o", "Debug::NoLocking=1", "purge", .. packages], UpdateTimeout, ct);
+        if (!simulation.Success)
+        {
+            return Skip($"the simulation failed (apt-get -s purge, exit {simulation.ExitCode}).");
+        }
+
+        if (AptKernelCleanup.CheckSimulation(plan, simulation.StandardOutput) is { } conflict)
+        {
+            return Skip(conflict);
+        }
+
+        string[] args = [.. NonInteractive, "purge", .. packages];
+        log($"$ apt-get {string.Join(' ', args)}");
+        var exit = await RunPrivilegedAsync("apt-get", args, UpgradeTimeout, log, ct);
+        if (exit != 0)
+        {
+            return Skip($"apt-get purge exited with code {exit}.");
+        }
+
+        var freed = AptKernelCleanup.FormatSize(plan.FreedKb);
+        log($"[agent] {packages.Length} old kernel package(s) removed, {freed} freed.");
+        return $" Removed {plan.RemovedAbis.Count} old kernel(s), {packages.Length} package(s), {freed} freed.";
+
+        string Skip(string why)
+        {
+            log($"[agent] Old kernels not removed: {why}");
+            return $" Old kernels not removed: {why}";
+        }
+    }
+
+    /// <summary>Laufender Kernel wie "uname -r" (dieselbe Quelle wie die Inventur).</summary>
+    private static string? ReadRunningKernel() =>
+        File.Exists("/proc/sys/kernel/osrelease") ? File.ReadLines("/proc/sys/kernel/osrelease").FirstOrDefault()?.Trim() : null;
 
     private static async Task<(int Exit, AptUpdateCheck.Result Check)> UpdateListsAsync(Action<string> log, CancellationToken ct)
     {

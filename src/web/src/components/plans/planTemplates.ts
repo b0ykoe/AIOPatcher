@@ -7,6 +7,7 @@ export interface GroupDraft {
   name: string;
   scope: PatchScope;
   allowReboot: boolean;
+  removeOldKernels: boolean;
   requireApproval: boolean;
   snapshotBeforePatch: boolean;
   requireBackupWithinHours: number | null;
@@ -38,7 +39,7 @@ export const newKey = () => `g${Date.now()}${counter++}`;
 
 export function emptyGroup(name: string, overrides: Partial<GroupDraft> = {}): GroupDraft {
   return {
-    key: newKey(), name, scope: "Security", allowReboot: false, requireApproval: false, snapshotBeforePatch: false,
+    key: newKey(), name, scope: "Security", allowReboot: false, removeOldKernels: false, requireApproval: false, snapshotBeforePatch: false,
     requireBackupWithinHours: null, pauseAfterMinutes: null, hostIds: [], memberTags: "", memberSiteId: null, includeOthers: false, ...overrides,
   };
 }
@@ -114,7 +115,7 @@ export function draftToRequest(draft: PlanDraft) {
     scheduleEnabled: draft.scheduleEnabled, scheduleDays: draft.scheduleDays, scheduleStart: draft.scheduleStart,
     scheduleDurationMinutes: draft.scheduleDurationMinutes,
     waves: draft.groups.map((g) => ({
-      name: g.name, scope: g.scope, allowReboot: g.allowReboot, requireApproval: g.requireApproval, hostIds: g.hostIds,
+      name: g.name, scope: g.scope, allowReboot: g.allowReboot, removeOldKernels: g.removeOldKernels, requireApproval: g.requireApproval, hostIds: g.hostIds,
       snapshotBeforePatch: g.snapshotBeforePatch, requireBackupWithinHours: g.requireBackupWithinHours, pauseAfterMinutes: g.pauseAfterMinutes,
       memberTags: g.memberTags || null, memberSiteId: g.memberSiteId, includeOthers: g.includeOthers,
     })),

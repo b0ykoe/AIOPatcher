@@ -214,7 +214,11 @@ public sealed record UpdateScanResult(IReadOnlyList<AvailableUpdate> Updates, IR
 public sealed record BrokenAptSource(string Source, string Reason, bool Permanent, string? File = null, bool Fixable = false);
 
 /// <param name="FixBrokenSources">Dauerhaft kaputte Fremdquellen vor dem Patchen deaktivieren (Schalter im Dashboard; policy.json "allowSourceFixes").</param>
-public sealed record InstallRequest(PatchScope Scope, bool AllowReboot, IReadOnlyList<string>? Holds = null, bool FixBrokenSources = false);
+/// <param name="RemoveOldKernels">
+/// Nach den Updates alte Kernelpakete entfernen (Schalter am Job; policy.json "allowSystemChanges"). Der laufende und
+/// der neueste Kernel bleiben immer.
+/// </param>
+public sealed record InstallRequest(PatchScope Scope, bool AllowReboot, IReadOnlyList<string>? Holds = null, bool FixBrokenSources = false, bool RemoveOldKernels = false);
 
 public sealed record AppUpdateRequest(IReadOnlyList<string> Packages);
 

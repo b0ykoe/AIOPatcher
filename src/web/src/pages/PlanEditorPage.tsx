@@ -53,7 +53,7 @@ export function PlanEditorPage() {
             scheduleEnabled: rb.schedule.enabled, scheduleDays: rb.schedule.days, scheduleStart: rb.schedule.start.slice(0, 5),
             scheduleDurationMinutes: rb.schedule.durationMinutes,
             groups: rb.waves.map((w) => emptyGroup(w.name, {
-              scope: w.scope, allowReboot: w.allowReboot, requireApproval: w.requireApproval, snapshotBeforePatch: w.snapshotBeforePatch,
+              scope: w.scope, allowReboot: w.allowReboot, removeOldKernels: w.removeOldKernels, requireApproval: w.requireApproval, snapshotBeforePatch: w.snapshotBeforePatch,
               requireBackupWithinHours: w.requireBackupWithinHours, pauseAfterMinutes: w.pauseAfterMinutes, hostIds: w.hosts.map((x) => x.id),
               memberTags: w.memberTags ?? "", memberSiteId: w.memberSiteId, includeOthers: w.includeOthers,
             })),
@@ -264,6 +264,8 @@ export function PlanEditorPage() {
                     <SegmentedControl size="xs" value={g.scope} onChange={(v) => update(g.key, { scope: v as PatchScope })}
                       data={[{ value: "Security", label: t("hostDetail.onlySecurity") }, { value: "All", label: t("jobType.all") }]} />
                     <Switch label={t("runbookEditor.allowReboot")} checked={g.allowReboot} onChange={(e) => update(g.key, { allowReboot: e.currentTarget.checked })} />
+                    <Switch label={t("hostsPage.removeOldKernels")} description={t("hostsPage.removeOldKernelsHint")}
+                      checked={g.removeOldKernels} onChange={(e) => update(g.key, { removeOldKernels: e.currentTarget.checked })} />
                     <Switch label={t("plans.approval")} description={t("plans.approvalHint")} checked={g.requireApproval} onChange={(e) => update(g.key, { requireApproval: e.currentTarget.checked })} />
                     <Switch label={t("runbookEditor.snapshot")} description={t("runbookEditor.snapshotHint")} checked={g.snapshotBeforePatch} onChange={(e) => update(g.key, { snapshotBeforePatch: e.currentTarget.checked })} />
                     <Group gap="sm" align="center">

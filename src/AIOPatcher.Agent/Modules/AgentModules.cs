@@ -80,7 +80,7 @@ public sealed class UpdatesModule(JobExecutor executor) : IAgentModule
             ModuleActions.Scan => new AgentJob(task.TaskId, JobType.Scan, PatchScope.Security, false),
             ModuleActions.Reboot => new AgentJob(task.TaskId, JobType.Reboot, PatchScope.Security, true),
             _ => PullJsonContext.FromElement(task.Payload, PullJsonContext.Default.InstallRequest) is { } install
-                ? new AgentJob(task.TaskId, JobType.Patch, install.Scope, install.AllowReboot, install.Holds, FixBrokenSources: install.FixBrokenSources)
+                ? new AgentJob(task.TaskId, JobType.Patch, install.Scope, install.AllowReboot, install.Holds, FixBrokenSources: install.FixBrokenSources, RemoveOldKernels: install.RemoveOldKernels)
                 : null,
         };
 

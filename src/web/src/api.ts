@@ -783,6 +783,8 @@ export interface RunbookWave {
   includeOthers: boolean;
   /** Effektive Mitglieder jetzt (ausgewählt, per Regel, alle übrigen) */
   members: WaveMember[];
+  /** Nach den Updates alte Kernel entfernen (nur apt) */
+  removeOldKernels: boolean;
 }
 
 export type PlanVia = "Host" | "Rule" | "Others";
@@ -855,6 +857,7 @@ export interface RunWave {
   items: RunItem[];
   snapshotBeforePatch: boolean;
   requireBackupWithinHours: number | null;
+  removeOldKernels: boolean;
 }
 
 export interface RunDetail {

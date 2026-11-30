@@ -16,7 +16,7 @@ public static class RunbookEndpoints
     /// <summary>Hosts = ausgewählte; Members = effektiv (ausgewählt, per Regel, "alle übrigen"), so wie ein Lauf sie jetzt nähme.</summary>
     public sealed record RunbookWaveDto(Guid Id, int Order, string Name, PatchScope Scope, bool AllowReboot, bool RequireApproval, IReadOnlyList<WaveHostDto> Hosts,
         bool SnapshotBeforePatch, int? RequireBackupWithinHours, int? PauseAfterMinutes = null, string? MemberTags = null, Guid? MemberSiteId = null,
-        bool IncludeOthers = false, IReadOnlyList<WaveMemberDto>? Members = null);
+        bool IncludeOthers = false, IReadOnlyList<WaveMemberDto>? Members = null, bool RemoveOldKernels = false);
 
     public sealed record WaveMemberDto(Guid Id, string Name, string SiteName, PlanVia Via);
 
@@ -52,13 +52,13 @@ public static class RunbookEndpoints
     public sealed record RunItemDto(long Id, Guid? HostId, string HostName, RunItemStatus Status, Guid? JobId, string? Message, DateTime? StartedAt, DateTime? FinishedAt);
 
     public sealed record RunWaveDto(int Order, string Name, PatchScope Scope, bool AllowReboot, bool RequireApproval, bool Approved, IReadOnlyList<RunItemDto> Items,
-        bool SnapshotBeforePatch, int? RequireBackupWithinHours, int? PauseAfterMinutes = null);
+        bool SnapshotBeforePatch, int? RequireBackupWithinHours, int? PauseAfterMinutes = null, bool RemoveOldKernels = false);
 
     public sealed record RunDetailDto(RunSummaryDto Run, IReadOnlyList<RunWaveDto> Waves);
 
     public sealed record WaveRequest(string Name, PatchScope Scope, bool AllowReboot, bool RequireApproval, List<Guid> HostIds,
         bool SnapshotBeforePatch = false, int? RequireBackupWithinHours = null, int? PauseAfterMinutes = null, string? MemberTags = null,
-        Guid? MemberSiteId = null, bool IncludeOthers = false);
+        Guid? MemberSiteId = null, bool IncludeOthers = false, bool RemoveOldKernels = false);
 
     public sealed record RunbookRequest(
         string Name,
@@ -288,6 +288,7 @@ public static class RunbookEndpoints
             Name = w.Name.Trim(),
             Scope = w.Scope,
             AllowReboot = w.AllowReboot,
+            RemoveOldKernels = w.RemoveOldKernels,
             RequireApproval = w.RequireApproval,
             SnapshotBeforePatch = w.SnapshotBeforePatch,
             RequireBackupWithinHours = w.RequireBackupWithinHours,
@@ -326,7 +327,8 @@ public static class RunbookEndpoints
                 w.SnapshotBeforePatch, w.RequireBackupWithinHours, w.PauseAfterMinutes, w.MemberTags, w.MemberSiteId, w.IncludeOthers,
                 byGroup[w.Id].Where(m => members.Hosts.ContainsKey(m.Key))
                     .Select(m => new WaveMemberDto(m.Key, members.Hosts[m.Key].Name, members.Hosts[m.Key].Site, m.Value.Via))
-                    .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToList())).ToList(),
+                    .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToList(),
+                w.RemoveOldKernels)).ToList(),
             lastRun);
     }
 
@@ -406,7 +408,7 @@ public static class RunbookEndpoints
             w.Order, w.Name, w.Scope, w.AllowReboot, w.RequireApproval, w.Approved,
             run.Items.Where(i => i.WaveOrder == w.Order).OrderBy(i => i.HostName, StringComparer.OrdinalIgnoreCase)
                 .Select(i => new RunItemDto(i.Id, i.HostId, i.HostName, i.Status, i.JobId, i.Message, i.StartedAt, i.FinishedAt)).ToList(),
-            w.SnapshotBeforePatch, w.RequireBackupWithinHours, w.PauseAfterMinutes)).ToList();
+            w.SnapshotBeforePatch, w.RequireBackupWithinHours, w.PauseAfterMinutes, w.RemoveOldKernels)).ToList();
 
         return Results.Ok(new RunDetailDto(summary, waves));
     }

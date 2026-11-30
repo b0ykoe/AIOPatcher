@@ -191,8 +191,9 @@ public sealed record ComposeInfo(string Project, string Service, string? Working
 
 /// <param name="Holds">Muster zurückgehaltener Updates (siehe <see cref="HoldPatterns"/>). Ältere Server senden nichts.</param>
 /// <param name="Packages">AppUpdate: winget-IDs der zu aktualisierenden Programme.</param>
+/// <param name="RemoveOldKernels">Nach den Updates alte Kernelpakete entfernen (nur apt; policy.json "allowSystemChanges").</param>
 public sealed record AgentJob(Guid JobId, JobType Type, PatchScope Scope, bool AllowReboot, IReadOnlyList<string>? Holds = null, IReadOnlyList<string>? Packages = null,
-    SystemChange? Change = null, bool FixBrokenSources = false);
+    SystemChange? Change = null, bool FixBrokenSources = false, bool RemoveOldKernels = false);
 
 /// <param name="Update">Neuere, signierte Agent-Version verfügbar.</param>
 /// <param name="RenewCertificate">Client-Zertifikat läuft bald ab: neues per /agent/renew anfordern.</param>

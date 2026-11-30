@@ -219,7 +219,7 @@ public sealed class ComplianceBaselineTests
 
     private sealed class NoPatcher : IPatchPlatform
     {
-        public Task<PatchOutcome> PatchAsync(PatchScope scope, IReadOnlyList<string> holds, bool fixBrokenSources, Action<string> log, CancellationToken ct) =>
+        public Task<PatchOutcome> PatchAsync(PatchScope scope, IReadOnlyList<string> holds, PatchOptions options, Action<string> log, CancellationToken ct) =>
             throw new NotSupportedException();
 
         public Task<bool> RequestRebootAsync(Action<string> log, CancellationToken ct) => throw new NotSupportedException();

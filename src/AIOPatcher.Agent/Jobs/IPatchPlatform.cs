@@ -4,12 +4,16 @@ namespace AIOPatcher.Agent.Jobs;
 
 public sealed record PatchOutcome(bool Success, string Summary);
 
+/// <summary>Zusätzliche Schalter am Patch-Auftrag; jeder ist bereits gegen die lokale Policy geprüft.</summary>
+/// <param name="FixBrokenSources">Dauerhaft kaputte Fremd-Paketquellen vorher deaktivieren (nur apt).</param>
+/// <param name="RemoveOldKernels">Nach den Updates alte Kernelpakete entfernen (nur apt).</param>
+public sealed record PatchOptions(bool FixBrokenSources = false, bool RemoveOldKernels = false);
+
 /// <summary>Plattformspezifisches Installieren von Updates und Auslösen eines Neustarts.</summary>
 public interface IPatchPlatform
 {
     /// <param name="holds">Muster zurückgehaltener Updates; diese werden nicht installiert.</param>
-    /// <param name="fixBrokenSources">Dauerhaft kaputte Fremd-Paketquellen vorher deaktivieren (nur apt).</param>
-    Task<PatchOutcome> PatchAsync(PatchScope scope, IReadOnlyList<string> holds, bool fixBrokenSources, Action<string> log, CancellationToken ct);
+    Task<PatchOutcome> PatchAsync(PatchScope scope, IReadOnlyList<string> holds, PatchOptions options, Action<string> log, CancellationToken ct);
 
     /// <summary>Löst einen Neustart mit kurzer Verzögerung aus. true = Neustart ist eingeplant.</summary>
     Task<bool> RequestRebootAsync(Action<string> log, CancellationToken ct);

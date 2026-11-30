@@ -586,6 +586,9 @@ const en: Translation = {
     startsNextCheckin: "Jobs start at the next check-in.",
     installConfirm: "Install",
     rebootAfter: "Reboot afterwards if required",
+    removeOldKernels: "Remove old kernels",
+    removeOldKernelsHint: "Linux only (apt). The running and the newest kernel are always kept.",
+    removeOldKernelsConfirm: " Old kernels will be removed.",
     scan: "Scan",
     rebootTitle: "Reboot {{count}} host(s)?",
     rebootText: "Signed-in users will be disconnected.",
@@ -876,7 +879,7 @@ const en: Translation = {
     badgeHint: "The host's local policy differs from the default (details: Host → Settings)",
     keys: {
       allowReboot: "Reboots",
-      allowSystemChanges: "Change firewall, SSH/RDP, users",
+      allowSystemChanges: "Change firewall, SSH/RDP, users, remove old kernels",
       allowMonitoringChanges: "Manage monitoring clients",
       allowAutoUpdateChanges: "Control automatic updates",
       allowAppUpdates: "Program and container updates",

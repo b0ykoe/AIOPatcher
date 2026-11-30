@@ -359,7 +359,7 @@ public static class AgentEndpoints
         var holds = next.Type == JobType.Patch ? await PatchRules.HoldsForHostAsync(db, host, now, ct) : null;
         var packages = next.Type == JobType.AppUpdate ? next.Packages?.Split(',', StringSplitOptions.RemoveEmptyEntries) : null;
         var change = next.Type == JobType.SystemChange ? ComplianceEndpoints.TakeChange(next, secrets) : null;
-        return new AgentJob(next.Id, next.Type, next.Scope, next.AllowReboot, holds is { Count: > 0 } ? holds : null, packages, change);
+        return new AgentJob(next.Id, next.Type, next.Scope, next.AllowReboot, holds is { Count: > 0 } ? holds : null, packages, change, RemoveOldKernels: next.RemoveOldKernels);
     }
 
     /// <summary>Nächsten Job wählen (Durchsetzung der Schalter, Notaus, Wartungsfenster) und auf Running setzen. Für Check-in (v1) und Pull (v2).</summary>

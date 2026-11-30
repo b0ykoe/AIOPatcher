@@ -66,6 +66,7 @@ export function HostDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [updateFilter, setUpdateFilter] = useState("all");
   const [allowReboot, setAllowReboot] = useState(false);
+  const [removeOldKernels, setRemoveOldKernels] = useState(false);
   const [holdFor, setHoldFor] = useState<{ pattern: string; hostId: string } | undefined>(undefined);
   const [changelogFor, setChangelogFor] = useState<string | null>(null);
   const [knownTags, setKnownTags] = useState<string[]>([]);
@@ -106,7 +107,7 @@ export function HostDetailPage() {
 
   const startJob = async (type: JobType, scope: PatchScope = "Security") => {
     try {
-      const job = await api.post<Job>(`/api/hosts/${h.id}/jobs`, { type, scope, allowReboot: type === "Reboot" || allowReboot });
+      const job = await api.post<Job>(`/api/hosts/${h.id}/jobs`, { type, scope, allowReboot: type === "Reboot" || allowReboot, removeOldKernels });
       notifySuccess(t("hostDetail.jobQueued"), t("hostDetail.jobQueuedText"));
       navigate(`/jobs/${job.id}`);
     } catch (e) {
@@ -291,7 +292,7 @@ export function HostDetailPage() {
           <HostMonitoringStrip row={monitoring} />
         </>}
         actions={can.operate && <>
-          {isOn("PatchJobs") && <Menu position="bottom-end" width={270} closeOnItemClick>
+          {isOn("PatchJobs") && <Menu position="bottom-end" width={300} closeOnItemClick>
             <Menu.Target>
               <Button variant="gradient" className="gradient-button" rightSection={<IconChevronDown size={16} />} disabled={!canRun} leftSection={<IconShieldCheck size={16} />}>
                 {t("hostsPage.install")}
@@ -300,10 +301,14 @@ export function HostDetailPage() {
             <Menu.Dropdown>
               <Menu.Item onClick={() => void startJob("Patch", "Security")} leftSection={<IconShieldCheck size={16} />}>{t("autoPatch.securityOnly")}</Menu.Item>
               <Menu.Item onClick={() => void startJob("Patch", "All")} leftSection={<IconPackage size={16} />}>{t("jobType.all")}</Menu.Item>
-              {isOn("Reboots") && <>
-                <Menu.Divider />
+              <Menu.Divider />
+              {isOn("Reboots") && (
                 <Menu.Label><Switch size="xs" label={t("hostsPage.rebootAfter")} checked={allowReboot} onChange={(e) => setAllowReboot(e.currentTarget.checked)} /></Menu.Label>
-              </>}
+              )}
+              <Menu.Label>
+                <Switch size="xs" label={t("hostsPage.removeOldKernels")} description={t("hostsPage.removeOldKernelsHint")}
+                  checked={removeOldKernels} onChange={(e) => setRemoveOldKernels(e.currentTarget.checked)} />
+              </Menu.Label>
             </Menu.Dropdown>
           </Menu>}
           <Button variant="light" leftSection={<IconScan size={16} />} disabled={!canRun} onClick={() => void startJob("Scan")}>{t("hostsPage.scan")}</Button>

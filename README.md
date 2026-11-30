@@ -406,6 +406,25 @@ makes `apt-get update` end with an error. AIOPatcher handles this as follows:
   entries are broken; never sources from Debian, Ubuntu or Proxmox. To undo: `mv` the backup (listed in the job log).
   To turn off: the *Disable broken package sources* switch, or per host `aiopatcher-agent policy set allowSourceFixes false`.
 
+## Remove old kernels (apt)
+
+Every kernel update leaves the replaced kernel installed. It is never booted again, but it stays in the inventory, so
+the Security page keeps counting its vulnerabilities and `/boot` slowly fills up. *Remove old kernels* cleans this up
+as part of a patch job:
+
+- **Where:** the *Install updates* menu on a host page and on the host list, and per group in a patch plan
+  (*Auto-patch → Plans*). Off by default — it is a change to the system, so it only runs when you ask for it.
+- **In addition**, every host must allow it itself: `sudo aiopatcher-agent policy set allowSystemChanges true`.
+  Without it the updates are installed as usual and the job log says why the kernels stayed.
+- **What is removed:** after the updates, the `linux-image`, `linux-headers`, `linux-modules`, `linux-tools` and
+  `linux-buildinfo` packages of the old versions, as well as `proxmox-kernel`/`proxmox-headers` and
+  `pve-kernel`/`pve-headers`. The running kernel (`uname -r`) and the newest installed one always stay, and meta
+  packages such as `linux-image-generic` or `proxmox-kernel-6.8` are never touched.
+- **Safety net:** the agent does not run `apt-get autoremove`; it picks the packages itself and simulates the removal
+  first. If apt would take anything else with it, or install something, nothing is removed and the reason is in the
+  job log. On a host that uses someone else's kernel (an LXC container) nothing is removed either.
+- **In the log:** which kernels and packages went, and how much space that freed.
+
 ## Utilization (CPU, RAM, storage)
 
 The *Utilization* page and the *Utilization* tab on every host page:
@@ -839,7 +858,8 @@ dashboard shows it under Host → Settings → **Local policy** and marks deviat
 e.g. on the Proxmox host itself or the OPNsense VM. `"allowSelfUpdate": false` prevents the agent from installing
 signed updates itself. `"trustServerUpdates": false` only allows updates with a release signature
 (see [Agent updates](#agent-updates)). `"allowSystemChanges": true` allows changes to the firewall, SSH/RDP and
-users (see [Compliance](#compliance-firewall-sshrdp-users), off by default). `"allowSourceFixes": false` prevents the agent from disabling broken package sources (see [Broken package sources](#broken-package-sources-apt)). `"allowAutoUpdateChanges": false` prevents the dashboard from turning unattended-upgrades or Windows Update off or on (see [Auto-patch](#auto-patch)). `"allowMonitoringChanges": true` allows installing, reconfiguring and uninstalling Wazuh and Checkmk clients (see [Monitoring clients](#monitoring-clients-wazuh-checkmk), off by default). `"allowAppUpdates": false` forbids program updates via winget and container updates on this host
+users (see [Compliance](#compliance-firewall-sshrdp-users), off by default) and removing old kernels while patching
+(see [Remove old kernels](#remove-old-kernels-apt)). `"allowSourceFixes": false` prevents the agent from disabling broken package sources (see [Broken package sources](#broken-package-sources-apt)). `"allowAutoUpdateChanges": false` prevents the dashboard from turning unattended-upgrades or Windows Update off or on (see [Auto-patch](#auto-patch)). `"allowMonitoringChanges": true` allows installing, reconfiguring and uninstalling Wazuh and Checkmk clients (see [Monitoring clients](#monitoring-clients-wazuh-checkmk), off by default). `"allowAppUpdates": false` forbids program updates via winget and container updates on this host
 (both also need `allowPatch: All`). `"allowUpdateRecipes": true` allows app update scripts such as mailcow's
 `update.sh` (see [Container update recipes](#container-update-recipes-mailcow--co), off by default). The policy applies in addition to the switches in the dashboard: only what both
 allow is executed.

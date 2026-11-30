@@ -8,7 +8,7 @@ namespace AIOPatcher.Server.Endpoints;
 
 public static class JobEndpoints
 {
-    public sealed record CreateJobRequest(JobType Type, PatchScope Scope = PatchScope.Security, bool AllowReboot = false);
+    public sealed record CreateJobRequest(JobType Type, PatchScope Scope = PatchScope.Security, bool AllowReboot = false, bool RemoveOldKernels = false);
 
     public sealed record JobDto(
         Guid Id,
@@ -67,7 +67,7 @@ public static class JobEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["type"] = [L.T("Programm-Updates über /app-updates starten.", "Start program updates via /app-updates.")] });
         }
 
-        var plan = await JobPlanner.PlanAsync(db, [hostId], request.Type, request.Scope, request.AllowReboot, $"admin:{user.Identity!.Name}", ct);
+        var plan = await JobPlanner.PlanAsync(db, [hostId], request.Type, request.Scope, request.AllowReboot, $"admin:{user.Identity!.Name}", ct, request.RemoveOldKernels);
         if (plan.Skipped.Count > 0)
         {
             var skip = plan.Skipped[0];
@@ -77,13 +77,13 @@ public static class JobEndpoints
         }
 
         var job = plan.Created[0];
-        audit.Add("job.created", $"{job.Type} ({job.Scope}, reboot {(job.AllowReboot ? "allowed" : "no")}) for {job.Host!.Name}",siteId: job.Host.SiteId, hostId: job.HostId);
+        audit.Add("job.created", $"{job.Type} ({job.Scope}, reboot {(job.AllowReboot ? "allowed" : "no")}{(job.RemoveOldKernels ? ", remove old kernels" : "")}) for {job.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
         await db.SaveChangesAsync(ct);
 
         return Results.Created($"/api/jobs/{job.Id}", await Project(db.Jobs.Where(j => j.Id == job.Id)).SingleAsync(ct));
     }
 
-    public sealed record BulkJobRequest(Guid[] HostIds, JobType Type, PatchScope Scope = PatchScope.Security, bool AllowReboot = false);
+    public sealed record BulkJobRequest(Guid[] HostIds, JobType Type, PatchScope Scope = PatchScope.Security, bool AllowReboot = false, bool RemoveOldKernels = false);
 
     public sealed record BulkJobResult(int Created, IReadOnlyList<JobPlanner.Skip> Skipped);
 
@@ -104,10 +104,10 @@ public static class JobEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["type"] = [L.T("Programm-Updates über /app-updates starten.", "Start program updates via /app-updates.")] });
         }
 
-        var plan = await JobPlanner.PlanAsync(db, request.HostIds, request.Type, request.Scope, request.AllowReboot, $"admin:{user.Identity!.Name}", ct);
+        var plan = await JobPlanner.PlanAsync(db, request.HostIds, request.Type, request.Scope, request.AllowReboot, $"admin:{user.Identity!.Name}", ct, request.RemoveOldKernels);
         foreach (var job in plan.Created)
         {
-            audit.Add("job.created", $"{job.Type} ({job.Scope}, reboot {(job.AllowReboot ? "allowed" : "no")}) for {job.Host!.Name} (bulk)", siteId: job.Host.SiteId, hostId: job.HostId);
+            audit.Add("job.created", $"{job.Type} ({job.Scope}, reboot {(job.AllowReboot ? "allowed" : "no")}{(job.RemoveOldKernels ? ", remove old kernels" : "")}) for {job.Host!.Name} (bulk)", siteId: job.Host.SiteId, hostId: job.HostId);
         }
 
         await db.SaveChangesAsync(ct);

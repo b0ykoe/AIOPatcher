@@ -42,6 +42,7 @@ export function HostsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [autoPatchOpen, setAutoPatchOpen] = useState(false);
   const [allowReboot, setAllowReboot] = useState(false);
+  const [removeOldKernels, setRemoveOldKernels] = useState(false);
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [tagsOpen, setTagsOpen] = useState(false);
 
@@ -85,7 +86,7 @@ export function HostsPage() {
 
   const runBulk = async (type: JobType, scope: PatchScope = "Security") => {
     try {
-      const result = await api.post<BulkJobResult>("/api/jobs/bulk", { hostIds: selection, type, scope, allowReboot: type === "Reboot" || allowReboot });
+      const result = await api.post<BulkJobResult>("/api/jobs/bulk", { hostIds: selection, type, scope, allowReboot: type === "Reboot" || allowReboot, removeOldKernels });
       reportBulk(result.created > 0 ? t("hostsPage.jobsPlanned") : t("hostsPage.noJobsPlanned"), result.created, result.skipped);
       setSelected(new Set());
       await load();
@@ -355,7 +356,7 @@ export function HostsPage() {
                   <Button size="sm" variant="light" leftSection={<IconClockPlay size={16} />} onClick={() => setAutoPatchOpen(true)}>
                     {t("hubs.plans")}
                   </Button>
-                  {isOn("PatchJobs") && <Menu position="top" width={270}>
+                  {isOn("PatchJobs") && <Menu position="top" width={300}>
                     <Menu.Target>
                       <Button size="sm" variant="light" leftSection={<IconShieldCheck size={16} />} rightSection={<IconChevronDown size={14} />}>
                         {t("hostsPage.install")}
@@ -367,7 +368,7 @@ export function HostsPage() {
                         onClick={() =>
                           confirmBulk(
                             t("hostsPage.installSecurityTitle", { count: selection.length }),
-                            `${names}.${allowReboot ? t("hostsPage.rebootIfNeeded") : ""} ${t("hostsPage.startsNextCheckin")}`,
+                            `${names}.${allowReboot ? t("hostsPage.rebootIfNeeded") : ""}${removeOldKernels ? t("hostsPage.removeOldKernelsConfirm") : ""} ${t("hostsPage.startsNextCheckin")}`,
                             t("hostsPage.installConfirm"),
                             () => runBulk("Patch", "Security"),
                           )
@@ -380,7 +381,7 @@ export function HostsPage() {
                         onClick={() =>
                           confirmBulk(
                             t("hostsPage.installAllTitle", { count: selection.length }),
-                            `${names}.${allowReboot ? t("hostsPage.rebootIfNeeded") : ""} ${t("hostsPage.startsNextCheckin")}`,
+                            `${names}.${allowReboot ? t("hostsPage.rebootIfNeeded") : ""}${removeOldKernels ? t("hostsPage.removeOldKernelsConfirm") : ""} ${t("hostsPage.startsNextCheckin")}`,
                             t("hostsPage.installConfirm"),
                             () => runBulk("Patch", "All"),
                           )
@@ -388,12 +389,16 @@ export function HostsPage() {
                       >
                         {t("jobType.all")}
                       </Menu.Item>
-                      {isOn("Reboots") && <>
                       <Menu.Divider />
+                      {isOn("Reboots") && (
+                        <Menu.Label>
+                          <Switch size="xs" label={t("hostsPage.rebootAfter")} checked={allowReboot} onChange={(e) => setAllowReboot(e.currentTarget.checked)} />
+                        </Menu.Label>
+                      )}
                       <Menu.Label>
-                        <Switch size="xs" label={t("hostsPage.rebootAfter")} checked={allowReboot} onChange={(e) => setAllowReboot(e.currentTarget.checked)} />
+                        <Switch size="xs" label={t("hostsPage.removeOldKernels")} description={t("hostsPage.removeOldKernelsHint")}
+                          checked={removeOldKernels} onChange={(e) => setRemoveOldKernels(e.currentTarget.checked)} />
                       </Menu.Label>
-                      </>}
                     </Menu.Dropdown>
                   </Menu>}
                   <Button size="sm" variant="light" leftSection={<IconTags size={16} />} onClick={() => setTagsOpen(true)}>

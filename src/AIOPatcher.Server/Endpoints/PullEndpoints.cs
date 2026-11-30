@@ -231,7 +231,7 @@ public static class PullEndpoints
             case JobType.Patch:
                 var holds = await PatchRules.HoldsForHostAsync(db, host, now, ct);
                 return (AgentModules.Updates, ModuleActions.Install,
-                    PullJsonContext.ToElement(new InstallRequest(job.Scope, job.AllowReboot, holds.Count > 0 ? holds : null, fixSources), PullJsonContext.Default.InstallRequest));
+                    PullJsonContext.ToElement(new InstallRequest(job.Scope, job.AllowReboot, holds.Count > 0 ? holds : null, fixSources, job.RemoveOldKernels), PullJsonContext.Default.InstallRequest));
             case JobType.ContainerUpdate when HostEndpoints.RecipeOf(job) is { } recipe:
                 return (AgentModules.Docker, ModuleActions.Recipe, PullJsonContext.ToElement(recipe, PullJsonContext.Default.RecipeUpdateRequest));
             case JobType.ContainerUpdate:
