@@ -170,13 +170,20 @@ public static partial class AptSources
         foreach (var group in broken.Where(b => b is { Fixable: true, File: not null }).GroupBy(b => b.File!, StringComparer.Ordinal))
         {
             var sources = group.Select(b => NormalizeSource(b.Source)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            if (CanMove(group.Key, Read(group.Key), sources, directory) && Disable(group.Key, directory, backupDirectory) is { } moved)
+            try
             {
-                changes.Add(new Change(group.Key, moved, null, sources));
+                if (CanMove(group.Key, Read(group.Key), sources, directory) && Disable(group.Key, directory, backupDirectory) is { } moved)
+                {
+                    changes.Add(new Change(group.Key, moved, null, sources));
+                }
+                else if (CommentOut(group.Key, sources, directory, backupDirectory, mainList) is { } backup)
+                {
+                    changes.Add(new Change(group.Key, null, backup, sources));
+                }
             }
-            else if (CommentOut(group.Key, sources, directory, backupDirectory, mainList) is { } backup)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                changes.Add(new Change(group.Key, null, backup, sources));
+                // z. B. Agent ohne root-Rechte: die Quelle bleibt stehen, der Patch-Job läuft mit Warnung weiter
             }
         }
 
