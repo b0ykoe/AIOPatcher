@@ -6,6 +6,7 @@ using AIOPatcher.Server.Endpoints;
 using AIOPatcher.Server.Options;
 using AIOPatcher.Server.Security;
 using AIOPatcher.Server.Services;
+using AIOPatcher.Server.Services.Modules;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -103,6 +104,61 @@ public sealed class ReportTests : IDisposable
         var csv = ReportEndpoints.ToCsv(report);
         Assert.Contains("\"'=fresh\"", csv);
         Assert.DoesNotContain(",=fresh,", csv);
+    }
+
+    /// <summary>Distro-Upgrade-Bericht: nur Linux, Blocker zuerst, nie geprüfte Hosts zuletzt, Befunde im CSV.</summary>
+    [Fact]
+    public async Task ReleaseReport_SortsBlockersFirst_AndCountsStates()
+    {
+        var now = DateTime.UtcNow;
+        var site = new Site { Name = "Homelab" };
+        ManagedHost Host(string name, OsFamily family = OsFamily.Linux) =>
+            new() { Site = site, Name = name, Hostname = name, CertificateThumbprint = name, LastSeenAt = now, OsFamily = family };
+        var blocked = Host("blocked");
+        var ready = Host("ready");
+        var newest = Host("newest");
+        var never = Host("never");
+        var windows = Host("win01", OsFamily.Windows);
+        _db.Hosts.AddRange(blocked, ready, newest, never, windows);
+        await _db.SaveChangesAsync();
+
+        await ReleaseServerModule.StoreAsync(_db, blocked.Id, new ReleaseReadinessReport("debian", "bookworm", "12", "trixie",
+            ReleaseReadinessReport.Methods.Apt, true, [new ReadinessFinding(ReadinessCodes.HeldPackages, ReadinessSeverity.Blocker, "linux-image-amd64")], now), CancellationToken.None);
+        await ReleaseServerModule.StoreAsync(_db, ready.Id, new ReleaseReadinessReport("ubuntu", "jammy", "22.04", "24.04",
+            ReleaseReadinessReport.Methods.DoReleaseUpgrade, true, [new ReadinessFinding(ReadinessCodes.RiskyServices, ReadinessSeverity.Warning, "postgresql")], now), CancellationToken.None);
+        await ReleaseServerModule.StoreAsync(_db, newest.Id, new ReleaseReadinessReport("debian", "forky", "14", null,
+            ReleaseReadinessReport.Methods.Apt, false, [], now), CancellationToken.None);
+
+        var report = await ReportEndpoints.BuildReleaseAsync(_db, new AIOPatcherOptions(), new FeatureFlags(new AIOPatcherOptions()), null, CancellationToken.None);
+
+        Assert.True(report.Enabled);
+        Assert.Equal(4, report.Summary.Hosts); // der Windows-Host steht nicht im Bericht
+        Assert.Equal(new[] { "blocked", "ready", "newest", "never" }, report.Hosts.Select(h => h.Host).ToArray());
+        Assert.Equal(1, report.Summary.Blocked);
+        Assert.Equal(1, report.Summary.Ready);
+        Assert.Equal(1, report.Summary.Newest);
+        Assert.Equal(1, report.Summary.Unchecked);
+        Assert.Equal("trixie", report.Hosts[0].TargetName);
+        Assert.Equal(1, report.Hosts[0].Blockers);
+        Assert.Null(report.Hosts[3].CheckedAt);
+
+        var csv = ReportEndpoints.ToCsv(report);
+        Assert.Contains("heldPackages", csv);
+        Assert.Contains("linux-image-amd64", csv);
+    }
+
+    /// <summary>Schalter aus: der Bericht bleibt leer, statt alte Stände zu zeigen.</summary>
+    [Fact]
+    public async Task ReleaseReport_FeatureOff_IsEmpty()
+    {
+        _db.Hosts.Add(new ManagedHost { Site = new Site { Name = "Homelab" }, Name = "deb", Hostname = "deb", CertificateThumbprint = "deb" });
+        await _db.SaveChangesAsync();
+        var options = new AIOPatcherOptions { LockedFeatures = nameof(Feature.ReleaseReadiness) };
+
+        var report = await ReportEndpoints.BuildReleaseAsync(_db, options, new FeatureFlags(options), null, CancellationToken.None);
+
+        Assert.False(report.Enabled);
+        Assert.Empty(report.Hosts);
     }
 
     public void Dispose()

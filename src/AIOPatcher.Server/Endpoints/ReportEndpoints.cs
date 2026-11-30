@@ -4,6 +4,7 @@ using AIOPatcher.Contracts;
 using AIOPatcher.Server.Data;
 using AIOPatcher.Server.Options;
 using AIOPatcher.Server.Services;
+using AIOPatcher.Server.Services.Modules;
 using Microsoft.EntityFrameworkCore;
 
 namespace AIOPatcher.Server.Endpoints;
@@ -23,6 +24,21 @@ public static class ReportEndpoints
 
     public sealed record PatchReport(DateTime GeneratedAt, DateTime From, DateTime To, Guid? SiteId, string? SiteName, int SlaDays, ReportSummary Summary, IReadOnlyList<ReportRow> Hosts);
 
+    public sealed record ReleaseFindingRow(string Code, ReadinessSeverity Severity, string? Detail);
+
+    /// <summary>Eine Zeile des Distro-Upgrade-Berichts: wo der Host steht und was dem nächsten Release im Weg ist.</summary>
+    public sealed record ReleaseRow(
+        Guid HostId, string Host, string Site, string Os, string Status,
+        string? Codename, string? VersionId, string? TargetName, string Method,
+        bool UpgradeAvailable, int Blockers, int Warnings, DateTime? CheckedAt,
+        IReadOnlyList<ReleaseFindingRow> Findings);
+
+    /// <param name="Checked">Hosts mit einem Ergebnis; davon sind <paramref name="Newest"/> schon auf dem neuesten Release.</param>
+    public sealed record ReleaseSummary(int Hosts, int Checked, int Unchecked, int UpgradeAvailable, int Ready, int Blocked, int Newest);
+
+    /// <param name="Enabled">Schalter „Upgrade-Bereitschaft“ an; sonst bleibt der Bericht leer.</param>
+    public sealed record ReleaseReport(DateTime GeneratedAt, Guid? SiteId, string? SiteName, bool Enabled, ReleaseSummary Summary, IReadOnlyList<ReleaseRow> Hosts);
+
     public static void MapReportEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/reports").RequireAuthorization();
@@ -32,6 +48,14 @@ public static class ReportEndpoints
         {
             var report = await BuildAsync(db, options, siteId, days, slaDays, ct);
             var name = $"aiopatcher-report-{report.SiteName ?? "all"}-{report.To:yyyy-MM-dd}.csv".Replace(' ', '-');
+            return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ToCsv(report))).ToArray(), "text/csv; charset=utf-8", name);
+        });
+        group.MapGet("/release", async (Guid? siteId, AppDbContext db, AIOPatcherOptions options, FeatureFlags features, CancellationToken ct) =>
+            Results.Ok(await BuildReleaseAsync(db, options, features, siteId, ct)));
+        group.MapGet("/release.csv", async (Guid? siteId, AppDbContext db, AIOPatcherOptions options, FeatureFlags features, CancellationToken ct) =>
+        {
+            var report = await BuildReleaseAsync(db, options, features, siteId, ct);
+            var name = $"aiopatcher-distro-upgrade-{report.SiteName ?? "all"}-{report.GeneratedAt:yyyy-MM-dd}.csv".Replace(' ', '-');
             return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ToCsv(report))).ToArray(), "text/csv; charset=utf-8", name);
         });
     }
@@ -87,6 +111,78 @@ public static class ReportEndpoints
         return new PatchReport(now, from, now, siteId, siteName, sla, summary, rows);
     }
 
+    /// <summary>
+    /// Bereitschaft aller Linux-Hosts für das nächste Distro-Release: der jeweils letzte Stand des Agents, es wird
+    /// nichts neu angefragt. Oben steht, was Arbeit macht (Blocker, dann bereit, dann neuestes Release, dann nie geprüft).
+    /// </summary>
+    public static async Task<ReleaseReport> BuildReleaseAsync(AppDbContext db, AIOPatcherOptions options, FeatureFlags features, Guid? siteId, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var siteName = siteId is null ? null : await db.Sites.Where(s => s.Id == siteId).Select(s => s.Name).FirstOrDefaultAsync(ct);
+        if (!features.IsOn(Feature.ReleaseReadiness))
+        {
+            return new ReleaseReport(now, siteId, siteName, false, new ReleaseSummary(0, 0, 0, 0, 0, 0, 0), []);
+        }
+
+        var onlineSince = now - options.OfflineAfter;
+        var hosts = await db.Hosts.AsNoTracking()
+            .Where(h => !h.IsRevoked && h.OsFamily == OsFamily.Linux && (siteId == null || h.SiteId == siteId))
+            .Select(h => new { h.Id, h.Name, Site = h.Site!.Name, h.OsName, h.OsVersion, h.LastSeenAt })
+            .ToListAsync(ct);
+        var stored = await db.ReleaseReadiness.AsNoTracking().ToDictionaryAsync(r => r.HostId, ct);
+
+        var rows = hosts
+            .Select(h =>
+            {
+                var row = stored.GetValueOrDefault(h.Id);
+                var report = ReleaseServerModule.Parse(row);
+                List<ReleaseFindingRow> findings = report is null
+                    ? []
+                    : report.Findings.Select(x => new ReleaseFindingRow(x.Code, x.Severity, x.Detail)).ToList();
+                var status = h.LastSeenAt is null ? "Pending" : h.LastSeenAt >= onlineSince ? "Online" : "Offline";
+                return new ReleaseRow(h.Id, h.Name, h.Site, h.OsName ?? nameof(OsFamily.Linux), status,
+                    report?.Codename ?? row?.Codename, report?.VersionId ?? h.OsVersion, row?.TargetName,
+                    row?.Method ?? ReleaseReadinessReport.Methods.None, row?.UpgradeAvailable ?? false,
+                    row?.Blockers ?? 0, row?.Warnings ?? 0, row?.CheckedAt, findings);
+            })
+            .OrderBy(Rank).ThenBy(r => r.Site).ThenBy(r => r.Host, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var summary = new ReleaseSummary(
+            rows.Count,
+            rows.Count(r => r.CheckedAt is not null),
+            rows.Count(r => r.CheckedAt is null),
+            rows.Count(r => r.UpgradeAvailable),
+            rows.Count(r => r.UpgradeAvailable && r.Blockers == 0),
+            rows.Count(r => r.UpgradeAvailable && r.Blockers > 0),
+            rows.Count(r => r.CheckedAt is not null && !r.UpgradeAvailable));
+        return new ReleaseReport(now, siteId, siteName, true, summary, rows);
+
+        static int Rank(ReleaseRow r) => r.CheckedAt is null ? 3 : !r.UpgradeAvailable ? 2 : r.Blockers > 0 ? 0 : 1;
+    }
+
+    public static string ToCsv(ReleaseReport report)
+    {
+        var sep = L.IsGerman ? ";" : ",";
+        var sb = new StringBuilder();
+        string[] header = L.IsGerman
+            ? ["Host", "Site", "System", "Status", "Aktuelles Release", "Nächstes Release", "Weg", "Blocker", "Hinweise", "Geprüft (UTC)", "Befunde"]
+            : ["Host", "Site", "System", "Status", "Current release", "Next release", "Method", "Blockers", "Notes", "Checked (UTC)", "Findings"];
+        sb.AppendLine(Row(header, sep));
+        foreach (var r in report.Hosts)
+        {
+            string[] values =
+            [
+                r.Host, r.Site, r.Os, r.Status, r.Codename ?? r.VersionId ?? "", r.TargetName ?? "", r.Method,
+                Num(r.Blockers), Num(r.Warnings), r.CheckedAt?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "",
+                string.Join(" | ", r.Findings.Select(x => x.Detail is null ? $"{x.Severity}: {x.Code}" : $"{x.Severity}: {x.Code} ({x.Detail})")),
+            ];
+            sb.AppendLine(Row(values, sep));
+        }
+
+        return sb.ToString();
+    }
+
     public static string ToCsv(PatchReport report)
     {
         // Deutsches Excel erwartet Semikolon, englisches Komma.
@@ -95,7 +191,7 @@ public static class ReportEndpoints
         string[] header = L.IsGerman
             ? ["Host", "Site", "System", "Status", "Tags", "Offene Updates", "Security", "KEV", "Älteste Security (Tage)", "Zuletzt gepatcht (UTC)", "Patches ok", "Patches fehlgeschlagen", "Auto-Patch", "Neustart nötig", "Konform"]
             : ["Host", "Site", "System", "Status", "Tags", "Pending updates", "Security", "KEV", "Oldest security (days)", "Last patched (UTC)", "Patches ok", "Patches failed", "Auto-patch", "Reboot required", "Compliant"];
-        sb.AppendLine(string.Join(sep, header.Select(Escape)));
+        sb.AppendLine(Row(header, sep));
         foreach (var r in report.Hosts)
         {
             string[] values =
@@ -104,16 +200,25 @@ public static class ReportEndpoints
                 r.OldestSecurityDays?.ToString(CultureInfo.InvariantCulture) ?? "", r.LastPatchedAt?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "",
                 Num(r.JobsSucceeded), Num(r.JobsFailed), YesNo(r.AutoPatch), YesNo(r.RebootRequired), YesNo(r.Compliant),
             ];
-            sb.AppendLine(string.Join(sep, values.Select(Escape)));
+            sb.AppendLine(Row(values, sep));
         }
 
         return sb.ToString();
 
-        string Escape(string value) =>
-            value.Contains(sep, StringComparison.Ordinal) || value.Contains('"') || value.Contains('\n') || value.StartsWith('=') || value.StartsWith('+') || value.StartsWith('-') || value.StartsWith('@')
-                ? "\"" + (value.StartsWith('=') || value.StartsWith('+') || value.StartsWith('-') || value.StartsWith('@') ? "'" : "") + value.Replace("\"", "\"\"") + "\""
-                : value;
-        static string Num(int n) => n.ToString(CultureInfo.InvariantCulture);
         static string YesNo(bool b) => b ? L.T("ja", "yes") : L.T("nein", "no");
     }
+
+    /// <summary>Eine CSV-Zeile: Trennzeichen je Sprache, Anführungszeichen verdoppelt, Formeln entschärft.</summary>
+    private static string Row(IEnumerable<string> values, string sep) => string.Join(sep, values.Select(v => Escape(v, sep)));
+
+    private static string Escape(string value, string sep) =>
+        value.Contains(sep, StringComparison.Ordinal) || value.Contains('"') || value.Contains('\n') || IsFormula(value)
+            ? "\"" + (IsFormula(value) ? "'" : "") + value.Replace("\"", "\"\"") + "\""
+            : value;
+
+    /// <summary>Excel wertet solche Zellen als Formel aus; ein vorangestelltes Hochkomma verhindert das.</summary>
+    private static bool IsFormula(string value) =>
+        value.StartsWith('=') || value.StartsWith('+') || value.StartsWith('-') || value.StartsWith('@');
+
+    private static string Num(int n) => n.ToString(CultureInfo.InvariantCulture);
 }

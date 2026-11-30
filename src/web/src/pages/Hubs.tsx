@@ -1,4 +1,4 @@
-import { IconApps, IconBrandDocker, IconBug, IconDatabase, IconRadar, IconCalendarTime, IconListCheck, IconNetwork, IconShieldCheck, IconShieldHalfFilled, IconShieldLock } from "@tabler/icons-react";
+import { IconApps, IconBrandDocker, IconBug, IconDatabase, IconFileAnalytics, IconRadar, IconCalendarTime, IconListCheck, IconNetwork, IconShieldCheck, IconShieldHalfFilled, IconShieldLock, IconVersions } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useSimple } from "../App";
 import { useSiteScope } from "../siteScope";
@@ -10,6 +10,8 @@ import { IpamPage } from "./IpamPage";
 import { JobsPage } from "./JobsPage";
 import { MonitoringPage } from "./MonitoringPage";
 import { PlansPage } from "./PlansPage";
+import { ReleaseReportPage } from "./ReleaseReportPage";
+import { ReportsPage } from "./ReportsPage";
 import { RulesPage } from "./RulesPage";
 import { SecurityPage } from "./SecurityPage";
 import { SoftwarePage } from "./SoftwarePage";
@@ -47,6 +49,17 @@ export function AutoPatchHub() {
       { value: "rules", label: t("nav.rules"), icon: IconShieldLock, element: <RulesPage />, shared: true },
       { value: "jobs", label: t("nav.jobs"), icon: IconListCheck, element: <JobsPage />, shared: true },
     ])} />
+  );
+}
+
+/** Berichte: Patch-Bericht (Konformität je Host) und Distro-Upgrade (Bereitschaft der Linux-Hosts). */
+export function ReportsHub() {
+  const { t } = useTranslation();
+  return (
+    <SectionPage title={t("nav.reports")} description={t("hubs.reportsDescription")} sections={[
+      { value: "patch", label: t("hubs.patchReport"), icon: IconFileAnalytics, element: <ReportsPage /> },
+      { value: "release", label: t("release.title"), icon: IconVersions, element: <ReleaseReportPage /> },
+    ]} />
   );
 }
 

@@ -8,6 +8,14 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+- **Distro upgrade report, and one button that checks every Linux host:** Reports now has two tabs, and the new
+  "Distro upgrade" tab lists each Linux host with the release it runs, the release that would come next, and what
+  stands in the way — hosts with blockers first, hosts that were never checked last. "Check all now" asks every
+  Linux host for a fresh check instead of waiting for the daily one; the answers arrive over the next few minutes
+  and the page keeps itself up to date. The report prints (browser → PDF) and downloads as CSV with the findings per
+  host. As before it only reads: AIOPatcher never upgrades a release itself.
+
 ### Improved
 - **A patch plan that waits for you now shows up on the start page:** a group can need your approval before it
   starts — the templates set that for Proxmox nodes — and a run can be paused by a failed host or a maintenance

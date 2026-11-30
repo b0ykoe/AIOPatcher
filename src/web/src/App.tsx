@@ -63,9 +63,8 @@ import { InvitePage } from "./pages/InvitePage";
 import { JobPage } from "./pages/JobPage";
 import { LoginPage } from "./pages/LoginPage";
 import { OverviewPage } from "./pages/OverviewPage";
-import { ReportsPage } from "./pages/ReportsPage";
 import { UtilizationPage } from "./pages/UtilizationPage";
-import { AutoPatchHub, InventoryHub, SecurityHub } from "./pages/Hubs";
+import { AutoPatchHub, InventoryHub, ReportsHub, SecurityHub } from "./pages/Hubs";
 import { PlanEditorPage } from "./pages/PlanEditorPage";
 import { ApiPage } from "./pages/ApiPage";
 import { CveLookupPage, normalizeCveId } from "./pages/CveLookupPage";
@@ -396,7 +395,7 @@ function Shell({ me, onMeChanged, onLoggedOut }: { me: Me; onMeChanged: (me: Me)
               <Route path="/auto-patch" element={<RemoteAware view="jobs" title={t("nav.autoPatch")}><AutoPatchHub /></RemoteAware>} />
               <Route path="/auto-patch/plans/:id" element={<PlanEditorPage />} />
               <Route path="/inventory" element={<RemoteAware title={t("nav.inventory")} pages={<SoftwarePage />}><InventoryHub /></RemoteAware>} />
-              <Route path="/reports" element={<RemoteAware title={t("nav.reports")}><ReportsPage /></RemoteAware>} />
+              <Route path="/reports" element={<RemoteAware title={t("nav.reports")}><ReportsHub /></RemoteAware>} />
               <Route path="/developer" element={<ApiPage />} />
               <Route path="/account" element={<AccountPage onMeChanged={onMeChanged} />} />
               <Route path="/getting-started" element={<GettingStartedPage />} />

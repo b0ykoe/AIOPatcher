@@ -244,6 +244,7 @@ public static class HostEndpoints
         op.MapDelete("/hosts/{id:guid}/reboot-check", DismissRebootCheck);
         op.MapPost("/hosts/{id:guid}/containers/recheck", RecheckContainers);
         op.MapPost("/hosts/{id:guid}/release-check", RecheckRelease);
+        op.MapPost("/hosts/release-check", RecheckAllReleases);
         api.MapGet("/hosts/{id:guid}/containers/{name}/vulnerabilities", ContainerVulnerabilities);
         op.MapPost("/hosts/{id:guid}/containers/{name}/update", UpdateContainer);
         op.MapPost("/hosts/{id:guid}/containers/update-all", UpdateAllContainers);
@@ -892,6 +893,55 @@ public static class HostEndpoints
         host.ReleaseCheckRequestedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         return Results.NoContent();
+    }
+
+    /// <param name="Queued">Hosts, die beim nächsten Abruf prüfen.</param>
+    /// <param name="Skipped">Linux-Hosts, deren Agent den Check nicht kann (zu alt, Modul abgeschaltet, nie gemeldet).</param>
+    /// <param name="Offline">Von den angefragten gerade nicht erreichbar: sie prüfen, sobald sie sich wieder melden.</param>
+    public sealed record BulkReleaseCheckDto(int Queued, int Skipped, int Offline);
+
+    /// <summary>
+    /// "Alle Linux-Hosts jetzt prüfen" (Berichte → Distro-Upgrade): setzt die Marke bei jedem Linux-Host, dessen Agent
+    /// release.check beherrscht. Der Check selbst läuft beim nächsten Abruf des Agents und liest nur.
+    /// </summary>
+    private static async Task<IResult> RecheckAllReleases(Guid? siteId, AppDbContext db, AuditLog audit, FeatureFlags features, AIOPatcherOptions options, CancellationToken ct)
+    {
+        if (!features.IsOn(Feature.ReleaseReadiness))
+        {
+            return Results.BadRequest(new { error = L.T("Der Schalter „Upgrade-Bereitschaft“ ist aus.", "The \"Upgrade readiness\" switch is off.") });
+        }
+
+        var now = DateTime.UtcNow;
+        var onlineSince = now - options.OfflineAfter;
+        var hosts = await db.Hosts
+            .Where(h => !h.IsRevoked && h.OsFamily == OsFamily.Linux && (siteId == null || h.SiteId == siteId))
+            .ToListAsync(ct);
+        var queued = 0;
+        var skipped = 0;
+        var offline = 0;
+        foreach (var host in hosts)
+        {
+            if (!ModuleJson.Usable(host, AgentModules.Release) || !ModuleJson.Supports(host, AgentModules.Release, ModuleActions.Check))
+            {
+                skipped++;
+                continue;
+            }
+
+            host.ReleaseCheckRequestedAt = now;
+            queued++;
+            if (host.LastSeenAt is null || host.LastSeenAt < onlineSince)
+            {
+                offline++;
+            }
+        }
+
+        if (queued > 0)
+        {
+            audit.Add("release.check.requested", $"{queued} hosts");
+            await db.SaveChangesAsync(ct);
+        }
+
+        return Results.Ok(new BulkReleaseCheckDto(queued, skipped, offline));
     }
 
     private static async Task<IResult> RecheckContainers(Guid id, AppDbContext db, IServiceProvider services, CancellationToken ct)
