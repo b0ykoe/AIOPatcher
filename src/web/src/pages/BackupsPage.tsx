@@ -24,16 +24,16 @@ export function BackupsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [filter, setFilter] = useState<"problems" | "all">("problems");
-  const { scoped } = useSiteScope();
+  const { scoped, fresh } = useSiteScope();
 
   const load = useCallback(() => {
     api.get<BackupOverview>(scoped("/api/backups"))
-      .then((overview) => {
+      .then(fresh((overview: BackupOverview) => {
         setData(overview);
         setError(null);
-      })
-      .catch((e) => setError(errorText(e)));
-  }, [scoped]);
+      }))
+      .catch(fresh((e: unknown) => setError(errorText(e))));
+  }, [scoped, fresh]);
 
   useEffect(() => {
     load();

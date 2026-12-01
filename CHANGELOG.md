@@ -8,6 +8,13 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Fixed
+- **Switching sites no longer shows data of the previous site:** when you picked another site (or a shared site of
+  another instance) while a page was still loading, a late answer for the old selection could replace the new data.
+  Overview, Hosts, Jobs, Patch plans, Rules, Security, Software, Monitoring, Backups, Stacks and Utilization now
+  ignore answers for a selection that is no longer active. On the Software page, quickly changing the filters had
+  the same effect and is fixed as well.
+
 ## [0.18.3] - 2026-12-01
 
 ### Added

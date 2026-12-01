@@ -40,7 +40,7 @@ export function OverviewPage() {
   const simple = useSimple();
   const { isOn } = useFeatures();
   const { overview: all, openAddHost, refreshOverview } = useShell();
-  const { siteId, scoped } = useSiteScope();
+  const { siteId, scoped, fresh } = useSiteScope();
   const [siteOverview, setSiteOverview] = useState<Overview | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [hosts, setHosts] = useState<HostSummary[]>([]);
@@ -50,11 +50,11 @@ export function OverviewPage() {
 
   const load = useCallback(() => {
     refreshOverview();
-    if (siteId) void api.get<Overview>(scoped("/api/overview")).then(setSiteOverview).catch(() => {});
-    void api.get<Job[]>(scoped("/api/jobs?limit=6")).then(setJobs).catch(() => {});
-    void api.get<HostSummary[]>(scoped("/api/hosts")).then(setHosts).catch(() => {});
-    void api.get<Runbook[]>(scoped("/api/runbooks")).then(setPlans).catch(() => {});
-  }, [refreshOverview, siteId, scoped]);
+    if (siteId) void api.get<Overview>(scoped("/api/overview")).then(fresh(setSiteOverview)).catch(() => {});
+    void api.get<Job[]>(scoped("/api/jobs?limit=6")).then(fresh(setJobs)).catch(() => {});
+    void api.get<HostSummary[]>(scoped("/api/hosts")).then(fresh(setHosts)).catch(() => {});
+    void api.get<Runbook[]>(scoped("/api/runbooks")).then(fresh(setPlans)).catch(() => {});
+  }, [refreshOverview, siteId, scoped, fresh]);
 
   useEffect(() => {
     setSiteOverview(null);

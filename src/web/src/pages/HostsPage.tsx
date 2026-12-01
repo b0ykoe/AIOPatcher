@@ -36,7 +36,7 @@ export function HostsPage() {
   const simple = useSimple();
   const { openAddHost } = useShell();
   const navigate = useNavigate();
-  const { scoped } = useSiteScope(); // Site-Filter kommt aus der globalen Auswahl (?site=)
+  const { scoped, fresh } = useSiteScope(); // Site-Filter kommt aus der globalen Auswahl (?site=)
   const [query, setQuery] = useState("");
   const [hosts, setHosts] = useState<HostSummary[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -47,8 +47,8 @@ export function HostsPage() {
   const [tagsOpen, setTagsOpen] = useState(false);
 
   const load = useCallback(async () => {
-    setHosts(await api.get<HostSummary[]>(scoped("/api/hosts")));
-  }, [scoped]);
+    fresh(setHosts)(await api.get<HostSummary[]>(scoped("/api/hosts")));
+  }, [scoped, fresh]);
 
   useEffect(() => {
     void load();

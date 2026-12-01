@@ -16,11 +16,20 @@ export function SoftwarePage() {
   const [query, setQuery] = useState("");
 
   useEffect(() => {
+    // Nur die Antwort zur aktuellen Auswahl (Quelle, Filter, Site) zählt; schnelles Umschalten überholt sonst
+    let current = true;
     setItems(null);
     const sources = source === "windows" ? ["registry", "winget"] : source === "linux" ? ["dpkg", "snap"] : [""];
     void Promise.all(sources.map((s) => api.get<SoftwareSummary[]>(scoped(`/api/software?onlyUpdates=${onlyUpdates}${s ? `&source=${s}` : ""}`))))
-      .then((lists) => setItems(lists.flat().sort((a, b) => b.outdated - a.outdated || b.hosts - a.hosts || a.name.localeCompare(b.name))))
-      .catch(() => setItems([]));
+      .then((lists) => {
+        if (current) setItems(lists.flat().sort((a, b) => b.outdated - a.outdated || b.hosts - a.hosts || a.name.localeCompare(b.name)));
+      })
+      .catch(() => {
+        if (current) setItems([]);
+      });
+    return () => {
+      current = false;
+    };
   }, [source, onlyUpdates, scoped]);
 
   const shown = useMemo(() => {

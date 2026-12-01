@@ -18,11 +18,11 @@ export function UtilizationPage() {
   const { t } = useTranslation();
   const [data, setData] = useState<Utilization | null>(null);
   const [filter, setFilter] = useState("");
-  const { scoped } = useSiteScope();
+  const { scoped, fresh } = useSiteScope();
 
   const load = useCallback(() => {
-    void api.get<Utilization>(scoped("/api/utilization")).then(setData).catch(() => {});
-  }, [scoped]);
+    void api.get<Utilization>(scoped("/api/utilization")).then(fresh(setData)).catch(() => {});
+  }, [scoped, fresh]);
 
   useEffect(() => {
     load();

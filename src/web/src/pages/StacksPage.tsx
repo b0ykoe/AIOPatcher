@@ -19,7 +19,7 @@ const stateColor = { outdated: "blue", current: "teal", unknown: "gray" } as con
 export function StacksPage() {
   const { t } = useTranslation();
   const can = useCan();
-  const { scoped } = useSiteScope();
+  const { scoped, fresh } = useSiteScope();
   const [data, setData] = useState<StacksOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -28,12 +28,12 @@ export function StacksPage() {
 
   const load = useCallback(() => {
     api.get<StacksOverview>(scoped("/api/stacks"))
-      .then((overview) => {
+      .then(fresh((overview: StacksOverview) => {
         setData(overview);
         setError(null);
-      })
-      .catch((e) => setError(errorText(e)));
-  }, [scoped]);
+      }))
+      .catch(fresh((e: unknown) => setError(errorText(e))));
+  }, [scoped, fresh]);
 
   // Läuft ein Update, öfter nachsehen
   const running = data?.servers.some((s) => s.jobs.some((j) => isActiveJob(j.status))) ?? false;

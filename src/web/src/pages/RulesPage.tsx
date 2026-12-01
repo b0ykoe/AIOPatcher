@@ -20,12 +20,12 @@ export function RulesPage() {
   const [hosts, setHosts] = useState<HostSummary[]>([]);
   const [freezeOpen, setFreezeOpen] = useState(false);
   const [holdOpen, setHoldOpen] = useState(false);
-  const { scoped, siteId } = useSiteScope();
+  const { scoped, siteId, fresh } = useSiteScope();
 
   const load = useCallback(() => {
-    api.get<PatchFreeze[]>(scoped("/api/patch-freezes")).then(setFreezes).catch((e) => notifyError(e));
-    api.get<PackageHold[]>(scoped("/api/package-holds")).then(setHolds).catch((e) => notifyError(e));
-  }, [scoped]);
+    api.get<PatchFreeze[]>(scoped("/api/patch-freezes")).then(fresh(setFreezes)).catch((e) => notifyError(e));
+    api.get<PackageHold[]>(scoped("/api/package-holds")).then(fresh(setHolds)).catch((e) => notifyError(e));
+  }, [scoped, fresh]);
 
   useEffect(() => {
     load();

@@ -49,13 +49,13 @@ export function SecurityPage() {
   const [query, setQuery] = useState("");
   const [showAcked, setShowAcked] = useState(false);
   const [ackFor, setAckFor] = useState<Vulnerability | null>(null);
-  const { scoped } = useSiteScope();
+  const { scoped, fresh } = useSiteScope();
   const can = useCan();
   const navigate = useNavigate();
 
   const load = useCallback(() => {
-    api.get<Vulnerability[]>(scoped("/api/vulnerabilities")).then(setItems).catch(() => setItems([]));
-  }, [scoped]);
+    api.get<Vulnerability[]>(scoped("/api/vulnerabilities")).then(fresh(setItems)).catch(fresh(() => setItems([])));
+  }, [scoped, fresh]);
   useEffect(load, [load]);
 
   const shown = useMemo(() => {

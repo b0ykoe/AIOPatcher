@@ -70,11 +70,16 @@ interface SiteScopeValue {
   reloadSites: () => void;
   /** API-Pfad mit siteId der aktuellen Auswahl bzw. auf die geteilte Site umgelenkt; ändert sich mit der Auswahl. */
   scoped: (path: string) => string;
+  /**
+   * Antwort nur übernehmen, wenn die Auswahl noch dieselbe ist: `.then(fresh(setHosts))`. Ändert sich mit der Auswahl wie
+   * `scoped`. Ohne das überschreibt eine langsame Antwort der vorigen Site (oder einer anderen Instanz) die Daten der neuen.
+   */
+  fresh: <A extends unknown[]>(apply: (...args: A) => void) => (...args: A) => void;
 }
 
 const SiteScopeContext = createContext<SiteScopeValue>({
   siteId: null, site: null, sites: null, remoteSites: [], remoteId: null, remote: null, mirror: false,
-  setSiteId: () => {}, setRemoteId: () => {}, reloadSites: () => {}, scoped: (p) => p,
+  setSiteId: () => {}, setRemoteId: () => {}, reloadSites: () => {}, scoped: (p) => p, fresh: (apply) => apply,
 });
 
 export const useSiteScope = () => useContext(SiteScopeContext);
@@ -159,6 +164,17 @@ export function SiteScopeProvider({ children }: { children: ReactNode }) {
     [remoteId, siteId, mirror],
   );
 
+  // Je Auswahl ein eigenes Kennzeichen; Antworten, die unter einem älteren angefragt wurden, verfallen (siehe fresh).
+  const epoch = useMemo(() => ({ remoteId, siteId, mirror }), [remoteId, siteId, mirror]);
+  const latest = useRef(epoch);
+  latest.current = epoch; // wie setMirrorBase vor dem Rendern der Seiten, damit ihre neuen Abfragen schon gelten
+  const fresh = useCallback(
+    <A extends unknown[]>(apply: (...args: A) => void) => (...args: A) => {
+      if (latest.current === epoch) apply(...args);
+    },
+    [epoch],
+  );
+
   const value = useMemo<SiteScopeValue>(() => ({
     siteId,
     site: sites?.find((s) => s.id === siteId) ?? null,
@@ -171,7 +187,8 @@ export function SiteScopeProvider({ children }: { children: ReactNode }) {
     setRemoteId,
     reloadSites,
     scoped,
-  }), [siteId, sites, remoteSites, remoteId, remote, mirror, setSiteId, setRemoteId, reloadSites, scoped]);
+    fresh,
+  }), [siteId, sites, remoteSites, remoteId, remote, mirror, setSiteId, setRemoteId, reloadSites, scoped, fresh]);
 
   return <SiteScopeContext.Provider value={value}>{children}</SiteScopeContext.Provider>;
 }
