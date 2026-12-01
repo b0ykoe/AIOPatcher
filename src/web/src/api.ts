@@ -586,6 +586,17 @@ export interface Overview {
   containerUpdates: number;
   /** Hosts, die in keinem Patch-Plan sind (werden nicht automatisch gepatcht) */
   hostsWithoutPlan: number;
+  /** Läufe, die auf einen Menschen warten: Freigabe vor einer Gruppe oder nach einem Fehler angehalten. */
+  attention: RunAttention | null;
+}
+
+export interface RunAttention {
+  waitingApproval: number;
+  paused: number;
+  /** Ältester dieser Läufe (Freigaben zuerst), für Verweis und Knopf. */
+  runId: string | null;
+  planName: string | null;
+  waveName: string | null;
 }
 
 export interface EnrollmentTokenCreated {

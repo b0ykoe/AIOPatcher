@@ -1,5 +1,6 @@
 using AIOPatcher.Contracts;
 using AIOPatcher.Server.Data;
+using AIOPatcher.Server.Endpoints;
 using AIOPatcher.Server.Services;
 using AIOPatcher.Server.Services.Notifications;
 using Microsoft.Data.Sqlite;
@@ -83,6 +84,46 @@ public sealed class RunbookEngineTests : IDisposable
         var finished = Assert.Single(DrainNotifications());
         Assert.Equal(NotificationEvents.RunFinished, finished.Event);
         Assert.Equal(NotificationSeverity.Critical, finished.Severity); // ein Host war fehlgeschlagen
+    }
+
+    /// <summary>
+    /// Der Hinweis im Rahmen zeigt Läufe, die auf einen Menschen warten: Freigaben zuerst, laufende Läufe gar nicht,
+    /// und mit Site nur Läufe, die einen Host dieser Site betreffen.
+    /// </summary>
+    [Fact]
+    public async Task Attention_PutsApprovalFirst_AndFiltersBySite()
+    {
+        var office = new Site { Name = "Büro" };
+        var fileserver = new ManagedHost { Site = office, Name = "fs01", Hostname = "fs01", CertificateThumbprint = Guid.NewGuid().ToString("N") };
+        _db.Hosts.Add(fileserver);
+
+        RunbookRun Run(RunStatus status, DateTime createdAt, ManagedHost host, string wave) => new()
+        {
+            Runbook = _runbook,
+            RequestedBy = "test",
+            Status = status,
+            CreatedAt = createdAt,
+            CurrentWave = 2,
+            Waves = [new RunbookRunWave { Order = 2, Name = wave, RequireApproval = true }],
+            Items = [new RunbookRunItem { WaveOrder = 2, Host = host, HostName = host.Name }],
+        };
+
+        var paused = Run(RunStatus.Paused, _now.AddHours(-3), _web1, "Web");
+        var approval = Run(RunStatus.WaitingApproval, _now.AddHours(-1), _pve, "PVE");
+        var running = Run(RunStatus.Running, _now, fileserver, "Datei");
+        _db.RunbookRuns.AddRange(paused, approval, running);
+        await _db.SaveChangesAsync();
+
+        var all = await RunbookEndpoints.AttentionAsync(_db, null, CancellationToken.None);
+        Assert.Equal(1, all.WaitingApproval);
+        Assert.Equal(1, all.Paused);
+        Assert.Equal(approval.Id, all.RunId); // die Freigabe steht vor dem älteren angehaltenen Lauf
+        Assert.Equal("Homelab-Patchday", all.PlanName);
+        Assert.Equal("PVE", all.WaveName);
+
+        var scoped = await RunbookEndpoints.AttentionAsync(_db, fileserver.SiteId, CancellationToken.None);
+        Assert.Equal(0, scoped.WaitingApproval + scoped.Paused); // dort läuft nur ein Lauf, der niemanden braucht
+        Assert.Null(scoped.RunId);
     }
 
     // --- Hilfen: Agent-Verhalten nachspielen -----------------------------------------------------------

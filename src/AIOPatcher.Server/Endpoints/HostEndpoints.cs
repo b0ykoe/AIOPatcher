@@ -183,7 +183,8 @@ public static class HostEndpoints
         int KevHosts,
         int KevUpdates,
         int ContainerUpdates,
-        int HostsWithoutPlan = 0);
+        int HostsWithoutPlan = 0,
+        RunbookEndpoints.RunAttentionDto? Attention = null);
 
     public sealed record FreezeInfoDto(Guid Id, string Name, Guid? SiteId, DateTime EndsAt);
 
@@ -370,7 +371,8 @@ public static class HostEndpoints
             KevHosts: hosts.Count(h => h.KevUpdates > 0),
             KevUpdates: hosts.Sum(h => h.KevUpdates),
             ContainerUpdates: hosts.Sum(h => h.ContainerUpdates),
-            HostsWithoutPlan: hosts.Count(h => h.PlanId is null && !h.PlanExcluded)));
+            HostsWithoutPlan: hosts.Count(h => h.PlanId is null && !h.PlanExcluded),
+            Attention: await RunbookEndpoints.AttentionAsync(db, siteId, ct)));
     }
 
     private static async Task<IResult> GetHosts(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, CancellationToken ct)

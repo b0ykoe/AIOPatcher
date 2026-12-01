@@ -40,6 +40,15 @@ public static class RunbookEndpoints
         DateTime? NotAfter,
         DateTime? ResumeAt = null);
 
+    /// <summary>
+    /// Läufe, die auf einen Menschen warten. Steckt in der Übersicht, damit eine Freigabe überall auffällt und nicht nur
+    /// dann, wenn jemand in Auto-Patch nachsieht.
+    /// </summary>
+    /// <param name="WaitingApproval">Läufe, die vor einer Gruppe auf die Freigabe warten.</param>
+    /// <param name="Paused">Läufe, die nach einem Fehler angehalten sind.</param>
+    /// <param name="RunId">Der älteste davon (Freigaben zuerst), für den Verweis und den Knopf.</param>
+    public sealed record RunAttentionDto(int WaitingApproval, int Paused, Guid? RunId, string? PlanName, string? WaveName);
+
     public sealed record RunbookDto(
         Guid Id,
         string Name,
@@ -352,6 +361,32 @@ public static class RunbookEndpoints
             r.Waves.Where(w => w.Order == r.CurrentWave).Select(w => w.Name).FirstOrDefault(),
             r.NotAfter,
             r.ResumeAt));
+
+    /// <summary>Zählt wartende und angehaltene Läufe; mit Site nur solche, die einen Host dieser Site betreffen.</summary>
+    public static async Task<RunAttentionDto> AttentionAsync(AppDbContext db, Guid? siteId, CancellationToken ct)
+    {
+        var runs = await db.RunbookRuns.AsNoTracking()
+            .Where(r => (r.Status == RunStatus.WaitingApproval || r.Status == RunStatus.Paused)
+                && (siteId == null || r.Items.Any(i => i.Host!.SiteId == siteId)))
+            .OrderByDescending(r => r.Status == RunStatus.WaitingApproval)
+            .ThenBy(r => r.CreatedAt)
+            .Select(r => new
+            {
+                r.Id,
+                r.Status,
+                PlanName = r.Runbook!.Name,
+                WaveName = r.Waves.Where(w => w.Order == r.CurrentWave).Select(w => w.Name).FirstOrDefault(),
+            })
+            .ToListAsync(ct);
+
+        var first = runs.FirstOrDefault();
+        return new RunAttentionDto(
+            runs.Count(r => r.Status == RunStatus.WaitingApproval),
+            runs.Count(r => r.Status == RunStatus.Paused),
+            first?.Id,
+            first?.PlanName,
+            first?.WaveName);
+    }
 
     private static async Task<Dictionary<Guid, RunSummaryDto>> LastRunsAsync(AppDbContext db, CancellationToken ct)
     {

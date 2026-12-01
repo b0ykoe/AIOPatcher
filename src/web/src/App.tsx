@@ -1,11 +1,13 @@
 import { EmergencyBanner, FeaturesProvider } from "./features";
 import { checkForUpdate, ServerUpdateButton } from "./components/UpdateBanner";
+import { AttentionBanner } from "./components/AttentionBanner";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Link, Navigate, NavLink as RouterLink, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import {
   ActionIcon,
   Anchor,
   AppShell,
+  Badge,
   Box,
   Burger,
   Button,
@@ -218,6 +220,14 @@ function Shell({ me, onMeChanged, onLoggedOut }: { me: Me; onMeChanged: (me: Me)
     }
   };
 
+  // Auto-Patch trägt die Zahl der Läufe, die auf dich warten (Freigabe oder angehalten); sonst zeigt der Punkt laufende Jobs.
+  const waiting = (overview?.attention?.waitingApproval ?? 0) + (overview?.attention?.paused ?? 0);
+  const navRight = (to: string) => {
+    if (to !== "/auto-patch") return undefined;
+    if (waiting > 0) return <Badge size="xs" circle color="violet">{waiting}</Badge>;
+    return overview && overview.runningJobs > 0 ? <span className="dot dot-live" /> : undefined;
+  };
+
   const refreshOverview = useCallback(() => {
     void api.get<Overview>("/api/overview").then(setOverview).catch(() => {});
   }, []);
@@ -371,7 +381,7 @@ function Shell({ me, onMeChanged, onLoggedOut }: { me: Me; onMeChanged: (me: Me)
                   active={n.end ? location.pathname === n.to : [n.to, ...(n.match ?? [])].some((p) => location.pathname.startsWith(p))}
                   variant="light"
                   style={{ borderRadius: 10 }}
-                  rightSection={n.to === "/jobs" && overview && overview.runningJobs > 0 ? <span className="dot dot-live" /> : undefined}
+                  rightSection={navRight(n.to)}
                 />
               ))}
               <Box style={{ flex: 1 }} />
@@ -382,6 +392,7 @@ function Shell({ me, onMeChanged, onLoggedOut }: { me: Me; onMeChanged: (me: Me)
 
           <AppShell.Main>
             <EmergencyBanner />
+            <AttentionBanner />
             <Routes>
               <Route path="/" element={<RemoteAware view="overview" title={t("nav.overview")}><OverviewPage /></RemoteAware>} />
               <Route path="/hosts" element={<RemoteAware view="hosts" title={t("nav.hosts")}><HostsPage /></RemoteAware>} />
