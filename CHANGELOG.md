@@ -8,12 +8,17 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-01
+
 ### Improved
-- **An approval follows you through the whole dashboard:** whenever a patch plan waits for your approval, or a run is
-  paused after a failure, a bar at the top of every page says so, names the plan and its group, and offers "Approve"
-  right there. The Auto-patch entry in the navigation carries the number as well. Until now the reminder lived on the
-  start page only, so it was easy to miss if you rarely open Auto-patch. This is not limited to hypervisors: it covers
-  every plan, every group and every host that waits for a person.
+- **An approval now follows you through the whole dashboard:** whenever a patch plan waits for your approval, or a
+  run is paused after a failure, a bar at the top of every page says so, names the plan and the group, and offers
+  "Approve" right there. The Auto-patch entry in the navigation carries the number as well. Until now the reminder
+  lived on the start page only, which is easy to miss if you rarely open Auto-patch - and until someone approves, the
+  plan goes no further, not even in the next maintenance window. This is not about hypervisors: it covers every plan,
+  every group and every host that waits for a person.
+- The dot that marks running jobs sat on a navigation entry that no longer exists and never showed up. It is back,
+  on Auto-patch.
 
 ## [0.18.1] - 2026-11-30
 
