@@ -1,4 +1,4 @@
-import { Badge, Button, Card, Group, Stack, Text } from "@mantine/core";
+import { Badge, Button, Card, Group, Stack, Text, Tooltip } from "@mantine/core";
 import { IconArrowUpCircle, IconCircleCheck, IconRefresh, IconVersions } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, formatRelative, type ReadinessSeverity, type ReleaseReadiness } from "../api";
@@ -10,6 +10,16 @@ const severityColor: Record<ReadinessSeverity, string> = {
   Warning: "orange",
   Info: "gray",
 };
+
+/** Das nächste Release ist eine Vorabversion (Debian testing, Ubuntu-Entwicklungsversion); nur im Kanal "prerelease". */
+export function PrereleaseBadge() {
+  const { t } = useTranslation();
+  return (
+    <Tooltip label={t("release.prereleaseHint")} multiline w={300}>
+      <Badge size="sm" color="orange">{t("release.prerelease")}</Badge>
+    </Tooltip>
+  );
+}
 
 /**
  * Bereitschaft für das nächste Distro-Release (Debian/Ubuntu). Zeigt nur an: AIOPatcher führt das Upgrade nicht aus,
@@ -34,7 +44,10 @@ export function ReleaseReadinessCard({ hostId, release, onChanged }: { hostId: s
   };
 
   const badge = release.upgradeAvailable ? (
-    <Badge size="sm" color={blockers.length > 0 ? "orange" : "blue"}>{release.targetName}</Badge>
+    <Group gap="xs" wrap="nowrap">
+      <Badge size="sm" color={blockers.length > 0 ? "orange" : "blue"}>{release.targetName}</Badge>
+      {release.targetIsPrerelease && <PrereleaseBadge />}
+    </Group>
   ) : (
     <Badge size="sm" color="gray">{t("release.newest")}</Badge>
   );

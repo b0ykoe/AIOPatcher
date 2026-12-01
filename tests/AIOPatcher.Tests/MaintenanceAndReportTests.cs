@@ -129,7 +129,7 @@ public sealed class ReportTests : IDisposable
         await ReleaseServerModule.StoreAsync(_db, newest.Id, new ReleaseReadinessReport("debian", "forky", "14", null,
             ReleaseReadinessReport.Methods.Apt, false, [], now), CancellationToken.None);
 
-        var report = await ReportEndpoints.BuildReleaseAsync(_db, new AIOPatcherOptions(), new FeatureFlags(new AIOPatcherOptions()), null, CancellationToken.None);
+        var report = await ReportEndpoints.BuildReleaseAsync(_db, new AIOPatcherOptions(), new FeatureFlags(new AIOPatcherOptions()), null, ReleaseChannels.Stable, CancellationToken.None);
 
         Assert.True(report.Enabled);
         Assert.Equal(4, report.Summary.Hosts); // der Windows-Host steht nicht im Bericht
@@ -155,7 +155,7 @@ public sealed class ReportTests : IDisposable
         await _db.SaveChangesAsync();
         var options = new AIOPatcherOptions { LockedFeatures = nameof(Feature.ReleaseReadiness) };
 
-        var report = await ReportEndpoints.BuildReleaseAsync(_db, options, new FeatureFlags(options), null, CancellationToken.None);
+        var report = await ReportEndpoints.BuildReleaseAsync(_db, options, new FeatureFlags(options), null, ReleaseChannels.Stable, CancellationToken.None);
 
         Assert.False(report.Enabled);
         Assert.Empty(report.Hosts);

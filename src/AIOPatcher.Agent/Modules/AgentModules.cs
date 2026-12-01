@@ -415,7 +415,9 @@ public sealed class ReleaseModule : IAgentModule
 
     public async Task<TaskOutcome> ExecuteAsync(AgentTask task, TaskContext context, CancellationToken ct)
     {
-        var report = await ReleaseReadinessCheck.CollectAsync(context.Log, ct);
+        // Kanal vom Server; ältere Server schicken keinen: dann nur stabile Releases.
+        var channel = PullJsonContext.FromElement(task.Payload, PullJsonContext.Default.ReleaseCheckRequest)?.Channel;
+        var report = await ReleaseReadinessCheck.CollectAsync(context.Log, ReleaseChannels.Normalize(channel) == ReleaseChannels.Prerelease, ct);
         return Json.Ok(ReleaseReadiness.Summarize(report), report, PullJsonContext.Default.ReleaseReadinessReport);
     }
 }

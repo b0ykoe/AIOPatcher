@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Card, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import { IconClockHour4, IconRadar } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, formatDateTime, formatRelative, type HostDetail, type ScanSettings, type TimingSetting } from "../api";
+import { api, formatDateTime, formatRelative, type HostDetail, type ReleaseChannel, type ScanSettings, type TimingSetting } from "../api";
 import { useCan } from "../App";
 import { CardTitle, notifyError, notifySuccess } from "./ui";
 
@@ -42,6 +42,16 @@ export function ScanSettingsCard({ className }: { className?: string }) {
     }
   };
 
+  const saveChannel = async (channel: ReleaseChannel) => {
+    if (!settings || channel === settings.releaseChannel) return;
+    try {
+      setSettings(await api.put<ScanSettings>("/api/settings/scan/release-channel", { channel }));
+      notifySuccess(t("scan.releaseChannelSaved"));
+    } catch (e) {
+      notifyError(e);
+    }
+  };
+
   return (
     <Card className={className}>
       <CardTitle icon={<IconRadar size={18} />}>{t("scan.title")}</CardTitle>
@@ -56,6 +66,9 @@ export function ScanSettingsCard({ className }: { className?: string }) {
             value: String(m), label: m < 60 ? t("scan.everyMinutes", { count: m }) : t("scan.everyHours", { count: m / 60 }),
           }))}
           value={settings ? String(settings.agentUpdateMinutes) : null} onChange={(v) => v && void save({ agentUpdateMinutes: Number(v) })} />
+        <Select label={t("scan.releaseChannel")} description={t("scan.releaseChannelHint")} allowDeselect={false} disabled={!settings || !can.admin}
+          data={(["stable", "prerelease"] as const).map((c) => ({ value: c, label: t(`scan.releaseChannel_${c}`) }))}
+          value={settings?.releaseChannel ?? null} onChange={(v) => v && void saveChannel(v as ReleaseChannel)} />
         {!can.admin && <Text size="xs" c="dimmed">{t("scan.adminOnly")}</Text>}
       </Stack>
     </Card>

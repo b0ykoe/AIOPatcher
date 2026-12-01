@@ -419,6 +419,8 @@ export interface ReleaseReadiness {
   upgradeAvailable: boolean;
   findings: ReadinessFinding[];
   checkedAtUtc: string;
+  /** Ziel ist Debian testing bzw. die Ubuntu-Entwicklungsversion (nur im Kanal "prerelease"). */
+  targetIsPrerelease?: boolean;
 }
 
 export type AiProvider = "anthropic" | "openai" | "compatible";
@@ -494,6 +496,9 @@ export interface JobUpdate {
   summary: string | null;
 }
 
+/** Release-Kanal des Distro-Upgrade-Checks: nur stabile Releases (Standard) oder auch Vorabversionen. */
+export type ReleaseChannel = "stable" | "prerelease";
+
 /** Einstellungen → Scan-Intervalle (Standard für alle Hosts). */
 export interface ScanSettings {
   updateScanHours: number;
@@ -506,6 +511,7 @@ export interface ScanSettings {
   updatedAt: string | null;
   /** weitere Intervalle (Auslastung, Systemdaten, Integrationen, Versionsprüfung …) */
   timings: TimingSetting[] | null;
+  releaseChannel: ReleaseChannel;
 }
 
 export interface TimingSetting {

@@ -427,7 +427,7 @@ public static class HostEndpoints
             status.State, status.Reason, status.NextOfferAt);
 
         var release = features.IsOn(Feature.ReleaseReadiness)
-            ? ReleaseServerModule.Parse(await db.ReleaseReadiness.AsNoTracking().FirstOrDefaultAsync(r => r.HostId == id, ct))
+            ? ReleaseServerModule.Parse(await db.ReleaseReadiness.AsNoTracking().FirstOrDefaultAsync(r => r.HostId == id, ct), schedule.ReleaseChannel)
             : null;
 
         // Uptime ab Systemstart weiterzählen statt den Wert der letzten Meldung zu zeigen
@@ -923,7 +923,7 @@ public static class HostEndpoints
         var offline = 0;
         foreach (var host in hosts)
         {
-            if (!ModuleJson.Usable(host, AgentModules.Release) || !ModuleJson.Supports(host, AgentModules.Release, ModuleActions.Check))
+            if (!ReleaseServerModule.CanCheck(host))
             {
                 skipped++;
                 continue;

@@ -1,7 +1,9 @@
 using System.Security.Claims;
+using AIOPatcher.Contracts;
 using AIOPatcher.Server.Data;
 using AIOPatcher.Server.Security;
 using AIOPatcher.Server.Services;
+using AIOPatcher.Server.Services.Modules;
 using Microsoft.EntityFrameworkCore;
 
 namespace AIOPatcher.Server.Endpoints;
@@ -11,8 +13,12 @@ namespace AIOPatcher.Server.Endpoints;
 /// </summary>
 public static class ScanSettingsEndpoints
 {
+    /// <param name="ReleaseChannel">Release-Kanal des Distro-Upgrade-Checks: "stable" (Standard) oder "prerelease".</param>
     public sealed record ScanSettingsDto(int UpdateScanHours, int ImageCheckHours, IReadOnlyList<int> AllowedHours, string? UpdatedBy, DateTime? UpdatedAt,
-        int AgentUpdateMinutes, IReadOnlyList<int> AllowedAgentMinutes, IReadOnlyList<TimingDto>? Timings = null);
+        int AgentUpdateMinutes, IReadOnlyList<int> AllowedAgentMinutes, IReadOnlyList<TimingDto>? Timings = null,
+        string ReleaseChannel = ReleaseChannels.Stable);
+
+    public sealed record ReleaseChannelRequest(string Channel);
 
     /// <summary>Weiteres Intervall (siehe <see cref="Services.Timings"/>): eingestellt, Standard, wählbare Werte in Minuten.</summary>
     public sealed record TimingDto(string Key, int Minutes, int DefaultMinutes, IReadOnlyList<int> Allowed);
@@ -31,6 +37,7 @@ public static class ScanSettingsEndpoints
         api.MapGet("/settings/scan", (ScanSchedule schedule) => Dto(schedule.Current));
         api.MapPut("/settings/scan", SaveAsync).RequireAuthorization(UserAccounts.AdminPolicy);
         api.MapPut("/settings/scan/timings", SaveTimingAsync).RequireAuthorization(UserAccounts.AdminPolicy);
+        api.MapPut("/settings/scan/release-channel", SaveReleaseChannelAsync).RequireAuthorization(UserAccounts.AdminPolicy);
         api.MapPut("/hosts/{id:guid}/scan", SaveHostAsync).RequireAuthorization(UserAccounts.OperatorPolicy);
     }
 
@@ -40,7 +47,52 @@ public static class ScanSettingsEndpoints
         var timings = Timings.All
             .Select(d => new TimingDto(d.Key, overrides.TryGetValue(d.Key, out var m) ? m : d.DefaultMinutes, d.DefaultMinutes, d.Allowed))
             .ToList();
-        return new(s.UpdateScanHours, s.ImageCheckHours, ScanSchedule.AllowedHours, s.UpdatedBy, s.UpdatedAt, s.AgentUpdateMinutes, ScanSchedule.AllowedAgentMinutes, timings);
+        return new(s.UpdateScanHours, s.ImageCheckHours, ScanSchedule.AllowedHours, s.UpdatedBy, s.UpdatedAt, s.AgentUpdateMinutes, ScanSchedule.AllowedAgentMinutes, timings,
+            ReleaseChannels.Normalize(s.ReleaseChannel));
+    }
+
+    /// <summary>
+    /// Release-Kanal des Distro-Upgrade-Checks setzen. Bei einem Wechsel prüfen alle Linux-Hosts beim nächsten Abruf neu,
+    /// damit Ziele aus dem anderen Kanal nicht bis zum nächsten Tages-Check stehen bleiben.
+    /// </summary>
+    public static async Task<IResult> SaveReleaseChannelAsync(ReleaseChannelRequest request, ClaimsPrincipal user, AppDbContext db, AuditLog audit, ScanSchedule schedule,
+        FeatureFlags features, CancellationToken ct)
+    {
+        if (!ReleaseChannels.All.Contains(request.Channel))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["channel"] = [L.T($"Erlaubt sind {string.Join(", ", ReleaseChannels.All)}.", $"Allowed are {string.Join(", ", ReleaseChannels.All)}.")],
+            });
+        }
+
+        var row = await db.ScanSettings.SingleOrDefaultAsync(s => s.Id == 1, ct);
+        if (row is null)
+        {
+            db.ScanSettings.Add(row = new ScanSettingsRecord());
+        }
+
+        var changed = ReleaseChannels.Normalize(row.ReleaseChannel) != request.Channel;
+        row.ReleaseChannel = request.Channel == ReleaseChannels.Stable ? null : request.Channel;
+        row.UpdatedBy = user.Identity?.Name;
+        row.UpdatedAt = DateTime.UtcNow;
+        if (changed)
+        {
+            audit.Add("release.channel", request.Channel == ReleaseChannels.Stable ? "stable releases only" : "including pre-releases");
+            if (features.IsOn(Feature.ReleaseReadiness))
+            {
+                var now = DateTime.UtcNow;
+                var hosts = await db.Hosts.Where(h => !h.IsRevoked && h.OsFamily == OsFamily.Linux).ToListAsync(ct);
+                foreach (var host in hosts.Where(ReleaseServerModule.CanCheck))
+                {
+                    host.ReleaseCheckRequestedAt = now;
+                }
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+        schedule.Use(row);
+        return Results.Ok(Dto(row));
     }
 
     /// <summary>Ein weiteres Intervall setzen (nur wählbare Werte; der Standard entfernt die Abweichung).</summary>

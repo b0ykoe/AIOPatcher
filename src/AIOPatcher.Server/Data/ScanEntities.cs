@@ -24,6 +24,13 @@ public sealed class ScanSettingsRecord
     [MaxLength(2000)]
     public string? TimingsJson { get; set; }
 
+    /// <summary>
+    /// Release-Kanal des Distro-Upgrade-Checks (<see cref="AIOPatcher.Contracts.ReleaseChannels"/>); null = "stable", also
+    /// nur erschienene Releases.
+    /// </summary>
+    [MaxLength(20)]
+    public string? ReleaseChannel { get; set; }
+
     [MaxLength(200)]
     public string? UpdatedBy { get; set; }
 

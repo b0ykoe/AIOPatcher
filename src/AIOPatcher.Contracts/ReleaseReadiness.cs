@@ -67,7 +67,30 @@ public static class ReadinessCodes
 
     /// <summary>Ein Befund konnte nicht erhoben werden (Befehl fehlt, keine Rechte).</summary>
     public const string CheckFailed = "checkFailed";
+
+    /// <summary>Das nächste Release ist eine Vorabversion (Debian testing, Ubuntu-Entwicklungsversion), kein stabiles Release.</summary>
+    public const string Prerelease = "prerelease";
 }
+
+/// <summary>
+/// Release-Kanal des Distro-Upgrade-Checks (Einstellungen → Allgemein): Welche Releases zählen als "nächstes Release"?
+/// </summary>
+public static class ReleaseChannels
+{
+    /// <summary>Nur erschienene, stabile Releases (Standard).</summary>
+    public const string Stable = "stable";
+
+    /// <summary>Auch Vorabversionen: Debian testing und die Ubuntu-Entwicklungsversion (do-release-upgrade -d). Zum Testen.</summary>
+    public const string Prerelease = "prerelease";
+
+    public static readonly IReadOnlyList<string> All = [Stable, Prerelease];
+
+    /// <summary>Unbekannt oder leer = <see cref="Stable"/>.</summary>
+    public static string Normalize(string? channel) => channel == Prerelease ? Prerelease : Stable;
+}
+
+/// <summary>Auftrag release.check: welcher Kanal gilt. Ohne Angabe (älterer Server) nur stabile Releases.</summary>
+public sealed record ReleaseCheckRequest(string? Channel = null);
 
 /// <param name="Code">Siehe <see cref="ReadinessCodes"/>.</param>
 /// <param name="Detail">Konkrete Werte in Englisch (Paketnamen, Pfade, Größen); null, wenn der Titel alles sagt.</param>
@@ -83,6 +106,7 @@ public sealed record ReadinessFinding(string Code, ReadinessSeverity Severity, s
 /// <param name="TargetName">Nächstes Release, wie es der Host nennt (Debian: Codename, Ubuntu: Version laut do-release-upgrade).</param>
 /// <param name="Method">Weg dorthin: "do-release-upgrade" (Ubuntu), "apt" (Debian), "proxmox", "none" (keiner bekannt).</param>
 /// <param name="UpgradeAvailable">Es gibt ein nächstes Release für diesen Host.</param>
+/// <param name="TargetIsPrerelease">Das Ziel ist eine Vorabversion (nur im Kanal <see cref="ReleaseChannels.Prerelease"/>).</param>
 public sealed record ReleaseReadinessReport(
     string? DistroId,
     string? Codename,
@@ -91,11 +115,37 @@ public sealed record ReleaseReadinessReport(
     string Method,
     bool UpgradeAvailable,
     IReadOnlyList<ReadinessFinding> Findings,
-    DateTime CheckedAtUtc)
+    DateTime CheckedAtUtc,
+    bool TargetIsPrerelease = false)
 {
     public int Blockers => Findings.Count(f => f.Severity == ReadinessSeverity.Blocker);
 
     public int Warnings => Findings.Count(f => f.Severity == ReadinessSeverity.Warning);
+
+    /// <summary>
+    /// Bericht auf den eingestellten Kanal zuschneiden. Im Kanal "stable" zählt eine Vorabversion nicht als nächstes
+    /// Release: Ziel und Hinweis fallen weg. Das fängt auch Agents ab, die den Kanal noch nicht kennen (sie nannten nach
+    /// trixie schon forky, das noch Debian testing ist), und Berichte, die vor einem Wechsel des Kanals gespeichert wurden.
+    /// </summary>
+    public ReleaseReadinessReport ForChannel(string? channel)
+    {
+        var prerelease = TargetName is not null
+                         && (TargetIsPrerelease || Method == Methods.Apt && DistroReleases.IsDebianPrerelease(TargetName));
+        if (!prerelease)
+        {
+            return this;
+        }
+
+        return ReleaseChannels.Normalize(channel) == ReleaseChannels.Prerelease
+            ? this with { TargetIsPrerelease = true }
+            : this with
+            {
+                TargetName = null,
+                UpgradeAvailable = false,
+                TargetIsPrerelease = false,
+                Findings = Findings.Where(f => f.Code != ReadinessCodes.Prerelease).ToList(),
+            };
+    }
 
     /// <summary>Methoden (siehe <see cref="Method"/>).</summary>
     public static class Methods
@@ -109,22 +159,32 @@ public sealed record ReleaseReadinessReport(
 
 /// <summary>
 /// Release-Folge der unterstützten Distributionen. Debian hat kein Werkzeug, das das nächste Release nennt (anders als
-/// Ubuntu mit "do-release-upgrade -c"), deshalb hier als Liste. Beim Erscheinen eines neuen Debian-Release ergänzen.
+/// Ubuntu mit "do-release-upgrade -c"), deshalb hier als Liste.
 /// </summary>
 public static class DistroReleases
 {
-    /// <summary>Debian: Codename und VERSION_ID in Reihenfolge.</summary>
-    public static readonly IReadOnlyList<(string Codename, string Version)> Debian =
+    /// <summary>
+    /// Debian: Codename, VERSION_ID und ob das Release schon erschienen ist (false = noch testing) in Reihenfolge.
+    /// Erscheint ein neues Release: dort Released auf true setzen und den nächsten Codename mit false anhängen.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Codename, string Version, bool Released)> Debian =
     [
-        ("buster", "10"),
-        ("bullseye", "11"),
-        ("bookworm", "12"),
-        ("trixie", "13"),
-        ("forky", "14"),
+        ("buster", "10", true),
+        ("bullseye", "11", true),
+        ("bookworm", "12", true),
+        ("trixie", "13", true),
+        ("forky", "14", false),
     ];
 
-    /// <summary>Nächster Debian-Codename nach diesem; null beim neuesten bekannten oder bei unbekanntem Namen.</summary>
-    public static string? NextDebian(string? codename)
+    /// <summary>Ist das ein bekannter Debian-Codename, der noch nicht erschienen ist (testing)?</summary>
+    public static bool IsDebianPrerelease(string? codename) =>
+        Debian.Any(d => !d.Released && string.Equals(d.Codename, codename?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Nächster Debian-Codename nach diesem; null beim neuesten bekannten oder bei unbekanntem Namen. Ein noch nicht
+    /// erschienenes Release (testing) nur mit <paramref name="includePrerelease"/>.
+    /// </summary>
+    public static string? NextDebian(string? codename, bool includePrerelease = false)
     {
         if (string.IsNullOrWhiteSpace(codename))
         {
@@ -141,7 +201,13 @@ public static class DistroReleases
             }
         }
 
-        return index >= 0 && index + 1 < Debian.Count ? Debian[index + 1].Codename : null;
+        if (index < 0 || index + 1 >= Debian.Count)
+        {
+            return null;
+        }
+
+        var next = Debian[index + 1];
+        return next.Released || includePrerelease ? next.Codename : null;
     }
 
     /// <summary>Alle bekannten Codenames (Debian), für den Suiten-Vergleich bei Fremdquellen.</summary>

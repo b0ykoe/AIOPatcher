@@ -27,17 +27,20 @@ public static class ReportEndpoints
     public sealed record ReleaseFindingRow(string Code, ReadinessSeverity Severity, string? Detail);
 
     /// <summary>Eine Zeile des Distro-Upgrade-Berichts: wo der Host steht und was dem nächsten Release im Weg ist.</summary>
+    /// <param name="TargetIsPrerelease">Das nächste Release ist eine Vorabversion (nur im Kanal "prerelease").</param>
     public sealed record ReleaseRow(
         Guid HostId, string Host, string Site, string Os, string Status,
         string? Codename, string? VersionId, string? TargetName, string Method,
         bool UpgradeAvailable, int Blockers, int Warnings, DateTime? CheckedAt,
-        IReadOnlyList<ReleaseFindingRow> Findings);
+        IReadOnlyList<ReleaseFindingRow> Findings, bool TargetIsPrerelease = false);
 
     /// <param name="Checked">Hosts mit einem Ergebnis; davon sind <paramref name="Newest"/> schon auf dem neuesten Release.</param>
     public sealed record ReleaseSummary(int Hosts, int Checked, int Unchecked, int UpgradeAvailable, int Ready, int Blocked, int Newest);
 
     /// <param name="Enabled">Schalter „Upgrade-Bereitschaft“ an; sonst bleibt der Bericht leer.</param>
-    public sealed record ReleaseReport(DateTime GeneratedAt, Guid? SiteId, string? SiteName, bool Enabled, ReleaseSummary Summary, IReadOnlyList<ReleaseRow> Hosts);
+    /// <param name="Channel">Release-Kanal ("stable" oder "prerelease"), Einstellungen → Allgemein.</param>
+    public sealed record ReleaseReport(DateTime GeneratedAt, Guid? SiteId, string? SiteName, bool Enabled, ReleaseSummary Summary, IReadOnlyList<ReleaseRow> Hosts,
+        string Channel = ReleaseChannels.Stable);
 
     public static void MapReportEndpoints(this IEndpointRouteBuilder app)
     {
@@ -50,11 +53,11 @@ public static class ReportEndpoints
             var name = $"aiopatcher-report-{report.SiteName ?? "all"}-{report.To:yyyy-MM-dd}.csv".Replace(' ', '-');
             return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ToCsv(report))).ToArray(), "text/csv; charset=utf-8", name);
         });
-        group.MapGet("/release", async (Guid? siteId, AppDbContext db, AIOPatcherOptions options, FeatureFlags features, CancellationToken ct) =>
-            Results.Ok(await BuildReleaseAsync(db, options, features, siteId, ct)));
-        group.MapGet("/release.csv", async (Guid? siteId, AppDbContext db, AIOPatcherOptions options, FeatureFlags features, CancellationToken ct) =>
+        group.MapGet("/release", async (Guid? siteId, AppDbContext db, AIOPatcherOptions options, FeatureFlags features, ScanSchedule schedule, CancellationToken ct) =>
+            Results.Ok(await BuildReleaseAsync(db, options, features, siteId, schedule.ReleaseChannel, ct)));
+        group.MapGet("/release.csv", async (Guid? siteId, AppDbContext db, AIOPatcherOptions options, FeatureFlags features, ScanSchedule schedule, CancellationToken ct) =>
         {
-            var report = await BuildReleaseAsync(db, options, features, siteId, ct);
+            var report = await BuildReleaseAsync(db, options, features, siteId, schedule.ReleaseChannel, ct);
             var name = $"aiopatcher-distro-upgrade-{report.SiteName ?? "all"}-{report.GeneratedAt:yyyy-MM-dd}.csv".Replace(' ', '-');
             return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ToCsv(report))).ToArray(), "text/csv; charset=utf-8", name);
         });
@@ -115,13 +118,15 @@ public static class ReportEndpoints
     /// Bereitschaft aller Linux-Hosts für das nächste Distro-Release: der jeweils letzte Stand des Agents, es wird
     /// nichts neu angefragt. Oben steht, was Arbeit macht (Blocker, dann bereit, dann neuestes Release, dann nie geprüft).
     /// </summary>
-    public static async Task<ReleaseReport> BuildReleaseAsync(AppDbContext db, AIOPatcherOptions options, FeatureFlags features, Guid? siteId, CancellationToken ct)
+    /// <param name="channel">Release-Kanal: im Kanal "stable" zählen gespeicherte Vorabversionen nicht als nächstes Release.</param>
+    public static async Task<ReleaseReport> BuildReleaseAsync(AppDbContext db, AIOPatcherOptions options, FeatureFlags features, Guid? siteId, string channel, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
+        channel = ReleaseChannels.Normalize(channel);
         var siteName = siteId is null ? null : await db.Sites.Where(s => s.Id == siteId).Select(s => s.Name).FirstOrDefaultAsync(ct);
         if (!features.IsOn(Feature.ReleaseReadiness))
         {
-            return new ReleaseReport(now, siteId, siteName, false, new ReleaseSummary(0, 0, 0, 0, 0, 0, 0), []);
+            return new ReleaseReport(now, siteId, siteName, false, new ReleaseSummary(0, 0, 0, 0, 0, 0, 0), [], channel);
         }
 
         var onlineSince = now - options.OfflineAfter;
@@ -135,15 +140,21 @@ public static class ReportEndpoints
             .Select(h =>
             {
                 var row = stored.GetValueOrDefault(h.Id);
-                var report = ReleaseServerModule.Parse(row);
-                List<ReleaseFindingRow> findings = report is null
-                    ? []
-                    : report.Findings.Select(x => new ReleaseFindingRow(x.Code, x.Severity, x.Detail)).ToList();
+                var report = ReleaseServerModule.Parse(row, channel);
                 var status = h.LastSeenAt is null ? "Pending" : h.LastSeenAt >= onlineSince ? "Online" : "Offline";
+                if (report is null)
+                {
+                    // Noch nie geprüft (oder gespeicherter Bericht nicht lesbar): nur die Spalten
+                    return new ReleaseRow(h.Id, h.Name, h.Site, h.OsName ?? nameof(OsFamily.Linux), status,
+                        row?.Codename, h.OsVersion, row?.TargetName, row?.Method ?? ReleaseReadinessReport.Methods.None,
+                        row?.UpgradeAvailable ?? false, row?.Blockers ?? 0, row?.Warnings ?? 0, row?.CheckedAt, []);
+                }
+
+                // Aus dem Bericht selbst, nicht aus den Spalten: er ist schon auf den aktuellen Kanal zugeschnitten
                 return new ReleaseRow(h.Id, h.Name, h.Site, h.OsName ?? nameof(OsFamily.Linux), status,
-                    report?.Codename ?? row?.Codename, report?.VersionId ?? h.OsVersion, row?.TargetName,
-                    row?.Method ?? ReleaseReadinessReport.Methods.None, row?.UpgradeAvailable ?? false,
-                    row?.Blockers ?? 0, row?.Warnings ?? 0, row?.CheckedAt, findings);
+                    report.Codename ?? row?.Codename, report.VersionId ?? h.OsVersion, report.TargetName, report.Method,
+                    report.UpgradeAvailable, report.Blockers, report.Warnings, row?.CheckedAt,
+                    report.Findings.Select(x => new ReleaseFindingRow(x.Code, x.Severity, x.Detail)).ToList(), report.TargetIsPrerelease);
             })
             .OrderBy(Rank).ThenBy(r => r.Site).ThenBy(r => r.Host, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -156,7 +167,7 @@ public static class ReportEndpoints
             rows.Count(r => r.UpgradeAvailable && r.Blockers == 0),
             rows.Count(r => r.UpgradeAvailable && r.Blockers > 0),
             rows.Count(r => r.CheckedAt is not null && !r.UpgradeAvailable));
-        return new ReleaseReport(now, siteId, siteName, true, summary, rows);
+        return new ReleaseReport(now, siteId, siteName, true, summary, rows, channel);
 
         static int Rank(ReleaseRow r) => r.CheckedAt is null ? 3 : !r.UpgradeAvailable ? 2 : r.Blockers > 0 ? 0 : 1;
     }
@@ -173,7 +184,8 @@ public static class ReportEndpoints
         {
             string[] values =
             [
-                r.Host, r.Site, r.Os, r.Status, r.Codename ?? r.VersionId ?? "", r.TargetName ?? "", r.Method,
+                r.Host, r.Site, r.Os, r.Status, r.Codename ?? r.VersionId ?? "",
+                r.TargetName is null ? "" : r.TargetIsPrerelease ? $"{r.TargetName} ({(L.IsGerman ? "Vorabversion" : "pre-release")})" : r.TargetName, r.Method,
                 Num(r.Blockers), Num(r.Warnings), r.CheckedAt?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "",
                 string.Join(" | ", r.Findings.Select(x => x.Detail is null ? $"{x.Severity}: {x.Code}" : $"{x.Severity}: {x.Code} ({x.Detail})")),
             ];

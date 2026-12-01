@@ -3,11 +3,12 @@ import { Link } from "react-router";
 import { Alert, Anchor, Badge, Button, Card, Group, Loader, SimpleGrid, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconArrowUpCircle, IconDownload, IconPrinter, IconRefresh, IconServer, IconVersions } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, formatDateTime, formatRelative, type ReadinessSeverity, type ReleaseMethod } from "../api";
+import { api, formatDateTime, formatRelative, type ReadinessSeverity, type ReleaseChannel, type ReleaseMethod } from "../api";
 import { useCan } from "../App";
 import { useSiteScope } from "../siteScope";
 import { FeatureOffHint } from "../features";
 import { EmptyState, errorText, notifyError, notifySuccess, PageHeader, StatCard } from "../components/ui";
+import { PrereleaseBadge } from "../components/ReleaseReadinessCard";
 
 const tabular = { fontVariantNumeric: "tabular-nums" } as const;
 
@@ -38,6 +39,8 @@ interface ReleaseRow {
   warnings: number;
   checkedAt: string | null;
   findings: Finding[];
+  /** Ziel ist eine Vorabversion (nur im Kanal "prerelease") */
+  targetIsPrerelease?: boolean;
 }
 
 interface ReleaseReport {
@@ -47,6 +50,8 @@ interface ReleaseReport {
   enabled: boolean;
   summary: { hosts: number; checked: number; unchecked: number; upgradeAvailable: number; ready: number; blocked: number; newest: number };
   hosts: ReleaseRow[];
+  /** Release-Kanal (Einstellungen → Allgemein) */
+  channel?: ReleaseChannel;
 }
 
 interface BulkCheck {
@@ -103,7 +108,9 @@ export function ReleaseReportPage() {
     <>
       <PageHeader
         title={t("release.title")}
-        description={report ? t("releaseReport.generated", { date: formatDateTime(report.generatedAt) }) : undefined}
+        description={report
+          ? `${t("releaseReport.generated", { date: formatDateTime(report.generatedAt) })} · ${t(`releaseReport.channel_${report.channel ?? "stable"}`)}`
+          : undefined}
         actions={
           <Group gap="sm" className="no-print">
             {can.operate && !mirror && report?.enabled && (
@@ -176,7 +183,10 @@ export function ReleaseReportPage() {
                           <Text size="xs" c="dimmed">{r.os}</Text>
                         </Table.Td>
                         <Table.Td>
-                          <Text size="sm">{r.targetName ?? "–"}</Text>
+                          <Group gap="xs" wrap="nowrap">
+                            <Text size="sm">{r.targetName ?? "–"}</Text>
+                            {r.targetIsPrerelease && <PrereleaseBadge />}
+                          </Group>
                           {r.upgradeAvailable && r.method !== "none" && <Text size="xs" c="dimmed">{t(`release.method_${r.method}`)}</Text>}
                         </Table.Td>
                         <Table.Td>

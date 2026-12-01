@@ -311,6 +311,7 @@ public sealed record RenewAnswer(string CertificateSigningRequestPem);
 [JsonSerializable(typeof(RunningServices))]
 [JsonSerializable(typeof(HostMetrics))]
 [JsonSerializable(typeof(ReleaseReadinessReport))]
+[JsonSerializable(typeof(ReleaseCheckRequest))]
 [JsonSerializable(typeof(FirewallStatus))]
 [JsonSerializable(typeof(RemoteAccessList))]
 [JsonSerializable(typeof(UserList))]

@@ -32,6 +32,7 @@ public static class ReleaseReadiness
     /// <param name="IsContainer">LXC/Docker: kein eigener Kernel, kein /boot, kein GRUB.</param>
     /// <param name="UpgraderAvailable">Ubuntu: do-release-upgrade ist vorhanden.</param>
     /// <param name="CheckErrors">Was nicht geprüft werden konnte (Befehl fehlt, keine Rechte, Zeitüberschreitung).</param>
+    /// <param name="TargetIsPrerelease">Das Ziel ist Debian testing bzw. die Ubuntu-Entwicklungsversion (Kanal "prerelease").</param>
     public sealed record Inputs(
         string? DistroId = null,
         string? Codename = null,
@@ -52,7 +53,8 @@ public static class ReleaseReadiness
         bool IsProxmox = false,
         bool IsContainer = false,
         bool UpgraderAvailable = true,
-        IReadOnlyList<string>? CheckErrors = null);
+        IReadOnlyList<string>? CheckErrors = null,
+        bool TargetIsPrerelease = false);
 
     /// <summary>Alle Regeln. Reihenfolge der Befunde: Blocker, dann Hinweise, dann Infos.</summary>
     public static ReleaseReadinessReport Evaluate(Inputs input, DateTime nowUtc)
@@ -75,6 +77,15 @@ public static class ReleaseReadiness
         {
             Add(ReadinessCodes.UnknownDistro, ReadinessSeverity.Info,
                 $"{input.DistroId ?? "unknown"} {input.VersionId ?? ""}".Trim() + ": no upgrade path known. Only Debian and Ubuntu are checked.");
+        }
+
+        var prerelease = target is not null && input.TargetIsPrerelease;
+        if (prerelease)
+        {
+            var kind = input.DistroId == "ubuntu" ? "the Ubuntu development release" : "Debian testing";
+            Add(ReadinessCodes.Prerelease, ReadinessSeverity.Warning,
+                $"{target} is {kind}, not a stable release yet. It is listed because the release channel includes pre-releases; " +
+                "upgrade test systems only, and expect breakage until it is released.");
         }
 
         if (input.IsContainer)
@@ -188,7 +199,7 @@ public static class ReleaseReadiness
             .OrderBy(f => f.Severity)
             .ThenBy(f => f.Code, StringComparer.Ordinal)
             .ToList();
-        return new ReleaseReadinessReport(input.DistroId, input.Codename, input.VersionId, target, method, target is not null, sorted, nowUtc);
+        return new ReleaseReadinessReport(input.DistroId, input.Codename, input.VersionId, target, method, target is not null, sorted, nowUtc, prerelease);
     }
 
     /// <summary>Welcher Weg führt zum nächsten Release?</summary>
@@ -213,7 +224,7 @@ public static class ReleaseReadiness
         var blockers = report.Blockers;
         var warnings = report.Warnings;
         var state = blockers > 0 ? $"{blockers} blocker(s)" : "ready";
-        return $"{report.TargetName} available, {state}" + (warnings > 0 ? $", {warnings} note(s)." : ".");
+        return $"{report.TargetName}{(report.TargetIsPrerelease ? " (pre-release)" : "")} available, {state}" + (warnings > 0 ? $", {warnings} note(s)." : ".");
     }
 
     // --- Teilauswertungen (einzeln testbar) ---------------------------------------------------------

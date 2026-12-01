@@ -17,7 +17,11 @@ public static class ReleaseReadinessCheck
 
     public static bool Available => OperatingSystem.IsLinux() && (File.Exists("/usr/bin/dpkg") || File.Exists("/usr/bin/apt-get"));
 
-    public static async Task<ReleaseReadinessReport> CollectAsync(Action<string> log, CancellationToken ct)
+    /// <param name="includePrerelease">
+    /// Kanal "prerelease": auch Debian testing bzw. die Ubuntu-Entwicklungsversion als nächstes Release nennen. Sonst nur
+    /// erschienene, stabile Releases.
+    /// </param>
+    public static async Task<ReleaseReadinessReport> CollectAsync(Action<string> log, bool includePrerelease, CancellationToken ct)
     {
         var errors = new List<string>();
         var osRelease = ReadOsRelease();
@@ -27,10 +31,12 @@ public static class ReleaseReadinessCheck
         var proxmox = File.Exists("/usr/bin/pveversion");
         var container = IsContainer();
 
-        log($"[agent] Checking upgrade readiness: {distro ?? "unknown"} {versionId ?? ""} ({codename ?? "no codename"}).");
+        log($"[agent] Checking upgrade readiness: {distro ?? "unknown"} {versionId ?? ""} ({codename ?? "no codename"}), " +
+            (includePrerelease ? "including pre-releases." : "stable releases only."));
 
         // Nächstes Release: Ubuntu weiß es selbst, für Debian steht die Reihenfolge in den Contracts.
         string? target = null;
+        var prerelease = false;
         var upgraderAvailable = true;
         if (proxmox)
         {
@@ -41,23 +47,20 @@ public static class ReleaseReadinessCheck
             upgraderAvailable = File.Exists("/usr/bin/do-release-upgrade");
             if (upgraderAvailable)
             {
-                if (await TryRunAsync("/usr/bin/do-release-upgrade", ["-c"], Network, ct) is { } check)
+                target = await UbuntuNextReleaseAsync(["-c"], errors, ct);
+                if (target is null && includePrerelease)
                 {
-                    target = ReleaseReadiness.ParseReleaseUpgradeCheck(check.StandardOutput + "\n" + check.StandardError);
-                    if (target is null && check.ExitCode is not (0 or 1))
-                    {
-                        errors.Add($"do-release-upgrade -c failed (exit {check.ExitCode}): the next release could not be determined.");
-                    }
-                }
-                else
-                {
-                    errors.Add("do-release-upgrade -c could not be run: the next release could not be determined.");
+                    // Schon auf dem neuesten stabilen Release: kommt danach eine Entwicklungsversion? (-d nimmt das nächste
+                    // Release überhaupt; hätte es ein stabiles gegeben, hätte schon -c es genannt.)
+                    target = await UbuntuNextReleaseAsync(["-c", "-d"], errors, ct);
+                    prerelease = target is not null;
                 }
             }
         }
         else if (distro == "debian")
         {
-            target = DistroReleases.NextDebian(codename);
+            target = DistroReleases.NextDebian(codename, includePrerelease);
+            prerelease = DistroReleases.IsDebianPrerelease(target);
         }
 
         // --- Zustand der Paketverwaltung ------------------------------------------------------------
@@ -136,7 +139,7 @@ public static class ReleaseReadinessCheck
             rootFree, bootFree,
             foreign, BrokenSources: null, risky,
             grubDevices, missingDevices, grubPc,
-            proxmox, container, upgraderAvailable, errors), DateTime.UtcNow);
+            proxmox, container, upgraderAvailable, errors, prerelease), DateTime.UtcNow);
 
         foreach (var finding in report.Findings)
         {
@@ -144,6 +147,28 @@ public static class ReleaseReadinessCheck
         }
 
         return report;
+    }
+
+    /// <summary>
+    /// Ubuntu: nächstes Release laut do-release-upgrade (Meta-Release-Datei im Netz). Mit "-d" auch die
+    /// Entwicklungsversion. Null = keins, Fehler landen als Hinweis in <paramref name="errors"/>.
+    /// </summary>
+    private static async Task<string?> UbuntuNextReleaseAsync(string[] arguments, List<string> errors, CancellationToken ct)
+    {
+        var command = "do-release-upgrade " + string.Join(' ', arguments);
+        if (await TryRunAsync("/usr/bin/do-release-upgrade", arguments, Network, ct) is not { } check)
+        {
+            errors.Add($"{command} could not be run: the next release could not be determined.");
+            return null;
+        }
+
+        var target = ReleaseReadiness.ParseReleaseUpgradeCheck(check.StandardOutput + "\n" + check.StandardError);
+        if (target is null && check.ExitCode is not (0 or 1))
+        {
+            errors.Add($"{command} failed (exit {check.ExitCode}): the next release could not be determined.");
+        }
+
+        return target;
     }
 
     /// <summary>Freier Platz in "/" und – nur wenn es eine eigene Partition ist – in "/boot".</summary>

@@ -8,6 +8,14 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+- **Choose which releases the distro upgrade check offers:** Settings → General has a new setting, "Releases for
+  the distro upgrade check". The default is "Stable releases only (recommended)". "Including pre-releases" also lists
+  Debian testing and the Ubuntu development release as the next release. They are marked "Pre-release" in the report
+  and on the host page, and come with a note saying they are meant for test systems only. When you change the
+  setting, every Linux host checks again on its next poll. Ubuntu development releases need an agent from this
+  version; agents update themselves.
+
 ### Improved
 - **policy.json now lists every setting the agent knows:** when the agent starts, which includes the first start
   after an update, it adds any setting missing from the host's policy.json and gives it its default value. On hosts
@@ -16,6 +24,12 @@ Written for users, not as a list of commits.
   and so does anything else in the file. The lite agents for Windows and older Linux systems do the same for the
   settings they support. Nothing changes in behavior: the added values are the ones that already applied when they
   were missing.
+
+### Fixed
+- **The distro upgrade check no longer treats Debian testing as the next release:** on Debian 13 (trixie) hosts it
+  offered "forky", which is still in testing, as if it were available. Now only releases that are out count, unless
+  you include pre-releases. Results that were already stored are corrected right away; you don't have to wait for the
+  next check or update the agents.
 
 ## [0.18.2] - 2026-12-01
 

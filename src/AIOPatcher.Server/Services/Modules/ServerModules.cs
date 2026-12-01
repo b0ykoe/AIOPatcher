@@ -47,6 +47,9 @@ public sealed class ModuleContext(
     /// <summary>Einstellbares Intervall (Einstellungen → Intervalle), ohne Einstellungen der Standard.</summary>
     public TimeSpan Timing(string key) => schedule?.Interval(key) ?? Timings.Default(key);
 
+    /// <summary>Release-Kanal des Distro-Upgrade-Checks; ohne Einstellungen "stable".</summary>
+    public string ReleaseChannel => schedule?.ReleaseChannel ?? ReleaseChannels.Stable;
+
     /// <summary>Wann der Server diese Aktion bei diesem Host zuletzt angefordert hat (aus AgentTasks).</summary>
     public DateTime? LastRequested(string module, string action) =>
         lastRequested.TryGetValue((module, action), out var at) ? at : null;

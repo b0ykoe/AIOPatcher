@@ -27,26 +27,28 @@ public sealed class ReleaseServerModule : ServerModule
         }
 
         var last = context.LastRequested(Id, ModuleActions.Check);
+        var check = new PlannedTask(ModuleActions.Check,
+            PullJsonContext.ToElement(new ReleaseCheckRequest(context.ReleaseChannel), PullJsonContext.Default.ReleaseCheckRequest));
 
-        // "Jetzt prüfen" im Dashboard
+        // "Jetzt prüfen" im Dashboard (auch nach einem Wechsel des Release-Kanals)
         if (host.ReleaseCheckRequestedAt is { } at && !(last >= at))
         {
-            return new PlannedTask(ModuleActions.Check);
+            return check;
         }
 
         if (last is null)
         {
-            return new PlannedTask(ModuleActions.Check);
+            return check;
         }
 
         // Nach Installation oder Neustart noch einmal: die Blocker "offene Updates" und "Neustart steht aus" sind dann erledigt
         var changed = new[] { context.LastRequested(AgentModules.Updates, ModuleActions.Install), context.LastRequested(AgentModules.Updates, ModuleActions.Reboot) }.Max();
         if (changed > last && context.Now - last >= AfterPatch)
         {
-            return new PlannedTask(ModuleActions.Check);
+            return check;
         }
 
-        return context.Now - last >= Interval ? new PlannedTask(ModuleActions.Check) : null;
+        return context.Now - last >= Interval ? check : null;
     }
 
     public override async Task<JsonElement?> HandleAsync(ModuleContext context, ManagedHost host, AgentTaskRecord task, TaskResultRequest result, CancellationToken ct)
@@ -56,9 +58,14 @@ public sealed class ReleaseServerModule : ServerModule
             return null;
         }
 
-        await StoreAsync(context.Db, host.Id, report, ct);
+        // Ältere Agents kennen den Kanal nicht und nennen auch Debian testing als nächstes Release
+        await StoreAsync(context.Db, host.Id, report.ForChannel(context.ReleaseChannel), ct);
         return null;
     }
+
+    /// <summary>Kann der Agent dieses Hosts release.check (Linux, Modul gemeldet und nicht abgeschaltet)?</summary>
+    public static bool CanCheck(ManagedHost host) =>
+        host.OsFamily == OsFamily.Linux && ModuleJson.Usable(host, AgentModules.Release) && ModuleJson.Supports(host, AgentModules.Release, ModuleActions.Check);
 
     /// <summary>Bericht speichern (eine Zeile je Host, immer der letzte Stand).</summary>
     public static async Task StoreAsync(AppDbContext db, Guid hostId, ReleaseReadinessReport report, CancellationToken ct)
@@ -82,8 +89,11 @@ public sealed class ReleaseServerModule : ServerModule
         await db.SaveChangesAsync(ct);
     }
 
-    /// <summary>Gespeicherten Bericht lesen; null, wenn keiner da oder er nicht lesbar ist.</summary>
-    public static ReleaseReadinessReport? Parse(HostReleaseReadiness? row)
+    /// <summary>
+    /// Gespeicherten Bericht lesen, zugeschnitten auf den aktuellen Release-Kanal (ein vor dem Wechsel auf "stable"
+    /// gespeichertes testing-Ziel verschwindet sofort); null, wenn keiner da oder er nicht lesbar ist.
+    /// </summary>
+    public static ReleaseReadinessReport? Parse(HostReleaseReadiness? row, string channel)
     {
         if (row is null || string.IsNullOrEmpty(row.Json))
         {
@@ -92,7 +102,7 @@ public sealed class ReleaseServerModule : ServerModule
 
         try
         {
-            return JsonSerializer.Deserialize(row.Json, PullJsonContext.Default.ReleaseReadinessReport);
+            return JsonSerializer.Deserialize(row.Json, PullJsonContext.Default.ReleaseReadinessReport)?.ForChannel(channel);
         }
         catch (JsonException)
         {

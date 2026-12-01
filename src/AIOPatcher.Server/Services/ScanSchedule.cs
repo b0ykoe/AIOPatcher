@@ -45,6 +45,9 @@ public sealed class ScanSchedule
     /// <summary>Wie oft einem Agent eine neuere Version angeboten wird (läuft ein Update, wartet das nächste Angebot so lange).</summary>
     public TimeSpan AgentUpdateInterval => TimeSpan.FromMinutes(_current.AgentUpdateMinutes);
 
+    /// <summary>Release-Kanal des Distro-Upgrade-Checks ("stable" oder "prerelease").</summary>
+    public string ReleaseChannel => AIOPatcher.Contracts.ReleaseChannels.Normalize(_current.ReleaseChannel);
+
     public static bool IsAllowedAgentMinutes(int minutes) => AllowedAgentMinutes.Contains(minutes);
 
     /// <summary>null (= Standard) oder einer der wählbaren Werte.</summary>
