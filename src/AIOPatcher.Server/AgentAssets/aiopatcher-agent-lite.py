@@ -101,6 +101,26 @@ def write_file(path, content, mode=0o600):
     os.replace(tmp, path)
 
 
+# Switches of policy.json the lite agent knows, with their defaults. Missing ones are added on enroll and on every start
+# (so also after an update): the file always shows all of them. Existing values and other keys stay as they are.
+POLICY_DEFAULTS = (("allowPatch", "All"), ("allowReboot", True), ("allowMonitoringChanges", False), ("disabledModules", []))
+
+
+def complete_policy(state_dir):
+    path = os.path.join(state_dir, "policy.json")
+    policy = read_json(path) if os.path.exists(path) else {}
+    if not isinstance(policy, dict):
+        return []  # unreadable: leave it alone, tasks fall back to the defaults
+    missing = [key for key, _ in POLICY_DEFAULTS if key not in policy]
+    if not missing:
+        return []
+    completed = collections.OrderedDict((key, policy.get(key, value)) for key, value in POLICY_DEFAULTS)
+    for key, value in policy.items():
+        completed.setdefault(key, value)
+    write_file(path, json.dumps(completed, indent=2) + "\n")
+    return missing
+
+
 def read_json(path, default=None):
     try:
         with open(path) as f:
@@ -1803,9 +1823,7 @@ def enroll(args):
     install_certificate(state_dir, key_path, data["clientCertificatePem"])
     write_file(os.path.join(state_dir, "agent.json"),
                json.dumps({"serverUrl": "{0}://{1}".format(url.scheme, url.netloc), "hostId": data["hostId"], "siteId": data["siteId"]}, indent=2))
-    policy = os.path.join(state_dir, "policy.json")
-    if not os.path.exists(policy):
-        write_file(policy, json.dumps({"allowPatch": "All", "allowReboot": True, "disabledModules": []}, indent=2) + "\n")
+    complete_policy(state_dir)
     for name in ("pending-result.json",):
         if os.path.exists(os.path.join(state_dir, name)):
             os.remove(os.path.join(state_dir, name))
@@ -1904,6 +1922,12 @@ def run_loop(args):
     state_dir = args_get(args, "--state-dir", DEFAULT_STATE)
     server = Server(state_dir)
     log("AIOPatcher lite agent {0} started. Server {1}, host {2}".format(AGENT_VERSION, server.config["serverUrl"], server.config["hostId"]))
+    try:
+        added = complete_policy(state_dir)
+        if added:
+            log("policy.json: added missing settings with their defaults: {0}.".format(", ".join(added)))
+    except (IOError, OSError) as e:
+        log("policy.json could not be completed: {0}".format(e))
     interval = 30
     while True:
         wait = interval

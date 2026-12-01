@@ -8,6 +8,15 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Improved
+- **policy.json now lists every setting the agent knows:** when the agent starts, which includes the first start
+  after an update, it adds any setting missing from the host's policy.json and gives it its default value. On hosts
+  that were set up with an older version you no longer need to know the names of newer settings (such as
+  `allowContainerManagement` or `allowComposeEdit`) to find and change them. Values you set yourself stay unchanged,
+  and so does anything else in the file. The lite agents for Windows and older Linux systems do the same for the
+  settings they support. Nothing changes in behavior: the added values are the ones that already applied when they
+  were missing.
+
 ## [0.18.2] - 2026-12-01
 
 ### Improved

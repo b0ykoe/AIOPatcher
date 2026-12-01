@@ -110,7 +110,15 @@ public static class EnrollCommand
         AgentState.Save(stateDir, new AgentConfig(serverUri.GetLeftPart(UriPartial.Authority), response.HostId, response.SiteId, publicUri?.GetLeftPart(UriPartial.Authority)),
             ca.ExportCertificatePem(), response.ClientCertificatePem, key);
 
-        AgentPolicy.WriteDefaultIfMissing(stateDir);
+        try
+        {
+            AgentPolicy.Complete(stateDir); // neu: alle Standardwerte; schon vorhanden (erneute Registrierung): Fehlendes ergänzen
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
+        {
+            await Console.Error.WriteLineAsync($"Warning: {AgentPolicy.FileName} could not be completed: {ex.Message}");
+        }
+
         AIOPatcher.Agent.Maintenance.UpdateState.Reset(stateDir); // evtl. anderer Server: Update-Schlüssel neu lernen
         AIOPatcher.Agent.Jobs.PendingResult.Delete(stateDir); // Antwort an einen früheren Server ist hier wertlos
         Console.WriteLine($"Enrolled. Host ID {response.HostId}, data in {stateDir}");

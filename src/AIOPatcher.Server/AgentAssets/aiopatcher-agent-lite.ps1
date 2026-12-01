@@ -60,6 +60,32 @@ function Write-Json([string]$Path, $Value) {
     Move-Item -Path $tmp -Destination $Path -Force
 }
 
+# Switches of policy.json the lite agent knows, with their defaults. Missing ones are added on enroll and on every
+# start (so also after an update): the file always shows all of them. Existing values and other keys stay as they are.
+# Returns the added keys; an unreadable file is left alone (tasks fall back to the defaults).
+function Complete-Policy {
+    $path = Join-Path $StateDir 'policy.json'
+    $defaults = [ordered]@{ allowPatch = 'All'; allowReboot = $true; allowMonitoringChanges = $false; disabledModules = @() }
+    $policy = $null
+    $names = @()
+    if (Test-Path $path) {
+        try { $policy = Read-Json $path } catch { return }
+        if ($policy -isnot [Management.Automation.PSCustomObject]) { return }
+        $names = @($policy.PSObject.Properties | ForEach-Object { $_.Name })
+    }
+    $missing = @($defaults.Keys | Where-Object { $names -notcontains $_ })
+    if ($missing.Count -eq 0) { return }
+    $completed = [ordered]@{}
+    foreach ($key in $defaults.Keys) {
+        if ($names -contains $key) { $completed[$key] = $policy.$key } else { $completed[$key] = $defaults[$key] }
+    }
+    foreach ($name in $names) {
+        if (-not $completed.Contains($name)) { $completed[$name] = $policy.$name }
+    }
+    Write-Json $path $completed
+    return $missing
+}
+
 function UtcNow { return [DateTime]::UtcNow.ToString('o') }
 
 # --- Key, certificate, connection --------------------------------------------------------------------
@@ -1678,9 +1704,7 @@ function Invoke-Enroll {
     $thumb = Install-ClientCertificate $data.clientCertificatePem $ecdsa
     $uri = [Uri]$Server
     Write-Json (Join-Path $StateDir 'agent.json') @{ serverUrl = "$($uri.Scheme)://$($uri.Authority)"; hostId = $data.hostId; siteId = $data.siteId; certificateThumbprint = $thumb }
-    if (-not (Test-Path (Join-Path $StateDir 'policy.json'))) {
-        Write-Json (Join-Path $StateDir 'policy.json') @{ allowPatch = 'All'; allowReboot = $true; disabledModules = @() }
-    }
+    $null = Complete-Policy
     # A pending result for a previous server is worthless after re-enrolling
     Remove-Item (Join-Path $StateDir 'pending-result.json') -Force -ErrorAction SilentlyContinue
     Write-Host "Enrolled. Host ID $($data.hostId), data in $StateDir"
@@ -1705,6 +1729,12 @@ function Invoke-Loop {
     $config = Read-Json (Join-Path $StateDir 'agent.json')
     if ($null -eq $config) { throw "Agent is not enrolled ($StateDir)." }
     Write-AgentLog "AIOPatcher lite agent $AgentVersion started. Server $($config.serverUrl), host $($config.hostId)"
+    try {
+        $added = @(Complete-Policy)
+        if ($added.Count -gt 0) { Write-AgentLog "policy.json: added missing settings with their defaults: $($added -join ', ')." }
+    } catch {
+        Write-AgentLog "policy.json could not be completed: $($_.Exception.Message)"
+    }
     $interval = 30
     while ($true) {
         $wait = $interval

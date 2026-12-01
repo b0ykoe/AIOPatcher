@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace AIOPatcher.Agent;
@@ -129,13 +130,57 @@ public sealed record AgentPolicy(PatchPermission AllowPatch = PatchPermission.Al
                ?? throw new InvalidDataException($"{FileName} is empty.");
     }
 
-    public static void WriteDefaultIfMissing(string directory)
+    /// <summary>
+    /// policy.json vervollständigen: Schalter, die in der Datei fehlen (etwa weil ein Update sie neu mitbringt), mit ihrem
+    /// Standardwert eintragen. So zeigt die Datei immer alle Einstellungen dieser Version, und niemand muss die Namen
+    /// neuer Schalter kennen, um sie zu finden. Vorhandene Werte und unbekannte Einträge bleiben unverändert; fehlt die
+    /// Datei, entsteht sie mit allen Standardwerten. Geschrieben wird nur, wenn etwas fehlt (Kommentare gehen dann verloren).
+    /// </summary>
+    /// <returns>Die ergänzten Schlüssel; leer, wenn nichts fehlte.</returns>
+    /// <exception cref="InvalidDataException">Die Datei ist kein JSON-Objekt (dann bleibt sie, wie sie ist).</exception>
+    public static IReadOnlyList<string> Complete(string directory)
     {
         var path = Path.Combine(directory, FileName);
-        if (!File.Exists(path))
+        var defaults = JsonSerializer.SerializeToNode(new AgentPolicy(), AgentPolicyJsonContext.Default.AgentPolicy)!.AsObject();
+        var current = File.Exists(path)
+            ? JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip }) as JsonObject
+              ?? throw new InvalidDataException($"{FileName} is not a JSON object.")
+            : [];
+
+        var missing = defaults.Select(p => p.Key).Where(key => !current.ContainsKey(key)).ToList();
+        if (missing.Count == 0)
         {
-            File.WriteAllText(path, JsonSerializer.Serialize(new AgentPolicy(), AgentPolicyJsonContext.Default.AgentPolicy) + "\n");
+            return [];
         }
+
+        // Bekannte Schlüssel in fester Reihenfolge, dahinter, was sonst noch in der Datei stand.
+        var completed = new JsonObject();
+        foreach (var (key, value) in defaults)
+        {
+            completed[key] = (current.TryGetPropertyValue(key, out var existing) ? existing : value)?.DeepClone();
+        }
+
+        foreach (var (key, value) in current.Where(p => !defaults.ContainsKey(p.Key)))
+        {
+            completed[key] = value?.DeepClone();
+        }
+
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
+        {
+            completed.WriteTo(writer);
+        }
+
+        // Erst daneben schreiben, dann tauschen: eine halb geschriebene policy.json ließe den Agent nicht mehr starten.
+        var temp = path + ".tmp";
+        File.WriteAllBytes(temp, [.. buffer.ToArray(), (byte)'\n']);
+        if (!OperatingSystem.IsWindows() && File.Exists(path))
+        {
+            File.SetUnixFileMode(temp, File.GetUnixFileMode(path));
+        }
+
+        File.Move(temp, path, overwrite: true);
+        return missing;
     }
 }
 

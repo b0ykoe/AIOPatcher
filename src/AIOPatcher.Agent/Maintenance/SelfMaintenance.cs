@@ -51,9 +51,13 @@ public sealed class SelfMaintenance(AgentState state, ILogger<SelfMaintenance> l
     public static string NewPath(string exe) =>
         OperatingSystem.IsWindows() ? Path.ChangeExtension(exe, ".new.exe") : exe + ".new";
 
-    /// <summary>Beim Start: Reste aufräumen und ein laufendes Update fortsetzen (bestätigen oder Rollback melden).</summary>
+    /// <summary>
+    /// Beim Start: Reste aufräumen, ein laufendes Update fortsetzen (bestätigen oder Rollback melden) und policy.json um
+    /// Schalter ergänzen, die diese Version neu kennt.
+    /// </summary>
     public void Startup()
     {
+        CompletePolicy();
         if (Exe is { } exe)
         {
             UpdateState.Delete(NewPath(exe));
@@ -68,6 +72,22 @@ public sealed class SelfMaintenance(AgentState state, ILogger<SelfMaintenance> l
         else if (UpdateState.LoadResult(state.Directory) is { Outcome: AgentUpdateOutcome.RolledBack } rolledBack)
         {
             logger.LogWarning("Update to {To} was rolled back: {Message}", rolledBack.ToVersion, rolledBack.Message);
+        }
+    }
+
+    /// <summary>Fehlende Schalter mit Standardwert in policy.json eintragen (siehe <see cref="AgentPolicy.Complete"/>).</summary>
+    private void CompletePolicy()
+    {
+        try
+        {
+            if (AgentPolicy.Complete(state.Directory) is { Count: > 0 } added)
+            {
+                logger.LogInformation("policy.json: added missing settings with their defaults: {Keys}.", string.Join(", ", added));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
+        {
+            logger.LogWarning("policy.json could not be completed: {Message}", ex.Message);
         }
     }
 
