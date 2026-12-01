@@ -435,7 +435,11 @@ public static class ComplianceEndpoints
             audit.Add("firewall.deploy", $"{version.Profile.Name} v{version.Number} → {job.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
         }
 
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
+
         return Results.Ok(new ChangeResultDto(created, skipped, created == 1 ? lastJob : null));
     }
 
@@ -505,7 +509,11 @@ public static class ComplianceEndpoints
 
         // Nie das Passwort ins Audit-Log: nur Art der Änderung und Benutzer.
         audit.Add("system-change.created", $"{label} on {job!.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
+
         return Results.Ok(new ChangeResultDto(1, [], job.Id));
     }
 

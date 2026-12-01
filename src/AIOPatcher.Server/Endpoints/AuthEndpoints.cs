@@ -18,8 +18,6 @@ public static class AuthEndpoints
     // Zweck-String nicht ändern: damit verschlüsselte TOTP-Secrets bleiben sonst unlesbar.
     private const string TotpProtectorPurpose = "AIOPatcher.AdminUser.Totp";
     private const string Issuer = "AIOPatcher";
-    private const int MaxFailedLogins = 5;
-    private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
 
     public sealed record SetupStatusResponse(bool SetupRequired);
     public sealed record SetupStartRequest(string SetupToken, string Username, string Password, string SiteName);
@@ -179,17 +177,17 @@ public static class AuthEndpoints
         var passwordResult = hasher.VerifyHashedPassword(user, user.PasswordHash, request.Password ?? "");
         var codeOk = TryVerifyTotp(dataProtection, user, request.Code, out var step);
 
-        if (passwordResult == PasswordVerificationResult.Failed || !codeOk)
+        // Gleichzeitige Versuche: Fehlversuche und verbrauchte Codes zählt die Datenbank (siehe UserAccounts)
+        var codeFresh = passwordResult != PasswordVerificationResult.Failed && codeOk && await UserAccounts.TryUseTotpStepAsync(db, user, step, ct);
+        if (!codeFresh)
         {
-            user.FailedLoginCount++;
-            if (user.FailedLoginCount >= MaxFailedLogins)
+            if (await UserAccounts.RecordFailedLoginAsync(db, user, DateTime.UtcNow, ct))
             {
-                user.LockoutUntil = DateTime.UtcNow.Add(LockoutDuration);
-                user.FailedLoginCount = 0;
-                audit.Add("auth.lockout", $"Account locked for {LockoutDuration.TotalMinutes} minutes", actor: $"user:{user.Username}");
+                audit.Add("auth.lockout", $"Account locked for {UserAccounts.LockoutDuration.TotalMinutes} minutes", actor: $"user:{user.Username}");
             }
 
-            audit.Add("auth.login.failed", passwordResult == PasswordVerificationResult.Failed ? "Wrong password" : "Wrong TOTP", actor: $"user:{user.Username}");
+            var reason = passwordResult == PasswordVerificationResult.Failed ? "Wrong password" : codeOk ? "TOTP code already used" : "Wrong TOTP";
+            audit.Add("auth.login.failed", reason, actor: $"user:{user.Username}");
             await db.SaveChangesAsync(ct);
             return invalid;
         }
@@ -201,7 +199,6 @@ public static class AuthEndpoints
 
         user.FailedLoginCount = 0;
         user.LockoutUntil = null;
-        user.LastTotpTimeStep = step;
         user.LastLoginAt = DateTime.UtcNow;
         audit.Add("auth.login", actor: $"admin:{user.Username}");
         await db.SaveChangesAsync(ct);

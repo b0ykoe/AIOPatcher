@@ -287,7 +287,11 @@ public static class ComplianceBaselineEndpoints
         }
 
         audit.Add("compliance.baseline.align", $"{job!.Summary} on {job.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
+
         return Results.Ok(new ComplianceEndpoints.ChangeResultDto(1, [], job.Id));
     }
 
@@ -320,7 +324,11 @@ public static class ComplianceBaselineEndpoints
             audit.Add("compliance.baseline.align", $"{job!.Summary} on {job.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
         }
 
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
+
         return Results.Ok(new ComplianceEndpoints.ChangeResultDto(created, skipped));
     }
 }

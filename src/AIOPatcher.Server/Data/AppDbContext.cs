@@ -125,6 +125,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             e.HasOne(x => x.Host).WithMany(h => h.Jobs).HasForeignKey(x => x.HostId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.HostId, x.Status });
+            // Höchstens ein geplanter oder laufender Job je Host, auch bei gleichzeitigen Anfragen (JobPlanner.TrySaveAsync).
+            // Aufzählungen stehen als Text in der Datenbank (ConfigureConventions).
+            e.HasIndex(x => x.HostId, AIOPatcher.Server.Services.JobPlanner.ActiveJobIndex).IsUnique().HasFilter("\"Status\" IN ('Queued', 'Running')");
             e.HasIndex(x => x.CreatedAt);
             e.Property(x => x.Packages).HasMaxLength(4000);
             e.Property(x => x.Payload).HasMaxLength(64000);

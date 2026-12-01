@@ -39,28 +39,38 @@ public sealed class AutoPatchScheduler(IServiceScopeFactory scopes, ILogger<Auto
     public static async Task<int> RunOnceAsync(AppDbContext db, DateTime nowUtc, CancellationToken ct)
     {
         var expired = await db.Jobs
-            .Include(j => j.Host)
+            .AsNoTracking()
             .Where(j => j.Status == JobStatus.Queued && j.NotAfter != null && j.NotAfter <= nowUtc)
+            .Select(j => new { j.Id, j.HostId, HostName = j.Host!.Name, j.Host.SiteId })
             .ToListAsync(ct);
+        var count = 0;
         foreach (var job in expired)
         {
-            ExpireJob(job, nowUtc);
+            // Hat der Agent den Job im letzten Moment noch abgeholt, läuft er zu Ende (sonst ginge sein Ergebnis verloren).
+            if (!await JobPlanner.TryWithdrawAsync(db, job.Id, MissedWindowSummary, nowUtc, ct))
+            {
+                continue;
+            }
+
+            count++;
             db.AuditEntries.Add(new AuditEntry
             {
-                Actor = Actor, Action = "auto-patch.missed", Details = $"{job.Host!.Name}: Host did not check in during the maintenance window.",
-                SiteId = job.Host.SiteId, HostId = job.HostId,
+                Actor = Actor, Action = "auto-patch.missed", Details = $"{job.HostName}: Host did not check in during the maintenance window.",
+                SiteId = job.SiteId, HostId = job.HostId,
             });
         }
 
         await db.SaveChangesAsync(ct);
-        return expired.Count;
+        return count;
     }
+
+    private static string MissedWindowSummary => L.T("Wartungsfenster verpasst: Der Host hat sich im Fenster nicht gemeldet. Nächster Versuch im nächsten Fenster.",
+        "Maintenance window missed: the host did not check in during the window. Next attempt in the next window.");
 
     public static void ExpireJob(PatchJob job, DateTime nowUtc)
     {
         job.Status = JobStatus.Cancelled;
         job.FinishedAt = nowUtc;
-        job.Summary = L.T("Wartungsfenster verpasst: Der Host hat sich im Fenster nicht gemeldet. Nächster Versuch im nächsten Fenster.",
-            "Maintenance window missed: the host did not check in during the window. Next attempt in the next window.");
+        job.Summary = MissedWindowSummary;
     }
 }

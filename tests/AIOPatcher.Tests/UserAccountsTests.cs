@@ -28,6 +28,48 @@ public sealed class UserAccountsTests : IDisposable
         Username = name, PasswordHash = active ? "hash" : "", ProtectedTotpSecret = active ? "secret" : "", IsSetupComplete = active, Role = role,
     };
 
+    private AppDbContext NewContext() => new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+
+    [Fact]
+    public async Task ParallelFailedLogins_AllCount_AndLockTheAccount()
+    {
+        // Jede Anmeldung ist eine eigene Anfrage, alle haben den Benutzer gelesen, bevor eine schreibt
+        var requests = Enumerable.Range(0, UserAccounts.MaxFailedLogins).Select(_ => NewContext()).ToList();
+        var users = new List<UserAccount>();
+        foreach (var db in requests)
+        {
+            users.Add(await db.Users.SingleAsync(u => u.Id == _admin.Id));
+        }
+
+        var now = DateTime.UtcNow;
+        var locked = new List<bool>();
+        for (var i = 0; i < requests.Count; i++)
+        {
+            locked.Add(await UserAccounts.RecordFailedLoginAsync(requests[i], users[i], now, CancellationToken.None));
+        }
+
+        Assert.Equal([false, false, false, false, true], locked); // genau der fünfte sperrt
+        await using var check = NewContext();
+        var stored = await check.Users.SingleAsync(u => u.Id == _admin.Id);
+        Assert.Equal(now.Add(UserAccounts.LockoutDuration), stored.LockoutUntil);
+        Assert.Equal(0, stored.FailedLoginCount);
+        requests.ForEach(db => db.Dispose());
+    }
+
+    [Fact]
+    public async Task SameTotpCode_InParallelLogins_CountsOnce()
+    {
+        await using var first = NewContext();
+        await using var second = NewContext();
+        var a = await first.Users.SingleAsync(u => u.Id == _admin.Id);
+        var b = await second.Users.SingleAsync(u => u.Id == _admin.Id);
+
+        Assert.True(await UserAccounts.TryUseTotpStepAsync(first, a, 1000, CancellationToken.None));
+        Assert.False(await UserAccounts.TryUseTotpStepAsync(second, b, 1000, CancellationToken.None));
+        Assert.True(await UserAccounts.TryUseTotpStepAsync(second, b, 1001, CancellationToken.None)); // nächster Code geht
+        Assert.Equal(1001, (await NewContext().Users.SingleAsync(u => u.Id == _admin.Id)).LastTotpTimeStep);
+    }
+
     [Fact]
     public async Task Invite_ResetsCredentials_AndIsFoundOnlyWithMatchingToken()
     {

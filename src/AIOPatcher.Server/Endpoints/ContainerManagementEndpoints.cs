@@ -165,7 +165,11 @@ public static class ContainerManagementEndpoints
         db.Jobs.Add(job);
         // Audit ohne Datei-Inhalt
         audit.Add("container.manage", $"{host.Name}: {clean.Op} {job.Packages}{(clean.Volumes ? " volumes" : "")}{(clean.Up ? " up" : "")}", siteId: host.SiteId, hostId: host.Id);
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
+
         return Results.Ok(new { job.Id });
     }
 

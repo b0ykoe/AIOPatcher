@@ -54,6 +54,43 @@ public static class UserAccounts
 
     public static void RotateStamp(UserAccount user) => user.SecurityStamp = Guid.NewGuid().ToString("N");
 
+    public const int MaxFailedLogins = 5;
+    public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Fehlversuch zählen und nach <see cref="MaxFailedLogins"/> sperren, in einer Anweisung in der Datenbank. Gelesen,
+    /// erhöht und geschrieben im Speicher zählten gleichzeitige Versuche nur einmal: Wer parallel rät, käme nie an die
+    /// Sperre. Rückgabe: dieser Versuch hat die Sperre ausgelöst. Der Benutzer ist danach neu geladen.
+    /// </summary>
+    public static async Task<bool> RecordFailedLoginAsync(AppDbContext db, UserAccount user, DateTime now, CancellationToken ct)
+    {
+        DateTime? until = now.Add(LockoutDuration);
+        await db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(s => s
+            .SetProperty(u => u.LockoutUntil, u => u.FailedLoginCount + 1 >= MaxFailedLogins ? until : u.LockoutUntil)
+            .SetProperty(u => u.FailedLoginCount, u => u.FailedLoginCount + 1 >= MaxFailedLogins ? 0 : u.FailedLoginCount + 1), ct);
+        await db.Entry(user).ReloadAsync(ct);
+        return user.LockoutUntil == until;
+    }
+
+    /// <summary>
+    /// TOTP-Zeitschritt verbrauchen, nur wenn er neuer ist als der zuletzt benutzte (in einer Anweisung): Derselbe Code in
+    /// zwei gleichzeitigen Anmeldungen gilt so nur einmal. false = schon benutzt.
+    /// </summary>
+    public static async Task<bool> TryUseTotpStepAsync(AppDbContext db, UserAccount user, long step, CancellationToken ct)
+    {
+        var used = await db.Users.Where(u => u.Id == user.Id && u.LastTotpTimeStep < step)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.LastTotpTimeStep, step), ct) == 1;
+        if (used)
+        {
+            // Stand im Speicher angleichen, ohne ihn erneut zu schreiben
+            var property = db.Entry(user).Property(u => u.LastTotpTimeStep);
+            property.CurrentValue = step;
+            property.OriginalValue = step;
+        }
+
+        return used;
+    }
+
     public static bool IsActiveAdmin(UserAccount u) => u.Role == UserRole.Admin && !u.IsDisabled && u.IsSetupComplete;
 
     /// <summary>

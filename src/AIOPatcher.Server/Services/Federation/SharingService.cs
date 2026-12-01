@@ -70,11 +70,22 @@ public sealed class SharingService(
 
         if (!FederationProtocol.CodeMatches(request.Code, invite.CodeHash))
         {
-            invite.FailedAttempts++;
+            // In der Datenbank zählen: gleichzeitig geratene Codes zählten sonst nur einmal (mehr als 5 Versuche)
+            var counted = await db.ShareInvites
+                .Where(i => i.Id == invite.Id && i.BurnedAt == null)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(i => i.BurnedAt, i => i.FailedAttempts + 1 >= FederationProtocol.MaxFailedCodes ? (DateTime?)now : i.BurnedAt)
+                    .SetProperty(i => i.FailedAttempts, i => i.FailedAttempts + 1), ct) == 1;
+            await db.Entry(invite).ReloadAsync(ct);
             var left = FederationProtocol.MaxFailedCodes - invite.FailedAttempts;
-            if (left <= 0)
+            if (!counted)
             {
-                invite.BurnedAt = now;
+                // Ein gleichzeitiger Versuch hat sie schon verbrannt (und gemeldet)
+                return FederationResult<JoinResponse>.Fail(StatusCodes.Status403Forbidden, "Wrong code. The invite is no longer valid.");
+            }
+
+            if (invite.BurnedAt is not null) // dieser Versuch war der letzte erlaubte
+            {
                 audit.Add("federation.invite.burned", $"{invite.Site.Name}: {FederationProtocol.MaxFailedCodes} wrong codes", siteId: invite.SiteId, actor: "federation");
                 notifier.Publish(new Notification(NotificationEvents.SharingActivity,
                     L.T($"Einladung für {invite.Site.Name} ungültig", $"Invite for {invite.Site.Name} burned"),
@@ -120,6 +131,15 @@ public sealed class SharingService(
             }
 
             db.FederationPeers.Add(peer);
+        }
+
+        // Einladung einlösen (einmalig): geprüft und gesetzt in einer Anweisung, sonst gelten zwei gleichzeitige Beitritte
+        var claimed = await db.ShareInvites
+            .Where(i => i.Id == invite.Id && i.UsedAt == null && i.BurnedAt == null && i.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.UsedAt, now), ct) == 1;
+        if (!claimed)
+        {
+            return FederationResult<JoinResponse>.Fail(StatusCodes.Status404NotFound, "Invite is invalid, used or expired.");
         }
 
         // Dieselbe Site ein zweites Mal für dieselbe Instanz: die alte Freigabe endet, die neue gilt.
@@ -354,12 +374,17 @@ public sealed class SharingService(
         var job = plan.Created[0];
         audit.Add("federation.job.requested", $"{job.Type} ({job.Scope}, reboot {(job.AllowReboot ? "allowed" : "no")}) for {job.Host!.Name}, job {job.Id}",
             siteId: share.SiteId, hostId: job.HostId, actor: actor);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return FederationResult<ActionResponse>.Fail(StatusCodes.Status409Conflict, JobPlanner.HostBusy);
+        }
+
+        // Erst nach dem Speichern melden: sonst gäbe es eine Meldung zu einem Job, den es nicht gibt
         notifier.Publish(new Notification(NotificationEvents.SharingActivity,
             L.T($"{job.Type} auf {job.Host.Name} von {peer.Name}", $"{job.Type} on {job.Host.Name} by {peer.Name}"),
             L.T($"Ausgelöst von {FederationProtocol.CleanName(request.User)} auf der Instanz {peer.Name} (geteilte Site {share.Site?.Name}).",
                 $"Started by {FederationProtocol.CleanName(request.User)} on the instance {peer.Name} (shared site {share.Site?.Name})."),
             NotificationSeverity.Info, SiteId: share.SiteId, HostId: job.HostId, LinkPath: $"/jobs/{job.Id}"));
-        await db.SaveChangesAsync(ct);
 
         var dto = (await JobsAsync(db.Jobs.Where(j => j.Id == job.Id), 1, ct)).Single();
         return new FederationResult<ActionResponse>(new ActionResponse(dto));

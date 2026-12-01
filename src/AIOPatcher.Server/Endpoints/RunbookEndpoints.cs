@@ -178,24 +178,26 @@ public static class RunbookEndpoints
         return Results.Ok(ToDto(await WithDetails(db).SingleAsync(r => r.Id == id, ct), lastRuns.GetValueOrDefault(id), clock, await MembersAsync(db, ct)));
     }
 
-    private static async Task<IResult> DeleteRunbook(Guid id, AppDbContext db, AuditLog audit, CancellationToken ct)
-    {
-        var runbook = await db.Runbooks.FindAsync([id], ct);
-        if (runbook is null)
+    // Unter der Sperre der Engine: sonst startet der Zeitplan zwischen Prüfung und Löschen noch einen Lauf
+    private static Task<IResult> DeleteRunbook(Guid id, AppDbContext db, AuditLog audit, CancellationToken ct) =>
+        RunbookEngine.ExclusiveAsync<IResult>(async () =>
         {
-            return Results.NotFound();
-        }
+            var runbook = await db.Runbooks.FindAsync([id], ct);
+            if (runbook is null)
+            {
+                return Results.NotFound();
+            }
 
-        if (await db.RunbookRuns.AnyAsync(r => r.RunbookId == id && (r.Status == RunStatus.Running || r.Status == RunStatus.WaitingApproval || r.Status == RunStatus.Paused), ct))
-        {
-            return Results.Problem(L.T("Der Patch-Plan hat einen aktiven Lauf. Erst abbrechen.", "The patch plan has an active run. Cancel it first."),statusCode: StatusCodes.Status409Conflict);
-        }
+            if (await db.RunbookRuns.AnyAsync(r => r.RunbookId == id && (r.Status == RunStatus.Running || r.Status == RunStatus.WaitingApproval || r.Status == RunStatus.Paused), ct))
+            {
+                return Results.Problem(L.T("Der Patch-Plan hat einen aktiven Lauf. Erst abbrechen.", "The patch plan has an active run. Cancel it first."),statusCode: StatusCodes.Status409Conflict);
+            }
 
-        db.Runbooks.Remove(runbook);
-        audit.Add("runbook.deleted", runbook.Name);
-        await db.SaveChangesAsync(ct);
-        return Results.NoContent();
-    }
+            db.Runbooks.Remove(runbook);
+            audit.Add("runbook.deleted", runbook.Name);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }, ct);
 
     /// <summary>Prüft die Eingabe und übernimmt sie. Wellen werden komplett ersetzt (laufende Läufe nutzen ihre eigene Kopie).</summary>
     private static async Task<IResult?> ApplyAsync(Runbook runbook, RunbookRequest request, AppDbContext db, CancellationToken ct)
@@ -397,22 +399,24 @@ public static class RunbookEndpoints
         return (await ProjectRuns(db.RunbookRuns.Where(r => latestIds.Contains(r.Id))).ToListAsync(ct)).ToDictionary(r => r.RunbookId);
     }
 
-    private static async Task<IResult> StartRun(Guid id, ClaimsPrincipal user, AppDbContext db, AuditLog audit, CancellationToken ct)
-    {
-        RunbookRun run;
-        try
+    private static Task<IResult> StartRun(Guid id, ClaimsPrincipal user, AppDbContext db, AuditLog audit, CancellationToken ct) =>
+        // Unter der Sperre der Engine: sonst startet der Zeitplan im selben Moment einen zweiten Lauf desselben Plans
+        RunbookEngine.ExclusiveAsync<IResult>(async () =>
         {
-            run = await RunbookEngine.StartRunAsync(db, id, $"admin:{user.Identity!.Name}", DateTime.UtcNow, notAfter: null, ct);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Results.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
-        }
+            RunbookRun run;
+            try
+            {
+                run = await RunbookEngine.StartRunAsync(db, id, $"admin:{user.Identity!.Name}", DateTime.UtcNow, notAfter: null, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+            }
 
-        audit.Add("runbook.run-started", run.Runbook!.Name);
-        await db.SaveChangesAsync(ct);
-        return Results.Ok(await ProjectRuns(db.RunbookRuns.Where(r => r.Id == run.Id)).SingleAsync(ct));
-    }
+            audit.Add("runbook.run-started", run.Runbook!.Name);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(await ProjectRuns(db.RunbookRuns.Where(r => r.Id == run.Id)).SingleAsync(ct));
+        }, ct);
 
     private static async Task<IResult> ListRuns(Guid? runbookId, Guid? siteId, int? limit, AppDbContext db, CancellationToken ct)
     {
@@ -448,27 +452,32 @@ public static class RunbookEndpoints
         return Results.Ok(new RunDetailDto(summary, waves));
     }
 
-    private static async Task<IResult> Control(Guid id, string action, AppDbContext db, AuditLog audit, CancellationToken ct)
-    {
-        var run = await db.RunbookRuns.Include(r => r.Runbook).Include(r => r.Waves).Include(r => r.Items).AsSplitQuery().SingleOrDefaultAsync(r => r.Id == id, ct);
-        if (run is null)
+    /// <summary>
+    /// Fortsetzen, Freigeben, Abbrechen: unter der Sperre der Engine und erst darin geladen. Sonst legt ein Takt, der den Lauf
+    /// noch als aktiv gelesen hat, nach dem Abbrechen weitere Patch-Jobs an.
+    /// </summary>
+    private static Task<IResult> Control(Guid id, string action, AppDbContext db, AuditLog audit, CancellationToken ct) =>
+        RunbookEngine.ExclusiveAsync<IResult>(async () =>
         {
-            return Results.NotFound();
-        }
+            var run = await db.RunbookRuns.Include(r => r.Runbook).Include(r => r.Waves).Include(r => r.Items).AsSplitQuery().SingleOrDefaultAsync(r => r.Id == id, ct);
+            if (run is null)
+            {
+                return Results.NotFound();
+            }
 
-        var error = action switch
-        {
-            "continue" => RunbookEngine.Continue(run),
-            "approve" => RunbookEngine.Approve(run),
-            _ => await RunbookEngine.CancelAsync(db, run, DateTime.UtcNow, ct),
-        };
-        if (error is not null)
-        {
-            return Results.Problem(error, statusCode: StatusCodes.Status409Conflict);
-        }
+            var error = action switch
+            {
+                "continue" => RunbookEngine.Continue(run),
+                "approve" => RunbookEngine.Approve(run),
+                _ => await RunbookEngine.CancelAsync(db, run, DateTime.UtcNow, ct),
+            };
+            if (error is not null)
+            {
+                return Results.Problem(error, statusCode: StatusCodes.Status409Conflict);
+            }
 
-        audit.Add($"runbook.run-{action}", run.Runbook!.Name);
-        await db.SaveChangesAsync(ct);
-        return Results.NoContent();
-    }
+            audit.Add($"runbook.run-{action}", run.Runbook!.Name);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }, ct);
 }

@@ -143,6 +143,55 @@ public sealed class SiteSharingTests : IDisposable
         Assert.Contains(_db.AuditEntries, a => a.Action == "federation.invite.burned");
     }
 
+    /// <summary>Zweite "Anfrage" mit eigenem DbContext, die die Einladung schon gelesen hat, bevor die erste schreibt.</summary>
+    private async Task<(AppDbContext Db, SharingService Service)> StaleRequestAsync()
+    {
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        await db.ShareInvites.Include(i => i.Site).SingleAsync(); // Stand vor der anderen Anfrage
+        return (db, new SharingService(db, _ca, new FeatureFlags(new AIOPatcherOptions()), new AuditLog(db, new HttpContextAccessor()), new Notifier(), new ShareActionLimiter()));
+    }
+
+    [Fact]
+    public async Task Join_ParallelWrongCodes_AllCount()
+    {
+        var (invite, service) = Invite();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        JoinRequest Request(string code) => new(invite.Invite.Id, code, Csr(key), Guid.NewGuid(), "B", "0.14.0");
+        var (staleDb, stale) = await StaleRequestAsync();
+        await using var _ = staleDb;
+
+        for (var i = 1; i < FederationProtocol.MaxFailedCodes; i++)
+        {
+            await service.JoinAsync(Request("AAAA-AAAA"), null, _now, CancellationToken.None);
+        }
+
+        // Früher: hat mit dem alten Zähler (0) weitergezählt und ihn auf 1 zurückgesetzt
+        var last = await stale.JoinAsync(Request("AAAA-AAAA"), null, _now, CancellationToken.None);
+        Assert.Contains("no longer valid", last.Error);
+        await using var check = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        var stored = await check.ShareInvites.SingleAsync();
+        Assert.Equal(FederationProtocol.MaxFailedCodes, stored.FailedAttempts);
+        Assert.NotNull(stored.BurnedAt);
+    }
+
+    [Fact]
+    public async Task Join_ParallelWithCorrectCode_OnlyOneGetsIn()
+    {
+        var (invite, service) = Invite();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var (staleDb, stale) = await StaleRequestAsync();
+        await using var _ = staleDb;
+
+        var first = await service.JoinAsync(new JoinRequest(invite.Invite.Id, invite.Code, Csr(key), Guid.NewGuid(), "B", "0.14.0"), null, _now, CancellationToken.None);
+        var second = await stale.JoinAsync(new JoinRequest(invite.Invite.Id, invite.Code, Csr(key), Guid.NewGuid(), "C", "0.14.0"), null, _now, CancellationToken.None);
+
+        Assert.True(first.Ok);
+        Assert.Equal(StatusCodes.Status404NotFound, second.Status);
+        await using var check = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        Assert.Single(await check.FederationPeers.ToListAsync());
+        Assert.Single(await check.SiteShares.ToListAsync());
+    }
+
     [Fact]
     public async Task Join_IssuesCertificate_CreatesFrozenShare_InviteSingleUse()
     {

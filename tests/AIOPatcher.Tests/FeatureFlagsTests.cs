@@ -95,20 +95,26 @@ public sealed class FeatureFlagsTests : IDisposable
     }
 
     [Fact]
-    public async Task Dispatch_RejectsDisabledJobTypes_AndHandsOutTheNextAllowedOne()
+    public async Task Dispatch_RejectsDisabledJobTypes_AndHandsOutAllowedOnes()
     {
+        // Je Host höchstens ein geplanter Job (eindeutiger Index): nacheinander statt gleichzeitig geplant
         var flags = Flags(); // AppUpdates ab Werk aus
         await flags.SetAsync(_db, Feature.Reboots, false, "admin", CancellationToken.None);
+
         var app = Queue(JobType.AppUpdate);
-        var reboot = Queue(JobType.Reboot);
-        var scan = Queue(JobType.Scan);
-
-        var job = await AgentEndpoints.DispatchJobAsync(_db, _host, null, Now, CancellationToken.None, flags);
-
-        Assert.Equal(scan.Id, job?.JobId);
+        Assert.Null(await AgentEndpoints.DispatchJobAsync(_db, _host, null, Now, CancellationToken.None, flags));
         Assert.Equal(JobStatus.Rejected, app.Status);
-        Assert.Equal(JobStatus.Rejected, reboot.Status);
         Assert.Contains("Settings → Features & security", app.Summary);
+        await _db.SaveChangesAsync();
+
+        var reboot = Queue(JobType.Reboot);
+        Assert.Null(await AgentEndpoints.DispatchJobAsync(_db, _host, null, Now, CancellationToken.None, flags));
+        Assert.Equal(JobStatus.Rejected, reboot.Status);
+        await _db.SaveChangesAsync();
+
+        var scan = Queue(JobType.Scan);
+        var job = await AgentEndpoints.DispatchJobAsync(_db, _host, null, Now, CancellationToken.None, flags);
+        Assert.Equal(scan.Id, job?.JobId);
     }
 
     [Fact]
@@ -125,25 +131,33 @@ public sealed class FeatureFlagsTests : IDisposable
         Assert.False(job.AllowReboot);
     }
 
-    [Fact]
-    public async Task Dispatch_EmergencyStop_HoldsAutomatedJobs_ButNotManualOnes()
+    [Theory]
+    [InlineData(AutoPatchScheduler.Actor)]
+    [InlineData("runbook:abc")]
+    public async Task Dispatch_EmergencyStop_HoldsAutomatedJobs(string requestedBy)
     {
         var flags = Flags();
         await flags.SetAsync(_db, Feature.Automation, false, "admin", CancellationToken.None);
-        var scheduled = Queue(JobType.Patch, AutoPatchScheduler.Actor);
-        var runbook = Queue(JobType.Patch, "runbook:abc");
+        var automated = Queue(JobType.Patch, requestedBy);
+
+        Assert.Null(await AgentEndpoints.DispatchJobAsync(_db, _host, null, Now, CancellationToken.None, flags));
+        Assert.Equal(JobStatus.Queued, automated.Status); // wartet, wird nicht abgelehnt
+
+        await flags.SetAsync(_db, Feature.Automation, true, "admin", CancellationToken.None);
+        var resumed = await AgentEndpoints.DispatchJobAsync(_db, _host, null, Now, CancellationToken.None, flags);
+        Assert.Equal(automated.Id, resumed?.JobId);
+    }
+
+    [Fact]
+    public async Task Dispatch_EmergencyStop_DoesNotHoldManualJobs()
+    {
+        var flags = Flags();
+        await flags.SetAsync(_db, Feature.Automation, false, "admin", CancellationToken.None);
         var manual = Queue(JobType.Scan);
 
         var job = await AgentEndpoints.DispatchJobAsync(_db, _host, null, Now, CancellationToken.None, flags);
 
         Assert.Equal(manual.Id, job?.JobId);
-        Assert.Equal(JobStatus.Queued, scheduled.Status); // wartet, wird nicht abgelehnt
-        Assert.Equal(JobStatus.Queued, runbook.Status);
-
-        await flags.SetAsync(_db, Feature.Automation, true, "admin", CancellationToken.None);
-        manual.Status = JobStatus.Succeeded;
-        var resumed = await AgentEndpoints.DispatchJobAsync(_db, _host, null, Now, CancellationToken.None, flags);
-        Assert.Equal(scheduled.Id, resumed?.JobId);
     }
 
     [Fact]

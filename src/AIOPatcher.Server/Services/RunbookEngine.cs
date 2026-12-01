@@ -45,7 +45,36 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
     /// <summary>So lange darf ein Snapshot dauern (Hetzner-Snapshots großer Server brauchen etwas).</summary>
     public static readonly TimeSpan PrepareTimeout = TimeSpan.FromMinutes(60);
 
-    public static async Task TickAsync(AppDbContext db, TimeZoneInfo zone, DateTime now, CancellationToken ct, Notifier? notifier = null, IRunbookPreparation? preparation = null)
+    /// <summary>
+    /// Läufe ändert immer nur einer: der Takt der Engine oder eine Aktion aus dem Dashboard (Starten, Fortsetzen, Freigeben,
+    /// Abbrechen). Sonst legt ein Takt, der den Lauf noch als aktiv gelesen hat, nach dem Abbrechen weitere Patch-Jobs an
+    /// (und überschreibt die übersprungenen Hosts), oder ein geplanter und ein manueller Start ergeben zwei Läufe desselben
+    /// Plans. Ein Server-Prozess je Datenbank, daher reicht eine Sperre im Prozess.
+    /// </summary>
+    private static readonly SemaphoreSlim RunLock = new(1, 1);
+
+    /// <summary>Führt eine Änderung an Läufen unter der Sperre aus (siehe <see cref="RunLock"/>); Daten erst darin laden.</summary>
+    public static async Task<T> ExclusiveAsync<T>(Func<Task<T>> action, CancellationToken ct)
+    {
+        await RunLock.WaitAsync(ct);
+        try
+        {
+            return await action();
+        }
+        finally
+        {
+            RunLock.Release();
+        }
+    }
+
+    public static Task TickAsync(AppDbContext db, TimeZoneInfo zone, DateTime now, CancellationToken ct, Notifier? notifier = null, IRunbookPreparation? preparation = null) =>
+        ExclusiveAsync(async () =>
+        {
+            await TickCoreAsync(db, zone, now, ct, notifier, preparation);
+            return true;
+        }, ct);
+
+    private static async Task TickCoreAsync(AppDbContext db, TimeZoneInfo zone, DateTime now, CancellationToken ct, Notifier? notifier, IRunbookPreparation? preparation)
     {
         var before = await db.RunbookRuns
             .Where(r => r.Status == RunStatus.Running || r.Status == RunStatus.WaitingApproval || r.Status == RunStatus.Paused)
@@ -73,7 +102,10 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             .Select(e => e.Entity)
             .ToList();
 
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return; // Ein Host bekam gleichzeitig einen anderen Job: der nächste Takt plant neu und wartet auf ihn
+        }
 
         if (notifier is not null)
         {
@@ -716,13 +748,15 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         }
 
         var jobIds = run.Items.Where(i => i.JobId != null).Select(i => i.JobId!.Value).ToList();
+        var queued = await db.Jobs.Where(j => j.Status == JobStatus.Queued && jobIds.Contains(j.Id)).Select(j => j.Id).ToListAsync(ct);
         var withdrawn = new HashSet<Guid>();
-        foreach (var job in await db.Jobs.Where(j => j.Status == JobStatus.Queued && jobIds.Contains(j.Id)).ToListAsync(ct))
+        foreach (var jobId in queued)
         {
-            job.Status = JobStatus.Cancelled;
-            job.FinishedAt = now;
-            job.Summary = L.T("Patch-Plan abgebrochen.", "Patch plan cancelled.");
-            withdrawn.Add(job.Id);
+            // Nur, solange noch geplant: hat der Agent den Job gerade abgeholt, läuft er zu Ende (Fall "Running" unten).
+            if (await JobPlanner.TryWithdrawAsync(db, jobId, L.T("Patch-Plan abgebrochen.", "Patch plan cancelled."), now, ct))
+            {
+                withdrawn.Add(jobId);
+            }
         }
 
         foreach (var item in run.Items)

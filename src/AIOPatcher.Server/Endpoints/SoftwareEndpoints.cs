@@ -112,7 +112,11 @@ public static class SoftwareEndpoints
         };
         db.Jobs.Add(job);
         audit.Add("job.created", $"AppUpdate ({packages.Count}) for {host.Name}", siteId: host.SiteId, hostId: host.Id);
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
+
         return Results.Ok(new { job.Id });
     }
 

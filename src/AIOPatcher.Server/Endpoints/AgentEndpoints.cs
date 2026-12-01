@@ -83,21 +83,12 @@ public static class AgentEndpoints
             return denied;
         }
 
-        // Token atomar beanspruchen: Zwei gleichzeitige Enrollments mit demselben Token dürfen nicht beide durchgehen.
-        var claimedAt = DateTime.UtcNow;
-        var claimed = await db.EnrollmentTokens
-            .Where(t => t.Id == token.Id && t.UsedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAt, claimedAt), ct);
-        if (claimed != 1)
-        {
-            return denied;
-        }
-
         var hostname = Truncate(request.Hostname?.Trim(), 255);
         var hostId = Guid.NewGuid();
         System.Security.Cryptography.X509Certificates.X509Certificate2 certificate;
         try
         {
+            // Vor dem Beanspruchen: eine kaputte CSR soll den Token nicht verbrauchen (ohne Antwort ist das Zertifikat wertlos)
             certificate = ca.IssueClientCertificate(request.CertificateSigningRequestPem, hostId, token.SiteId);
         }
         catch (CryptographicException ex)
@@ -107,6 +98,16 @@ public static class AgentEndpoints
 
         using (certificate)
         {
+            // Token atomar beanspruchen: Zwei gleichzeitige Enrollments mit demselben Token dürfen nicht beide durchgehen.
+            var claimedAt = DateTime.UtcNow;
+            var claimed = await db.EnrollmentTokens
+                .Where(t => t.Id == token.Id && t.UsedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAt, claimedAt), ct);
+            if (claimed != 1)
+            {
+                return denied;
+            }
+
             var host = new ManagedHost
             {
                 Id = hostId,
@@ -396,6 +397,11 @@ public static class AgentEndpoints
         {
             if (features is null)
             {
+                if (!await JobPlanner.TryClaimAsync(db, candidate, now, ct))
+                {
+                    continue;
+                }
+
                 next = candidate;
                 break;
             }
@@ -426,6 +432,12 @@ public static class AgentEndpoints
                 continue;
             }
 
+            // Gerade abgebrochen (Dashboard, Fensterende, Plan)? Dann den nächsten nehmen.
+            if (!await JobPlanner.TryClaimAsync(db, candidate, now, ct))
+            {
+                continue;
+            }
+
             if (candidate.AllowReboot && candidate.Type == JobType.Patch && !features.IsOn(Feature.Reboots))
             {
                 candidate.AllowReboot = false; // patchen ja, neu starten nein
@@ -440,8 +452,6 @@ public static class AgentEndpoints
             return null;
         }
 
-        next.Status = JobStatus.Running;
-        next.StartedAt = now;
         if (next.Type == JobType.Patch)
         {
             next.UpdatesSnapshot = await ChangelogEndpoints.SnapshotAsync(db, next.HostId, next.Scope, ct);

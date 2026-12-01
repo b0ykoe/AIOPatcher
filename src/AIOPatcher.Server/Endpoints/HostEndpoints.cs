@@ -640,7 +640,11 @@ public static class HostEndpoints
         };
         db.Jobs.Add(job);
         audit.Add("server.update.requested", $"via {host.Name}, from {AgentDownloads.AgentVersion}", siteId: host.SiteId, hostId: host.Id);
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
+
         return Results.Ok(new { jobId = job.Id });
     }
 
@@ -697,7 +701,11 @@ public static class HostEndpoints
         };
         db.Jobs.Add(job);
         audit.Add("job.created", $"ContainerUpdate {container.Name} ({container.Image}) for {host.Name}", siteId: host.SiteId, hostId: host.Id);
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
+
         return Results.Ok(new { job.Id });
     }
 
@@ -807,7 +815,11 @@ public static class HostEndpoints
         db.Jobs.Add(job);
         audit.Add("job.created", $"ContainerUpdate {(project is null ? "all" : $"stack {project}")}: {string.Join(", ", taken)} for {host.Name}",
             siteId: host.SiteId, hostId: host.Id);
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
+
         return Results.Ok(new ContainerUpdateAllResult(job.Id, taken, skipped));
     }
 
@@ -853,7 +865,11 @@ public static class HostEndpoints
         db.Jobs.Add(job);
         audit.Add("job.created", $"ContainerUpdate via recipe {recipeId}, project {container.ComposeProject} ({container.Name}) for {host.Name}",
             siteId: host.SiteId, hostId: host.Id);
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
+
         return Results.Ok(new { job.Id });
     }
 

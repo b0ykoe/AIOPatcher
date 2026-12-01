@@ -111,6 +111,11 @@ public static class PublicChannel
         }
 
         var box = Convert.FromBase64String(value[SealedPrefix.Length..]);
+        if (box.Length < 2)
+        {
+            throw new CryptographicException("Sealed secret is truncated.");
+        }
+
         var length = (box[0] << 8) | box[1];
         if (box.Length < 2 + length + 12 + 16)
         {

@@ -99,15 +99,26 @@ public static class PasskeyEndpoints
 
     private static string NewRequestId() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 
+    /// <summary>Lesen und Entfernen gehören zusammen: zwei gleichzeitige Anfragen mit derselben Kennung dürfen nicht beide durch.</summary>
+    private static readonly Lock CeremonyLock = new();
+
     private static Ceremony? Take(IMemoryCache cache, string? requestId)
     {
-        if (string.IsNullOrEmpty(requestId) || !cache.TryGetValue("passkey:" + requestId, out Ceremony? ceremony))
+        if (string.IsNullOrEmpty(requestId))
         {
             return null;
         }
 
-        cache.Remove("passkey:" + requestId); // nur einmal verwendbar
-        return ceremony;
+        lock (CeremonyLock)
+        {
+            if (!cache.TryGetValue("passkey:" + requestId, out Ceremony? ceremony))
+            {
+                return null;
+            }
+
+            cache.Remove("passkey:" + requestId); // nur einmal verwendbar
+            return ceremony;
+        }
     }
 
     private static PasskeyDto ToDto(UserPasskey p) => new(p.Id, p.Name, p.RpId, p.CreatedAt, p.LastUsedAt, p.BackedUp);

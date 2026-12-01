@@ -78,7 +78,10 @@ public static class JobEndpoints
 
         var job = plan.Created[0];
         audit.Add("job.created", $"{job.Type} ({job.Scope}, reboot {(job.AllowReboot ? "allowed" : "no")}{(job.RemoveOldKernels ? ", remove old kernels" : "")}) for {job.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
-        await db.SaveChangesAsync(ct);
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
 
         return Results.Created($"/api/jobs/{job.Id}", await Project(db.Jobs.Where(j => j.Id == job.Id)).SingleAsync(ct));
     }
@@ -110,7 +113,12 @@ public static class JobEndpoints
             audit.Add("job.created", $"{job.Type} ({job.Scope}, reboot {(job.AllowReboot ? "allowed" : "no")}{(job.RemoveOldKernels ? ", remove old kernels" : "")}) for {job.Host!.Name} (bulk)", siteId: job.Host.SiteId, hostId: job.HostId);
         }
 
-        await db.SaveChangesAsync(ct);
+        // Ein Host bekam inzwischen anderswo einen Job: nichts anlegen, erneuter Versuch überspringt ihn dann
+        if (!await JobPlanner.TrySaveAsync(db, ct))
+        {
+            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+        }
+
         return Results.Ok(new BulkJobResult(plan.Created.Count, plan.Skipped));
     }
 
@@ -159,14 +167,14 @@ public static class JobEndpoints
         }
 
         // Laufende Jobs lassen sich nicht abbrechen: ein halb fertiges apt/dpkg ist schlimmer als ein fertiges.
-        if (job.Status != JobStatus.Queued)
+        // Geprüft wird beim Schreiben: Holt der Agent den Job gerade ab, gewinnt genau einer von beiden.
+        if (!await JobPlanner.TryWithdrawAsync(db, job.Id, null, DateTime.UtcNow, ct))
         {
             return Results.Problem(L.T("Nur geplante Jobs können abgebrochen werden.", "Only queued jobs can be cancelled."),statusCode: StatusCodes.Status409Conflict);
         }
 
-        job.Status = JobStatus.Cancelled;
-        job.ProtectedSecret = null; // Passwort nie liegen lassen
-        job.FinishedAt = DateTime.UtcNow;
+        // Compose-Datei (kann Passwörter enthalten) nicht im abgebrochenen Job liegen lassen
+        ContainerManagementEndpoints.TakeRequest(job);
         audit.Add("job.cancelled", $"{job.Type} for {job.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
         await db.SaveChangesAsync(ct);
         return Results.NoContent();

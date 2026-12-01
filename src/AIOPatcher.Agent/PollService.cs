@@ -125,15 +125,17 @@ public sealed class PollService(
     private async Task RunTaskAsync(ServerClient client, AgentTask task, CancellationToken ct)
     {
         logger.LogInformation("Task {TaskId}: {Module}.{Action}{Via}", task.TaskId, task.Module, task.Action, client.LastUsedPublic ? " (via public address)" : "");
-        task = OpenSecrets(task);
 
-        // Policy bei jedem Auftrag neu lesen: Änderungen gelten ohne Agent-Neustart.
-        var policy = AgentPolicy.Load(state.Directory);
         TaskOutcome outcome;
         await using (var log = new JobLog(client, task.TaskId, logger))
         {
             try
             {
+                // Im try: Lässt sich ein Geheimnis nicht öffnen oder die Policy nicht lesen, bekommt der Server trotzdem eine
+                // Antwort (Failed), statt dass der Auftrag ohne Ergebnis hängen bleibt.
+                task = OpenSecrets(task);
+                // Policy bei jedem Auftrag neu lesen: Änderungen gelten ohne Agent-Neustart.
+                var policy = AgentPolicy.Load(state.Directory);
                 outcome = await modules.ExecuteAsync(task, new TaskContext(policy, log.Write), ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

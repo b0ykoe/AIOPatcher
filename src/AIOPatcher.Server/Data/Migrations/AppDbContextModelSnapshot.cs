@@ -1809,6 +1809,10 @@ namespace AIOPatcher.Server.Data.Migrations
 
                     b.HasIndex("HostId", "Status");
 
+                    b.HasIndex(new[] { "HostId" }, "IX_Jobs_HostId_Active")
+                        .IsUnique()
+                        .HasFilter("\"Status\" IN ('Queued', 'Running')");
+
                     b.ToTable("Jobs");
                 });
 

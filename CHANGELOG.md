@@ -9,11 +9,45 @@ Written for users, not as a list of commits.
 ## [Unreleased]
 
 ### Fixed
+- **Cancelling a job at the moment the agent picks it up no longer loses its result:** "Cancel job" could mark a job
+  as cancelled while the agent had already started it. The host was patched or rebooted anyway, but the server then
+  refused the agent's result, so the job stayed "Cancelled" without its outcome and without a notification. Now
+  exactly one side wins: either the job is withdrawn before the agent gets it, or the cancel is refused with "Only
+  queued jobs can be cancelled" and the job runs to the end. The same applies when a scheduled job misses its
+  maintenance window and when a patch plan is cancelled.
+- **Cancelling a patch plan stops it reliably:** if you cancelled a run while the plan was just starting the next
+  hosts, it could still queue patch jobs for them afterwards. Starting, continuing, approving and cancelling runs
+  now take turns with the plan's own progress, and a manual start can no longer create a second run of a plan that
+  its schedule starts at the same moment.
+- **No more duplicate jobs from double clicks:** two requests at the same time (a double click on "Reboot" or
+  "Update all", two people, or a patch plan and a person) could both queue a job for the same host, so a host could
+  reboot twice in a row. The database now allows only one queued or running job per host; the second request gets
+  "A job is already queued or running." Existing duplicates are resolved once during the update (see Upgrade notes).
 - **Switching sites no longer shows data of the previous site:** when you picked another site (or a shared site of
   another instance) while a page was still loading, a late answer for the old selection could replace the new data.
   Overview, Hosts, Jobs, Patch plans, Rules, Security, Software, Monitoring, Backups, Stacks and Utilization now
   ignore answers for a selection that is no longer active. On the Software page, quickly changing the filters had
   the same effect and is fixed as well.
+- **A cancelled container job no longer keeps the compose file:** cancelling a queued "save compose file" or "new
+  stack" job left the file content, which can contain passwords, stored in the job. It is removed now.
+- **An invalid certificate request no longer uses up the enrollment token:** a failed enrollment because of a broken
+  key used to consume the one-time token, so you had to create a new install command.
+- **Tasks the agent cannot start are answered:** if the agent could not read its policy.json or open an encrypted
+  value sent over the public address, the task stayed without an answer until it was given up. The agent now reports
+  it as failed with the reason.
+- **Security: the sign-in lockout also counts attempts made at the same time:** failed sign-ins sent in parallel
+  were counted only once, so the lock after 5 wrong attempts could be avoided. Each attempt counts now. A two-factor
+  code can also be used only once even if two sign-ins arrive at the same moment.
+- **Security: site sharing invites:** wrong codes sent in parallel now all count towards the limit of 5, and an
+  invite can be accepted only once even if two instances use it at the same time.
+- **Security: passkey sign-in:** a sign-in request can be completed only once, also when it is sent twice at the
+  same time.
+
+### Upgrade notes
+- The update adds a database rule that allows one queued or running job per host. If a host has several of them
+  from before (only possible through the race described above), the update keeps the running one or the oldest
+  queued one and marks the others as "Cancelled" (or "Failed" for an extra running job) with the note "Duplicate
+  job on the same host".
 
 ## [0.18.3] - 2026-12-01
 
