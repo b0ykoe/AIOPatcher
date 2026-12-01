@@ -8,6 +8,8 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-01
+
 ### Added
 - **Choose which releases the distro upgrade check offers:** Settings → General has a new setting, "Releases for
   the distro upgrade check". The default is "Stable releases only (recommended)". "Including pre-releases" also lists
@@ -22,7 +24,7 @@ Written for users, not as a list of commits.
   that were set up with an older version you no longer need to know the names of newer settings (such as
   `allowContainerManagement` or `allowComposeEdit`) to find and change them. Values you set yourself stay unchanged,
   and so does anything else in the file. The lite agents for Windows and older Linux systems do the same for the
-  settings they support. Nothing changes in behavior: the added values are the ones that already applied when they
+  settings they support. Behavior stays the same: the added values are the ones that already applied while they
   were missing.
 
 ### Fixed
