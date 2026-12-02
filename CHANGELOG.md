@@ -8,6 +8,8 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.18.4] - 2026-12-02
+
 ### Fixed
 - **Cancelling a job at the moment the agent picks it up no longer loses its result:** "Cancel job" could mark a job
   as cancelled while the agent had already started it. The host was patched or rebooted anyway, but the server then
@@ -34,7 +36,7 @@ Written for users, not as a list of commits.
   key used to consume the one-time token, so you had to create a new install command.
 - **Tasks the agent cannot start are answered:** if the agent could not read its policy.json or open an encrypted
   value sent over the public address, the task stayed without an answer until it was given up. The agent now reports
-  it as failed with the reason.
+  it as failed with the reason. This needs the agent from this version; agents update themselves.
 - **Security: the sign-in lockout also counts attempts made at the same time:** failed sign-ins sent in parallel
   were counted only once, so the lock after 5 wrong attempts could be avoided. Each attempt counts now. A two-factor
   code can also be used only once even if two sign-ins arrive at the same moment.
