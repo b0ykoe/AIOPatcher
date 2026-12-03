@@ -10,6 +10,7 @@ import { LevelBadge, ShareDialog } from "../components/sharing/ShareDialog";
 import { confirmAction, EmptyState, errorText, notifyError, notifySuccess, PageHeader } from "../components/ui";
 import { remoteStatusColor, type RemoteSiteItem, type SharingInfo } from "../sharing";
 import { useSiteScope } from "../siteScope";
+import { useReload } from "../reload";
 
 export function SitesPage() {
   const { t } = useTranslation();
@@ -24,9 +25,15 @@ export function SitesPage() {
   const [adding, setAdding] = useState(false);
   const { reloadSites } = useSiteScope();
 
-  const load = useCallback(async () => {
-    setSites(await api.get<Site[]>("/api/sites"));
-    setLoadError(null);
+  const load = useCallback((first = true) => {
+    api.get<Site[]>("/api/sites")
+      .then((s) => {
+        setSites(s);
+        setLoadError(null);
+      })
+      .catch((e) => {
+        if (first) setLoadError(errorText(e)); // beim Nachladen die Liste stehen lassen
+      });
     // Site-Sharing: Fehler hier sollen die Seite nicht blockieren
     void api.get<RemoteSiteItem[]>("/api/remote-sites").then(setRemote).catch(() => {});
     if (can.admin) void api.get<SharingInfo>("/api/sharing").then(setSharing).catch(() => {});
@@ -34,9 +41,7 @@ export function SitesPage() {
 
   const sharedWith = (siteId: string) => sharing?.shares.filter((s) => s.siteId === siteId && s.status === "Active") ?? [];
 
-  useEffect(() => {
-    load().catch((e) => setLoadError(errorText(e)));
-  }, [load]);
+  useReload(load, 60_000);
 
   const remove = (site: Site) =>
     confirmAction({
@@ -48,7 +53,7 @@ export function SitesPage() {
         try {
           await api.delete(`/api/sites/${site.id}`);
           notifySuccess(t("sitesPage.deleted"));
-          await load();
+          load();
           refreshOverview();
         } catch (e) {
           notifyError(e);
@@ -139,15 +144,15 @@ export function SitesPage() {
           <>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase" style={{ letterSpacing: 0.6 }}>{t("sharing.sharedWithMe")}</Text>
             <div className="card-grid">
-              {remote.map((r) => <RemoteSiteCard key={r.id} site={r} admin={can.admin} onChanged={() => { void load(); reloadSites(); }} />)}
+              {remote.map((r) => <RemoteSiteCard key={r.id} site={r} admin={can.admin} onChanged={() => { load(); reloadSites(); }} />)}
             </div>
           </>
         )}
       </Stack>
 
-      <SiteModal site={editing} onClose={() => setEditing(null)} onSaved={() => { void load(); refreshOverview(); }} />
-      <ShareDialog site={sharingSite} sharing={sharing} onClose={() => setSharingSite(null)} onCreated={() => void load()} />
-      <AddSharedSiteDialog opened={adding} onClose={() => setAdding(false)} onAdded={() => { void load(); reloadSites(); }} />
+      <SiteModal site={editing} onClose={() => setEditing(null)} onSaved={() => { load(); refreshOverview(); }} />
+      <ShareDialog site={sharingSite} sharing={sharing} onClose={() => setSharingSite(null)} onCreated={() => load()} />
+      <AddSharedSiteDialog opened={adding} onClose={() => setAdding(false)} onAdded={() => { load(); reloadSites(); }} />
     </>
   );
 }

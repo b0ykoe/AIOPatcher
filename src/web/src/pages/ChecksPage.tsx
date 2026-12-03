@@ -4,6 +4,7 @@ import { IconBell, IconCloud, IconPlayerPlay, IconPlugConnected, IconServer, Ico
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { api, type HostSummary, type Integration, type IntegrationTestResult, type NotificationChannel } from "../api";
+import { useReload } from "../reload";
 import { useCan } from "../App";
 import { FeatureOffHint, useFeatures } from "../features";
 
@@ -60,19 +61,22 @@ export function ChecksPage() {
   const [running, setRunning] = useState<Set<string>>(new Set());
   const [token, setToken] = useState("");
 
-  const loadServer = useCallback(() => {
-    setServer(null);
-    void api.get<CheckResult[]>("/api/checks/server").then(setServer).catch(() => setServer([]));
+  const loadServer = useCallback((first = true) => {
+    if (first) setServer(null); // beim Nachladen nicht jede Minute den Ladebalken zeigen
+    void api.get<CheckResult[]>("/api/checks/server").then(setServer).catch(() => {
+      if (first) setServer([]);
+    });
   }, []);
 
+  useReload(loadServer, 60_000);
+
   useEffect(() => {
-    loadServer();
     void api.get<HostSummary[]>("/api/hosts").then((h) => setHosts(h.filter((x) => x.status !== "Revoked"))).catch(() => {});
     if (can.admin) {
       void api.get<NotificationChannel[]>("/api/notification-channels").then(setChannels).catch(() => {});
       void api.get<Integration[]>("/api/integrations").then(setIntegrations).catch(() => {});
     }
-  }, [loadServer, can.admin]);
+  }, [can.admin]);
 
   /** Führt eine Prüfung aus und merkt sich das Ergebnis unter einem Schlüssel. */
   const run = async (key: string, action: () => Promise<CheckResult>) => {
@@ -176,7 +180,7 @@ export function ChecksPage() {
       <Stack gap="md">
         {/* Breite Bildschirme: kurze Abschnitte paarweise nebeneinander statt jeweils über die ganze Breite. */}
         <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
-          <Section icon={<IconServerCog size={20} />} title={t("checks.server")} hint={t("checks.serverHint")} action={<Button size="compact-xs" variant="light" onClick={loadServer}>{t("checks.test")}</Button>}>
+          <Section icon={<IconServerCog size={20} />} title={t("checks.server")} hint={t("checks.serverHint")} action={<Button size="compact-xs" variant="light" onClick={() => loadServer()}>{t("checks.test")}</Button>}>
             <Stack gap="xs">
               {(server ?? Object.keys(serverLabels).map((key) => ({ key }) as CheckResult)).map((r) => (
                 <Group key={r.key} justify="space-between" wrap="nowrap" align="flex-start">

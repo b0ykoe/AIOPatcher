@@ -23,6 +23,7 @@ import {
 import { IconCheck, IconCopy, IconDots, IconLifebuoy, IconMailForward, IconPlayerPause, IconPlayerPlay, IconTrash, IconUserPlus, IconUsers } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, formatDateTime, formatRelative, type InviteCreated, type User, type UserRole, type UserStatus } from "../api";
+import { useReload } from "../reload";
 import { useMe } from "../App";
 import { CardTitle, confirmAction, EmptyState, errorText, notifyError, notifySuccess, PageHeader } from "../components/ui";
 
@@ -38,17 +39,19 @@ export function UsersPage() {
   const [created, setCreated] = useState<InviteCreated | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const load = useCallback(() => {
+  const load = useCallback((first = true) => {
     api
       .get<User[]>("/api/users")
       .then((u) => {
         setUsers(u);
         setLoadError(null);
       })
-      .catch((e) => setLoadError(errorText(e)));
+      .catch((e) => {
+        if (first) setLoadError(errorText(e)); // beim Nachladen die Liste stehen lassen
+      });
   }, []);
 
-  useEffect(load, [load]);
+  useReload(load, 60_000);
 
   const roleOptions = roles.map((r) => ({ value: r, label: t(`roles.${r}`) }));
 

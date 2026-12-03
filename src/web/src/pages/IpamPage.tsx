@@ -21,6 +21,7 @@ import {
 import { IconAlertTriangle, IconEdit, IconNetwork, IconPlus, IconSearch, IconSparkles, IconTrash } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useSiteScope } from "../siteScope";
+import { useReload } from "../reload";
 import { api, formatRelative, type Site } from "../api";
 import { useCan } from "../App";
 import { confirmAction, EmptyState, errorText, notifyError, notifySuccess, PageHeader } from "../components/ui";
@@ -77,13 +78,15 @@ export function IpamPage() {
     });
   }, []);
 
-  const load = useCallback(() => {
+  const load = useCallback((first = true) => {
     if (!siteId) return;
-    api.get<SubnetItem[]>(`/api/ipam/subnets?siteId=${siteId}`).then(setSubnets).catch((e) => notifyError(e));
-    api.get<AddressItem[]>(`/api/ipam/addresses?siteId=${siteId}`).then(setAddresses).catch((e) => notifyError(e));
+    // Beim Nachladen nicht melden: ein kurzer Aussetzer würde sonst im Minutentakt eine Meldung bringen.
+    const failed = (e: unknown) => first && notifyError(e);
+    api.get<SubnetItem[]>(`/api/ipam/subnets?siteId=${siteId}`).then(setSubnets).catch(failed);
+    api.get<AddressItem[]>(`/api/ipam/addresses?siteId=${siteId}`).then(setAddresses).catch(failed);
   }, [siteId]);
 
-  useEffect(load, [load]);
+  useReload(load, 60_000);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();

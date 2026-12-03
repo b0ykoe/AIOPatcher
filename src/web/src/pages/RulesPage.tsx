@@ -3,6 +3,7 @@ import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, SegmentedControl,
 import { IconHandStop, IconPackageOff, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useSiteScope } from "../siteScope";
+import { useReload } from "../reload";
 import { api, formatDateTime, type HostSummary, type PackageHold, type PatchFreeze, type Site } from "../api";
 import { useCan } from "../App";
 import { CardTitle, confirmAction, EmptyState, errorText, notifyError, notifySuccess, PageHeader } from "../components/ui";
@@ -22,16 +23,20 @@ export function RulesPage() {
   const [holdOpen, setHoldOpen] = useState(false);
   const { scoped, siteId, fresh } = useSiteScope();
 
-  const load = useCallback(() => {
-    api.get<PatchFreeze[]>(scoped("/api/patch-freezes")).then(fresh(setFreezes)).catch((e) => notifyError(e));
-    api.get<PackageHold[]>(scoped("/api/package-holds")).then(fresh(setHolds)).catch((e) => notifyError(e));
+  const load = useCallback((first = true) => {
+    // Beim Nachladen nicht melden: ein kurzer Aussetzer würde sonst im Minutentakt eine Meldung bringen.
+    const failed = (e: unknown) => first && notifyError(e);
+    api.get<PatchFreeze[]>(scoped("/api/patch-freezes")).then(fresh(setFreezes)).catch(failed);
+    api.get<PackageHold[]>(scoped("/api/package-holds")).then(fresh(setHolds)).catch(failed);
   }, [scoped, fresh]);
 
+  useReload(load, 60_000);
+
+  // Nur für die Auswahlfelder in den Dialogen (nicht nach Site gefiltert): einmal reicht.
   useEffect(() => {
-    load();
     void api.get<Site[]>("/api/sites").then(setSites).catch(() => {});
     void api.get<HostSummary[]>("/api/hosts").then(setHosts).catch(() => {});
-  }, [load]);
+  }, []);
 
   const removeFreeze = (f: PatchFreeze) =>
     confirmAction({

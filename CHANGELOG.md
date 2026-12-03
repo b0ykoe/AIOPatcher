@@ -15,6 +15,13 @@ Written for users, not as a list of commits.
   The default is 24 hours; "Never (jobs stay queued)" keeps the old behaviour. Jobs from patch plans are not
   affected — they still expire at the end of their maintenance window.
 
+### Improved
+- **More pages keep themselves up to date:** Security, Software, Patch rules, Sites, Users, Checks, IP addresses and
+  the patch report only loaded once, when you opened them — anything that happened afterwards showed up only after
+  you reloaded the page. They now refresh every minute, and right away when you come back to the browser tab. While
+  the tab is in the background nothing is fetched, so a dashboard left open for days stays quiet. A refresh that
+  fails no longer empties the page or repeats an error message every minute; the last state stays on screen.
+
 ### Fixed
 - **After an update the browser no longer shows the old interface:** the server sent no caching rules for the
   interface, so the browser decided for itself how long to keep `index.html` — after an update to AIOPatcher you

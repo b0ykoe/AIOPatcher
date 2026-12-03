@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ActionIcon, Anchor, Badge, Card, Group, HoverCard, Loader, Menu, SegmentedControl, SimpleGrid, Stack, Switch, Table, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconBug, IconDots, IconEye, IconEyeOff, IconFlame, IconSearch, IconShieldCheck, IconShieldOff, IconShieldSearch } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useSiteScope } from "../siteScope";
+import { useReload } from "../reload";
 import { api, formatDateTime } from "../api";
 import { useCan } from "../App";
 import { EmptyState, PageHeader, StatCard } from "../components/ui";
@@ -53,10 +54,12 @@ export function SecurityPage() {
   const can = useCan();
   const navigate = useNavigate();
 
-  const load = useCallback(() => {
-    api.get<Vulnerability[]>(scoped("/api/vulnerabilities")).then(fresh(setItems)).catch(fresh(() => setItems([])));
+  const load = useCallback((first = true) => {
+    api.get<Vulnerability[]>(scoped("/api/vulnerabilities")).then(fresh(setItems)).catch(fresh(() => {
+      if (first) setItems([]); // beim Nachladen den letzten Stand stehen lassen
+    }));
   }, [scoped, fresh]);
-  useEffect(load, [load]);
+  useReload(load, 60_000);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Anchor, Badge, Card, Group, Loader, SegmentedControl, Switch, Table, Text, TextInput } from "@mantine/core";
 import { IconExternalLink, IconSearch } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useSiteScope } from "../siteScope";
+import { useReload } from "../reload";
 import { api, type SoftwareSummary } from "../api";
 import { PageHeader } from "../components/ui";
 
@@ -15,22 +16,23 @@ export function SoftwarePage() {
   const { scoped } = useSiteScope();
   const [query, setQuery] = useState("");
 
-  useEffect(() => {
-    // Nur die Antwort zur aktuellen Auswahl (Quelle, Filter, Site) zählt; schnelles Umschalten überholt sonst
-    let current = true;
-    setItems(null);
+  // Nur die Antwort des jüngsten Abrufs zählt: schnelles Umschalten von Quelle oder Filter überholt sich sonst, und ein
+  // Nachladen im Hintergrund würde die eben gewählte Liste wieder überschreiben.
+  const latest = useRef(0);
+  const load = useCallback((first = true) => {
+    const mine = ++latest.current;
+    if (first) setItems(null);
     const sources = source === "windows" ? ["registry", "winget"] : source === "linux" ? ["dpkg", "snap"] : [""];
     void Promise.all(sources.map((s) => api.get<SoftwareSummary[]>(scoped(`/api/software?onlyUpdates=${onlyUpdates}${s ? `&source=${s}` : ""}`))))
       .then((lists) => {
-        if (current) setItems(lists.flat().sort((a, b) => b.outdated - a.outdated || b.hosts - a.hosts || a.name.localeCompare(b.name)));
+        if (mine === latest.current) setItems(lists.flat().sort((a, b) => b.outdated - a.outdated || b.hosts - a.hosts || a.name.localeCompare(b.name)));
       })
       .catch(() => {
-        if (current) setItems([]);
+        if (mine === latest.current && first) setItems([]);
       });
-    return () => {
-      current = false;
-    };
   }, [source, onlyUpdates, scoped]);
+
+  useReload(load, 60_000);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();

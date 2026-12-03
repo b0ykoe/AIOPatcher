@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Link } from "react-router";
 import { Alert, Anchor, Badge, Button, Card, Group, Loader, Select, SimpleGrid, Stack, Table, Text } from "@mantine/core";
 import { IconAlertTriangle, IconBug, IconCircleCheck, IconDownload, IconListCheck, IconPrinter, IconShieldExclamation } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, formatDateTime } from "../api";
 import { useSiteScope } from "../siteScope";
+import { useReload } from "../reload";
 import { EmptyState, errorText, notifyError, PageHeader, StatCard } from "../components/ui";
 
 const tabular = { fontVariantNumeric: "tabular-nums" } as const;
@@ -49,14 +50,25 @@ export function ReportsPage() {
 
   const query = `${siteId ? `siteId=${encodeURIComponent(siteId)}&` : ""}days=${days}&slaDays=${sla}`;
 
-  useEffect(() => {
-    setReport(null);
-    setError(null);
-    api.get<PatchReport>(`/api/reports/patch?${query}`).then(setReport).catch((e) => {
-      notifyError(e);
-      setError(errorText(e));
-    });
+  const load = useCallback((first = true) => {
+    if (first) {
+      setReport(null);
+      setError(null);
+    }
+
+    api.get<PatchReport>(`/api/reports/patch?${query}`)
+      .then((r) => {
+        setReport(r);
+        setError(null);
+      })
+      .catch((e) => {
+        if (!first) return; // beim Nachladen den Bericht stehen lassen
+        notifyError(e);
+        setError(errorText(e));
+      });
   }, [query]);
+
+  useReload(load, 60_000);
 
   const s = report?.summary;
 
