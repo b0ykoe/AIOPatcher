@@ -135,7 +135,8 @@ public static class JobEndpoints
             query = query.Where(j => j.Host!.SiteId == siteId);
         }
 
-        return Results.Ok(await Project(query.OrderByDescending(j => j.CreatedAt).Take(Math.Clamp(limit ?? 50, 1, 500))).ToListAsync(ct));
+        // Obergrenze 2000: so weit kommt „mehr laden“ in der Jobliste.
+        return Results.Ok(await Project(query.OrderByDescending(j => j.CreatedAt).Take(Math.Clamp(limit ?? 50, 1, 2000))).ToListAsync(ct));
     }
 
     /// <summary>Mit afterId nur neue Logzeilen (für das Live-Log im Dashboard).</summary>

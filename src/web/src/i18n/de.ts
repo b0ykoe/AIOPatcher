@@ -387,6 +387,8 @@ const de = {
     filterActive: "Aktiv",
     filterAuto: "Auto-Patch",
     filterFailed: "Fehler",
+    loadMore: "{{count}} weitere laden",
+    limitReached: "Die letzten {{count}} Jobs werden gezeigt. Ältere bleiben in der Datenbank.",
   },
   jobPage: {
     cancelTitle: "Geplanten Job abbrechen?",

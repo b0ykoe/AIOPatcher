@@ -20,6 +20,8 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **The job list no longer ends silently:** it showed the last 200 jobs and gave no sign that there were more.
+  "Load 200 more" now walks back through the history, up to 2000 jobs.
 - **Filters stay where you put them:** the filters on Jobs, Security, Stacks, Backups and Utilization lived only in
   the page and were gone after every reload. They are now part of the address, so reloading keeps them and a link
   like `/jobs?filter=failed` or `/security?kev=1` opens the same view for a colleague. The browser's back button

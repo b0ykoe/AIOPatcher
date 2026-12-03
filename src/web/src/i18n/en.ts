@@ -388,6 +388,8 @@ const en: Translation = {
     filterActive: "Active",
     filterAuto: "Auto-patch",
     filterFailed: "Errors",
+    loadMore: "Load {{count}} more",
+    limitReached: "The last {{count}} jobs are shown. Older ones stay in the database.",
   },
   jobPage: {
     cancelTitle: "Cancel queued job?",
