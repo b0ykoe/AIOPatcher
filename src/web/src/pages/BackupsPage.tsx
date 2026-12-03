@@ -3,6 +3,7 @@ import { Alert, Anchor, Badge, Button, Card, Group, Loader, SegmentedControl, Si
 import { IconAlertTriangle, IconClockExclamation, IconDatabase, IconRefresh, IconShieldCheck, IconShieldX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useSiteScope } from "../siteScope";
+import { useUrlValue } from "../urlState";
 import { Link } from "react-router";
 import { useCan } from "../App";
 import { api, formatDateTime, formatRelative, type BackupOverview, type PbsGroup } from "../api";
@@ -23,7 +24,7 @@ export function BackupsPage() {
   const servers = data?.servers ?? null;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"problems" | "all">("problems");
+  const [filter, setFilter] = useUrlValue<"problems" | "all">("show", "problems", ["problems", "all"]);
   const { scoped, fresh } = useSiteScope();
 
   const load = useCallback(() => {

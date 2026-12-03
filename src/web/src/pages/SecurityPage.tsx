@@ -4,6 +4,7 @@ import { ActionIcon, Anchor, Badge, Card, Group, HoverCard, Loader, Menu, Segmen
 import { IconBug, IconDots, IconEye, IconEyeOff, IconFlame, IconSearch, IconShieldCheck, IconShieldOff, IconShieldSearch } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useSiteScope } from "../siteScope";
+import { useUrlFlag, useUrlText, useUrlValue } from "../urlState";
 import { useReload } from "../reload";
 import { api, formatDateTime } from "../api";
 import { useCan } from "../App";
@@ -45,10 +46,10 @@ const sourceLinks = (cve: string, sources: string[]) => {
 export function SecurityPage() {
   const { t } = useTranslation();
   const [items, setItems] = useState<Vulnerability[] | null>(null);
-  const [fixFilter, setFixFilter] = useState("all");
-  const [onlyKev, setOnlyKev] = useState(false);
-  const [query, setQuery] = useState("");
-  const [showAcked, setShowAcked] = useState(false);
+  const [fixFilter, setFixFilter] = useUrlValue<string>("fix", "all", ["all", "fix", "nofix"]);
+  const [onlyKev, setOnlyKev] = useUrlFlag("kev");
+  const [query, setQuery] = useUrlText("q");
+  const [showAcked, setShowAcked] = useUrlFlag("acked");
   const [ackFor, setAckFor] = useState<Vulnerability | null>(null);
   const { scoped, fresh } = useSiteScope();
   const can = useCan();

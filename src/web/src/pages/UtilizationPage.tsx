@@ -4,6 +4,7 @@ import { Alert, Anchor, Badge, Button, Card, Group, Loader, SegmentedControl, St
 import { IconAlertTriangle, IconBox, IconBrandDocker, IconCpu, IconDatabase, IconDeviceDesktop, IconGauge, IconListDetails, IconSearch, IconServer, IconStack2 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useSiteScope } from "../siteScope";
+import { useUrlText, useUrlValue } from "../urlState";
 import { api, formatRelative, type HostUtilization, type ProxmoxResource, type ProxmoxUtilization, type Utilization } from "../api";
 import { CardTitle, EmptyState, PageHeader } from "../components/ui";
 import { formatBytes, percentOf, Sparkline, UsageCell, UsageMeter } from "../components/metrics/charts";
@@ -17,7 +18,7 @@ const staleAfterMs = 15 * 60 * 1000;
 export function UtilizationPage() {
   const { t } = useTranslation();
   const [data, setData] = useState<Utilization | null>(null);
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useUrlText("q");
   const { scoped, fresh } = useSiteScope();
 
   const load = useCallback(() => {
@@ -100,7 +101,7 @@ type GuestFilter = "all" | "running" | "unmanaged";
 function ProxmoxSection({ data, match }: { data: ProxmoxUtilization; match: (name: string) => boolean }) {
   const { t } = useTranslation();
   const can = useCan();
-  const [show, setShow] = useState<GuestFilter>("all");
+  const [show, setShow] = useUrlValue<GuestFilter>("guests", "all", ["all", "running", "unmanaged"]);
   const nodes = data.resources.filter((r) => r.resource.type === "node");
   const storages = data.resources.filter((r) => r.resource.type === "storage" && r.resource.maxDisk);
   const guests = useMemo(() => data.resources

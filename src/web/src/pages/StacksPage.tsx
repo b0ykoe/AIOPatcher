@@ -7,6 +7,7 @@ import { useCan } from "../App";
 import { api, formatDateTime, formatRelative, isActiveJob, type PortainerServer, type PortainerStack, type StackJob, type StacksOverview } from "../api";
 import { FeatureOffHint } from "../features";
 import { useSiteScope } from "../siteScope";
+import { useUrlValue } from "../urlState";
 import { CardTitle, confirmAction, EmptyState, errorText, JobStatusBadge, notifyError, notifySuccess, StatCard } from "../components/ui";
 import { ContainerTable, containerStacks } from "../components/ContainerTable";
 
@@ -23,7 +24,7 @@ export function StacksPage() {
   const [data, setData] = useState<StacksOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"outdated" | "all">("all");
+  const [filter, setFilter] = useUrlValue<"outdated" | "all">("show", "all", ["outdated", "all"]);
   const [log, setLog] = useState<StackJob | null>(null);
 
   const load = useCallback(() => {

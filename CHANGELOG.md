@@ -20,6 +20,10 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **Filters stay where you put them:** the filters on Jobs, Security, Stacks, Backups and Utilization lived only in
+  the page and were gone after every reload. They are now part of the address, so reloading keeps them and a link
+  like `/jobs?filter=failed` or `/security?kev=1` opens the same view for a colleague. The browser's back button
+  still leaves the page instead of undoing filters one by one.
 - **"Add host" waits with you:** after copying the install command you had to close the window and look at the host
   list to see whether anything happened. The window now says "Waiting for the host to report in …" and turns into
   "web01 has reported in." with a button straight to the host, as soon as the agent registers. If the token expires
