@@ -8,38 +8,41 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.18.5] - 2026-12-03
+
 ### Added
-- **Queued jobs can expire:** if a host is switched off, a job for it used to stay queued until the host came back,
-  so jobs piled up for hosts that only run now and then. Settings → General → "Jobs without a maintenance window"
-  sets a deadline after which such a job is cancelled with "Expired: the host did not pick up the job within …".
-  The default is 24 hours; "Never (jobs stay queued)" keeps the old behaviour. Jobs from patch plans are not
-  affected — they still expire at the end of their maintenance window.
+- **Queued jobs can expire:** while a host was switched off, a job for it stayed queued until the host came back, so
+  jobs piled up for hosts that only run now and then. Settings → General → "Jobs without a maintenance window" sets
+  a deadline, after which the job is cancelled with the reason noted on it. The default is 24 hours, from 6 hours up
+  to 7 days can be picked, and "Never (jobs stay queued)" keeps the old behaviour. If the agent fetches the job at
+  the last moment, it still runs to the end. Jobs from patch plans are not affected: those expire at the end of
+  their maintenance window as before.
 
 ### Improved
 - **More pages keep themselves up to date:** Security, Software, Patch rules, Sites, Users, Checks, IP addresses and
   the patch report only loaded once, when you opened them — anything that happened afterwards showed up only after
   you reloaded the page. They now refresh every minute, and right away when you come back to the browser tab. While
   the tab is in the background nothing is fetched, so a dashboard left open for days stays quiet. A refresh that
-  fails no longer empties the page or repeats an error message every minute; the last state stays on screen.
+  fails no longer empties the page or repeats an error message every minute: what you last saw stays on screen.
 
 ### Fixed
 - **After an update the browser no longer shows the old interface:** the server sent no caching rules for the
   interface, so the browser decided for itself how long to keep `index.html` — after an update to AIOPatcher you
-  kept the old interface (or a half-loaded page, because its files no longer exist) until you reloaded the page by
-  hand with Ctrl+F5. The interface is now always checked against the server, while the files that carry their
-  version in their name may stay in the browser cache for good. A normal reload is enough from now on.
-- **A page no longer stops updating until you reload it:** since 0.18.4 pages discard answers that belong to a site
-  you have since switched away from. In rare cases a page could end up treating its own answers as outdated and
-  then showed nothing new — hosts, jobs, stacks and the other site-filtered pages — until the page was reloaded.
+  kept the old interface, or a half-loaded page, because the files it asks for no longer exist. Only reloading by
+  hand with Ctrl+F5 helped. Pages of the interface are now always checked against the server, while the files whose
+  name carries their version stay in the browser cache. Opening the dashboard again is enough from now on.
 - **"Update now" on a Portainer stack shows the new image right away:** after a successful stack update you had to
   press "Refresh" yourself before the stack stopped being listed as outdated. The update now reads Portainer and
-  asks the registry for the current digests before it reports the job as done, and it looks again a few seconds
-  later if the containers still report the old image. The job log says what it found.
+  asks the registry for the current digests before it reports the job as done, and looks again a few seconds later
+  if the containers still report the old image. The job log says what it found.
+- **A page no longer stops updating until you reload it:** since 0.18.4 pages drop answers that belong to a site you
+  have since switched away from. In rare cases a page could end up treating its own answers as outdated and then
+  showed nothing new — hosts, jobs, stacks and the other site-filtered pages — until it was reloaded.
 
 ### Upgrade notes
-- Jobs that are already queued and have no maintenance window are cancelled 24 hours after they were created. If
-  you queue jobs for hosts that are offline for longer, set a longer deadline (or "Never") under Settings →
-  General → "Jobs without a maintenance window".
+- Jobs that are already queued and have no maintenance window are cancelled 24 hours after they were created. If you
+  queue jobs for hosts that stay offline for longer, pick a longer deadline — or "Never" — under Settings → General →
+  "Jobs without a maintenance window".
 
 ## [0.18.4] - 2026-12-02
 
