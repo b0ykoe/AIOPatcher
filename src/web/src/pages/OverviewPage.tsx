@@ -153,6 +153,21 @@ export function OverviewPage() {
       ),
     });
   }
+  // Gescheiterte Jobs der letzten Tage; „mit Fehlern erledigt“ zählt bewusst nicht mit, das hält niemanden auf.
+  if (o?.failedJobs) {
+    const f = o.failedJobs;
+    todos.push({
+      key: "failedJobs", color: "red", icon: <IconAlertTriangle size={14} />,
+      title: t("simple.failedTitle", { count: f.count }),
+      text: `${f.hostName ? `${f.hostName}. ` : ""}${t("simple.failedText", { days: f.days })}`,
+      action: (
+        <Button size="compact-xs" variant="light" color="red" component={Link} to={f.jobId ? `/jobs/${f.jobId}` : "/auto-patch?tab=jobs&filter=failed"}>
+          {t("simple.failedShow")}
+        </Button>
+      ),
+    });
+  }
+
   if (kev.length > 0) {
     todos.push({
       key: "kev", color: "red", icon: <IconBug size={14} />, title: t("simple.kevTitle", { count: kev.length }), text: `${t("simple.kevText")} ${names(kev)}`,

@@ -1429,6 +1429,10 @@ const de = {
     arpHint: "Mit einer Site verknüpft: ARP-Tabelle landet im IPAM.",
   },
   simple: {
+    failedTitle_one: "1 Job ist gescheitert",
+    failedTitle_other: "{{count}} Jobs sind gescheitert",
+    failedText: "In den letzten {{days}} Tagen. Grund steht im Job.",
+    failedShow: "Jobs ansehen",
     allGood: "Alles im grünen Bereich",
     needsYou_one: "1 Sache braucht dich",
     needsYou_other: "{{count}} Dinge brauchen dich",

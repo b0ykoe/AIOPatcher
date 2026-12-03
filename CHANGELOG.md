@@ -20,6 +20,10 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **Failed jobs are on the start page:** a job that failed only showed up in a notification and in the job list —
+  if you missed the message, nothing on the dashboard mentioned it again. "Needs attention" now counts the jobs that
+  failed in the last 7 days and takes you straight to the one job, or to the job list filtered to errors. Jobs that
+  ended as "Done with errors" are deliberately left out: they are not holding anything up.
 - **One broken update no longer stops the patch plan:** a single update that failed made the whole job "failed", and
   with the usual failure policy the plan paused at the end of the group — every month, as long as the update stayed
   broken. A job that installed part of its updates and failed on the rest now ends as **"Done with errors"**

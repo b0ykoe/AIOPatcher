@@ -603,6 +603,17 @@ export interface Overview {
   hostsWithoutPlan: number;
   /** Läufe, die auf einen Menschen warten: Freigabe vor einer Gruppe oder nach einem Fehler angehalten. */
   attention: RunAttention | null;
+  /** Jobs, die zuletzt gescheitert sind (ohne "mit Fehlern erledigt"); null = keine. */
+  failedJobs: FailedJobs | null;
+}
+
+export interface FailedJobs {
+  count: number;
+  /** Zeitraum in Tagen, den die Zahl abdeckt. */
+  days: number;
+  /** Nur bei genau einem: der Job selbst. */
+  jobId: string | null;
+  hostName: string | null;
 }
 
 export interface RunAttention {

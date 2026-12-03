@@ -1430,6 +1430,10 @@ const en: Translation = {
     arpHint: "Linked to a site: ARP table goes into IPAM.",
   },
   simple: {
+    failedTitle_one: "1 job failed",
+    failedTitle_other: "{{count}} jobs failed",
+    failedText: "In the last {{days}} days. The reason is on the job.",
+    failedShow: "Show jobs",
     allGood: "All good",
     needsYou_one: "1 thing needs you",
     needsYou_other: "{{count}} things need you",

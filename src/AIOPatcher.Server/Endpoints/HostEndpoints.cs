@@ -184,7 +184,11 @@ public static class HostEndpoints
         int KevUpdates,
         int ContainerUpdates,
         int HostsWithoutPlan = 0,
-        RunbookEndpoints.RunAttentionDto? Attention = null);
+        RunbookEndpoints.RunAttentionDto? Attention = null,
+        FailedJobsDto? FailedJobs = null);
+
+    /// <summary>Fehlgeschlagene Jobs der letzten Tage (Startseite: „Was dich braucht"). Bei genau einem: der Job selbst.</summary>
+    public sealed record FailedJobsDto(int Count, int Days, Guid? JobId, string? HostName);
 
     public sealed record FreezeInfoDto(Guid Id, string Name, Guid? SiteId, DateTime EndsAt);
 
@@ -379,7 +383,33 @@ public static class HostEndpoints
             KevUpdates: hosts.Sum(h => h.KevUpdates),
             ContainerUpdates: hosts.Sum(h => h.ContainerUpdates),
             HostsWithoutPlan: hosts.Count(h => h.PlanId is null && !h.PlanExcluded),
-            Attention: await RunbookEndpoints.AttentionAsync(db, siteId, ct)));
+            Attention: await RunbookEndpoints.AttentionAsync(db, siteId, ct),
+            FailedJobs: await FailedJobsAsync(db, siteId, ct)));
+    }
+
+    /// <summary>Wie viele Jobs sind zuletzt gescheitert? „Mit Fehlern erledigt" zählt bewusst nicht mit (das hält niemanden auf).</summary>
+    private static readonly TimeSpan FailedJobsWindow = TimeSpan.FromDays(7);
+
+    private static async Task<FailedJobsDto?> FailedJobsAsync(AppDbContext db, Guid? siteId, CancellationToken ct)
+    {
+        var since = DateTime.UtcNow - FailedJobsWindow;
+        var failed = await db.Jobs.AsNoTracking()
+            .Where(j => (j.Status == JobStatus.Failed || j.Status == JobStatus.Rejected) && j.FinishedAt >= since
+                        && (siteId == null || j.Host!.SiteId == siteId))
+            .OrderByDescending(j => j.FinishedAt)
+            .Select(j => new { j.Id, HostName = j.Host!.Name })
+            .Take(2)
+            .ToListAsync(ct);
+        if (failed.Count == 0)
+        {
+            return null;
+        }
+
+        var count = await db.Jobs.CountAsync(j => (j.Status == JobStatus.Failed || j.Status == JobStatus.Rejected) && j.FinishedAt >= since
+                                                  && (siteId == null || j.Host!.SiteId == siteId), ct);
+        return new FailedJobsDto(count, (int)FailedJobsWindow.TotalDays,
+            count == 1 ? failed[0].Id : null,
+            count == 1 ? failed[0].HostName : null);
     }
 
     private static async Task<IResult> GetHosts(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, CancellationToken ct)
