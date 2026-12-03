@@ -54,7 +54,13 @@ import { HostMetricsPanel } from "../components/metrics/HostMetricsPanel";
 import { SoftwareTab } from "../components/SoftwareTab";
 import { ComplianceTab } from "../components/compliance/ComplianceTab";
 import { AgentModulesCard } from "../components/AgentModulesCard";
+import { explainUpdateError } from "../updateErrors";
 import { CardTitle, confirmAction, DetailHeader, EmptyState, errorText, HostStatusLabel, notifyError, notifySuccess } from "../components/ui";
+
+/** Ab so vielen Tagen gilt ein anstehendes Update als Hänger (es kam nie durch oder wird immer zurückgehalten). */
+const stuckAfterDays = 30;
+
+const daysPending = (firstSeenAt: string) => Math.floor((Date.now() - new Date(firstSeenAt).getTime()) / 86_400_000);
 
 export function HostDetailPage() {
   const { t } = useTranslation();
@@ -463,6 +469,21 @@ export function HostDetailPage() {
                               <Group gap={6} wrap="nowrap">
                                 {up.isSecurity && <Badge color="pink" size="sm">Security</Badge>}
                                 {up.isHeld && <Badge color="gray" size="sm" leftSection={<IconPackageOff size={12} />}>{t("rules.held")}</Badge>}
+                                {/* Immer wieder gescheitert: das Abzeichen nennt die Zahl, der Grund steht am Job. */}
+                                {up.failedAttempts > 0 && (
+                                  <Tooltip
+                                    multiline
+                                    w={320}
+                                    label={`${t("hostDetail.failedAttemptsHint", {
+                                      when: formatRelative(up.lastFailureAt ?? up.firstSeenAt),
+                                      code: up.lastFailureCode ? ` (${up.lastFailureCode})` : "",
+                                    })} ${explainUpdateError(t, up.lastFailureCode) ?? ""}`.trim()}
+                                  >
+                                    <Badge color="orange" size="sm" leftSection={<IconAlertTriangle size={12} />}>
+                                      {t("hostDetail.failedAttempts", { count: up.failedAttempts })}
+                                    </Badge>
+                                  </Tooltip>
+                                )}
                                 <Text size="sm" fw={500}>{up.name}</Text>
                               </Group>
                             </Table.Td>
@@ -476,7 +497,16 @@ export function HostDetailPage() {
                             )}
                             <Table.Td><CveCell update={up} /></Table.Td>
                             <Table.Td><Text size="xs" c="dimmed" lineClamp={1}>{up.classification}</Text></Table.Td>
-                            <Table.Td><Text size="xs" c="dimmed">{formatRelative(up.firstSeenAt)}</Text></Table.Td>
+                            <Table.Td>
+                              {/* Hängt das Update schon lange? Dann fällt die Spalte auf (orange statt grau). */}
+                              {daysPending(up.firstSeenAt) >= stuckAfterDays ? (
+                                <Tooltip label={t("hostDetail.stuck", { days: daysPending(up.firstSeenAt) })}>
+                                  <Text size="xs" c="orange">{formatRelative(up.firstSeenAt)}</Text>
+                                </Tooltip>
+                              ) : (
+                                <Text size="xs" c="dimmed">{formatRelative(up.firstSeenAt)}</Text>
+                              )}
+                            </Table.Td>
                             <Table.Td w={72}>
                               <Group gap={2} wrap="nowrap" justify="flex-end">
                               {windows ? (

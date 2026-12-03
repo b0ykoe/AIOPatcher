@@ -152,6 +152,42 @@ public sealed class WindowsUpdateFailureTests : IDisposable
     }
 
     [Fact]
+    public async Task FailuresOfTheLastJobs_AreCountedPerUpdate_NewestCodeWins()
+    {
+        var kb = "2026-11 Cumulative Update (KB5050009)";
+        async Task FailedJobAsync(DateTime finishedAt, string code, string? json = null)
+        {
+            _db.Jobs.Add(new PatchJob
+            {
+                HostId = _host.Id, Type = JobType.Patch, RequestedBy = "runbook:patchday", Status = JobStatus.SucceededWithErrors,
+                FinishedAt = finishedAt,
+                FailedUpdates = json ?? System.Text.Json.JsonSerializer.Serialize(
+                    new List<UpdateFailure> { new(kb, "KB5050009", code, "whatever") }, PullJsonContext.Default.ListUpdateFailure),
+            });
+            await _db.SaveChangesAsync();
+        }
+
+        await FailedJobAsync(new DateTime(2026, 9, 1, 3, 0, 0, DateTimeKind.Utc), "0x80070643");
+        await FailedJobAsync(new DateTime(2026, 10, 1, 3, 0, 0, DateTimeKind.Utc), "0x800F0984");
+        await FailedJobAsync(new DateTime(2026, 11, 1, 3, 0, 0, DateTimeKind.Utc), "0x800F0991");
+        await FailedJobAsync(new DateTime(2026, 11, 2, 3, 0, 0, DateTimeKind.Utc), "ignoriert", "{kaputtes json");
+
+        List<HostEndpoints.UpdateDto> updates =
+        [
+            new(kb, null, "KB5050009", true, "Security Updates", new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc), false, null, false, null, null),
+            new(".NET 8 Update (KB5050111)", null, "KB5050111", false, "Updates", DateTime.UtcNow, false, null, false, null, null),
+        ];
+
+        var result = await HostEndpoints.WithFailuresAsync(_db, _host.Id, updates, CancellationToken.None);
+
+        var cumulative = result.Single(u => u.Name == kb);
+        Assert.Equal(3, cumulative.FailedAttempts);
+        Assert.Equal("0x800F0991", cumulative.LastFailureCode); // jüngster Versuch
+        Assert.Equal(new DateTime(2026, 11, 1, 3, 0, 0, DateTimeKind.Utc), cumulative.LastFailureAt);
+        Assert.Equal(0, result.Single(u => u.Name.StartsWith(".NET")).FailedAttempts);
+    }
+
+    [Fact]
     public async Task WithoutFailures_TheJobStaysAsBefore()
     {
         var job = new PatchJob { HostId = _host.Id, Type = JobType.Patch, RequestedBy = "admin:tester", Status = JobStatus.Running };

@@ -201,6 +201,11 @@ export interface UpdateItem {
   maxEpss: number | null;
   /** höchster CVSS-Basiswert der zugeordneten CVEs (0–10); null = unbekannt */
   maxCvss: number | null;
+  /** Wie oft dieses Update auf dem Host schon gescheitert ist (aus den letzten Patch-Jobs). */
+  failedAttempts: number;
+  /** Fehlercode des letzten Versuchs, z. B. "0x800F0991". */
+  lastFailureCode: string | null;
+  lastFailureAt: string | null;
 }
 
 /** App-eigener Update-Ablauf (Update-Rezept), vom Agent erkannt. */

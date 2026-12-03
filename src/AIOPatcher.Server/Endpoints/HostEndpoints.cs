@@ -94,8 +94,10 @@ public static class HostEndpoints
 
     public sealed record ServerUpdateRequest(Guid HostId);
 
+    /// <param name="FailedAttempts">Wie oft dieses Update auf dem Host schon gescheitert ist (aus den letzten Patch-Jobs).</param>
+    /// <param name="LastFailureCode">Fehlercode des letzten Versuchs, z. B. "0x800F0991".</param>
     public sealed record UpdateDto(string Name, string? CurrentVersion, string? AvailableVersion, bool IsSecurity, string? Classification, DateTime FirstSeenAt, bool IsHeld,
-        string? Cves, bool IsKev, double? MaxEpss, double? MaxCvss);
+        string? Cves, bool IsKev, double? MaxEpss, double? MaxCvss, int FailedAttempts = 0, string? LastFailureCode = null, DateTime? LastFailureAt = null);
 
     /// <param name="UpdateBlocker">Warum "Aktualisieren" nicht geht: "notCompose", "portainer", "noFile", "agent" (Agent zu alt); null = geht.</param>
     /// <param name="Recipe">Update-Rezept des Compose-Projekts (z. B. mailcow update.sh): ersetzt "Aktualisieren" durch das Skript der App.</param>
@@ -517,6 +519,7 @@ public static class HostEndpoints
             .OrderByDescending(u => u.IsSecurity).ThenBy(u => u.Name)
             .Select(u => new UpdateDto(u.Name, u.CurrentVersion, u.AvailableVersion, u.IsSecurity, u.Classification, u.FirstSeenAt, false, u.Cves, u.IsKev, u.MaxEpss, u.MaxCvss))
             .ToListAsync(ct);
+        updates = await WithFailuresAsync(db, id, updates, ct);
         var holds = await PatchRules.HoldsForHostAsync(db, host, DateTime.UtcNow, ct);
         if (holds.Count > 0)
         {
@@ -551,6 +554,55 @@ public static class HostEndpoints
             host.ProtocolVersion, ModulesOf(host), BrokenSourcesOf(host), features.IsOn(Feature.AptSourceFixes),
             features.IsOn(Feature.RebootCheck) ? RebootCheck.Result(host) : null,
             host.UpdateScanHours, host.ImageCheckHours, lastScanAt, host.MappingManual, ContainerManagementEndpoints.Management(host), release));
+    }
+
+    /// <summary>
+    /// Wie oft ist ein anstehendes Update auf diesem Host schon gescheitert? Aus den letzten Patch-Jobs, die
+    /// Fehlschläge gemeldet haben. So sieht man in der Update-Liste, welches Update immer wieder hängenbleibt.
+    /// (Öffentlich für Tests.)
+    /// </summary>
+    public static async Task<List<UpdateDto>> WithFailuresAsync(AppDbContext db, Guid hostId, List<UpdateDto> updates, CancellationToken ct)
+    {
+        if (updates.Count == 0)
+        {
+            return updates;
+        }
+
+        var jobs = await db.Jobs.AsNoTracking()
+            .Where(j => j.HostId == hostId && j.Type == JobType.Patch && j.FailedUpdates != null)
+            .OrderByDescending(j => j.FinishedAt)
+            .Take(20)
+            .Select(j => new { j.FinishedAt, j.FailedUpdates })
+            .ToListAsync(ct);
+        if (jobs.Count == 0)
+        {
+            return updates;
+        }
+
+        var attempts = new Dictionary<string, (int Count, string? Code, DateTime? At)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var job in jobs)
+        {
+            List<UpdateFailure> failures;
+            try
+            {
+                failures = JsonSerializer.Deserialize(job.FailedUpdates!, PullJsonContext.Default.ListUpdateFailure) ?? [];
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            foreach (var failure in failures)
+            {
+                // Der neueste Job kommt zuerst: Code und Zeitpunkt des jüngsten Versuchs gewinnen.
+                var seen = attempts.GetValueOrDefault(failure.Name);
+                attempts[failure.Name] = (seen.Count + 1, seen.Code ?? failure.Code, seen.At ?? job.FinishedAt);
+            }
+        }
+
+        return updates
+            .Select(u => attempts.TryGetValue(u.Name, out var a) ? u with { FailedAttempts = a.Count, LastFailureCode = a.Code, LastFailureAt = a.At } : u)
+            .ToList();
     }
 
     private static List<BrokenAptSource>? BrokenSourcesOf(ManagedHost host)
