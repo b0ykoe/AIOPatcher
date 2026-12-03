@@ -13,6 +13,7 @@ import {
   IconSearch,
   IconServer,
   IconShieldCheck,
+  IconDownload,
   IconTags,
   IconX,
 } from "@tabler/icons-react";
@@ -36,7 +37,7 @@ export function HostsPage() {
   const simple = useSimple();
   const { openAddHost } = useShell();
   const navigate = useNavigate();
-  const { scoped, fresh } = useSiteScope(); // Site-Filter kommt aus der globalen Auswahl (?site=)
+  const { scoped, fresh, siteId, remoteId } = useSiteScope(); // Site-Filter kommt aus der globalen Auswahl (?site=)
   const [query, setQuery] = useState("");
   const [hosts, setHosts] = useState<HostSummary[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -148,6 +149,12 @@ export function HostsPage() {
             <TextInput placeholder={t("hostsPage.filter")} leftSection={<IconSearch size={16} />} value={query} onChange={(e) => setQuery(e.currentTarget.value)} w={200} />
             {!simple && allTags.length > 0 && (
               <MultiSelect placeholder={tagFilter.length === 0 ? t("rules.tagFilter") : undefined} data={allTags} value={tagFilter} onChange={setTagFilter} clearable w={200} leftSection={<IconTags size={16} />} />
+            )}
+            {/* Liste als Tabelle mitnehmen; bei einer geteilten Site wuerde der Link die eigenen Hosts liefern. */}
+            {!simple && !remoteId && (
+              <Button component="a" href={`/api/hosts.csv${siteId ? `?siteId=${siteId}` : ""}`} variant="light" leftSection={<IconDownload size={16} />}>
+                CSV
+              </Button>
             )}
             {can.operate && outdatedAgents > 0 && (
               <Button variant="light" leftSection={<IconRefresh size={16} />} onClick={updateAllAgents}>

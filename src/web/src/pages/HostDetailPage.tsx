@@ -24,6 +24,7 @@ import {
   IconPower,
   IconRadar,
   IconRefresh,
+  IconDownload,
   IconScan,
   IconShieldCheck,
   IconTrash,
@@ -35,6 +36,7 @@ import { ChangelogModal } from "../components/ChangelogModal";
 import { HostUpdateSummaryCard } from "../components/UpdateSummary";
 import { useTranslation } from "react-i18next";
 import { useCan, useSimple } from "../App";
+import { useSiteScope } from "../siteScope";
 import { useFeatures } from "../features";
 
 import { JobTable } from "../components/JobTable";
@@ -60,6 +62,7 @@ export function HostDetailPage() {
   const { isOn } = useFeatures();
   const simple = useSimple();
   const { id } = useParams();
+  const { remoteId } = useSiteScope(); // Host einer geteilten Site: der CSV-Link gilt nur fuer eigene Hosts
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const [host, setHost] = useState<HostDetail | null>(null);
@@ -416,8 +419,19 @@ export function HostDetailPage() {
               <Stack gap={0}>
                 <Group justify="space-between" gap="xs" px="md" py="sm" wrap="wrap">
                   <Text size="sm" c="dimmed">{t("hostDetail.updatesSummary", { pending: h.pendingUpdates, security: h.securityUpdates, when: formatRelative(h.lastScanAt) })}</Text>
-                  <SegmentedControl size="xs" value={updateFilter} onChange={setUpdateFilter}
-                    data={[{ value: "all", label: t("hostsPage.selAll") }, { value: "security", label: t("hostDetail.onlySecurity") }]} />
+                  <Group gap="xs" wrap="nowrap">
+                    <SegmentedControl size="xs" value={updateFilter} onChange={setUpdateFilter}
+                      data={[{ value: "all", label: t("hostsPage.selAll") }, { value: "security", label: t("hostDetail.onlySecurity") }]} />
+                    {/* Liste mitnehmen, im gewählten Umfang; bei einem Host einer geteilten Site führt der Link ins Leere. */}
+                    {!remoteId && updates.length > 0 && (
+                      <Tooltip label="CSV">
+                        <ActionIcon variant="light" size={30} component="a" aria-label="CSV"
+                          href={`/api/hosts/${h.id}/updates.csv${updateFilter === "security" ? "?scope=security" : ""}`}>
+                          <IconDownload size={16} />
+                        </ActionIcon>
+                      </Tooltip>
+                    )}
+                  </Group>
                 </Group>
                 {updates.length === 0 ? (
                   <EmptyState icon={<IconShieldCheck size={28} />} title={t("hostDetail.upToDate")} text={t("hostDetail.upToDateText")} />

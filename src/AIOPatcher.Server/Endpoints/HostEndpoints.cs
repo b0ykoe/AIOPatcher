@@ -214,7 +214,9 @@ public static class HostEndpoints
 
         api.MapGet("/overview", GetOverview);
         api.MapGet("/hosts", GetHosts);
+        api.MapGet("/hosts.csv", HostsCsv);
         api.MapGet("/hosts/{id:guid}", GetHost);
+        api.MapGet("/hosts/{id:guid}/updates.csv", HostUpdatesCsv);
         op.MapPut("/hosts/{id:guid}/plan", (Guid id, PlanAssignmentRequest request, AppDbContext db, AuditLog audit, CancellationToken ct) =>
             AssignPlanAsync([id], request.PlanId, request.GroupId, db, audit, ct));
         op.MapPost("/hosts/plan/include", (BulkHostsRequest request, AppDbContext db, AuditLog audit, CancellationToken ct) =>
@@ -390,6 +392,83 @@ public static class HostEndpoints
 
         var hosts = await EnrichAsync(db, await ProjectSummaries(query, db.ImageChecks, DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, ct);
         return Results.Ok(hosts.OrderBy(h => h.SiteName).ThenBy(h => h.Name, StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Hostliste als CSV, im Umfang der gewählten Site (für eine Tabelle oder die Dokumentation).</summary>
+    private static async Task<IResult> HostsCsv(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, CancellationToken ct)
+    {
+        var query = db.Hosts.AsQueryable();
+        if (siteId is not null)
+        {
+            query = query.Where(h => h.SiteId == siteId);
+        }
+
+        var hosts = (await EnrichAsync(db, await ProjectSummaries(query, db.ImageChecks, DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, ct))
+            .OrderBy(h => h.SiteName).ThenBy(h => h.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var sep = Csv.Separator;
+        var sb = new System.Text.StringBuilder();
+        string[] header = L.IsGerman
+            ? ["Host", "Hostname", "Site", "System", "Version", "Status", "Agent", "Zuletzt gesehen (UTC)", "Zuletzt geprüft (UTC)", "Offene Updates",
+                "Security", "KEV", "Neustart nötig", "Auto-Patch", "Patch-Plan", "Eigene Updates", "Tags"]
+            : ["Host", "Hostname", "Site", "System", "Version", "Status", "Agent", "Last seen (UTC)", "Last scan (UTC)", "Pending updates",
+                "Security", "KEV", "Reboot required", "Auto-patch", "Patch plan", "Own updates", "Tags"];
+        sb.AppendLine(Csv.Row(header, sep));
+        foreach (var h in hosts)
+        {
+            sb.AppendLine(Csv.Row(
+            [
+                h.Name, h.Hostname, h.SiteName, h.OsName ?? h.OsFamily.ToString(), h.OsVersion ?? "", h.Status.ToString(), h.AgentVersion ?? "",
+                Csv.Time(h.LastSeenAt), Csv.Time(h.LastScanAt), Csv.Num(h.PendingUpdates), Csv.Num(h.SecurityUpdates), Csv.Num(h.KevUpdates),
+                Csv.YesNo(h.RebootRequired), Csv.YesNo(h.AutoPatch.Enabled), h.ScheduledRunbook ?? "", Csv.YesNo(h.NativeAutoUpdatesEnabled), h.Tags ?? "",
+            ], sep));
+        }
+
+        var site = siteId is not null && hosts.Count > 0 ? hosts[0].SiteName : "all";
+        return Csv.File(sb.ToString(), Csv.FileName($"aiopatcher-hosts-{site}-{DateTime.UtcNow:yyyy-MM-dd}.csv"));
+    }
+
+    /// <summary>Offene Updates eines Hosts als CSV; scope=security nur die Security-Updates.</summary>
+    private static async Task<IResult> HostUpdatesCsv(Guid id, string? scope, AppDbContext db, CancellationToken ct)
+    {
+        var host = await db.Hosts.AsNoTracking().Where(h => h.Id == id).Select(h => new { h.Name, h.OsFamily }).SingleOrDefaultAsync(ct);
+        if (host is null)
+        {
+            return Results.NotFound();
+        }
+
+        var onlySecurity = string.Equals(scope, "security", StringComparison.OrdinalIgnoreCase);
+        var updates = await db.PendingUpdates.AsNoTracking()
+            .Where(u => u.HostId == id && (!onlySecurity || u.IsSecurity))
+            .OrderByDescending(u => u.IsSecurity).ThenBy(u => u.Name)
+            .Take(5000)
+            .Select(u => new { u.Name, u.CurrentVersion, u.AvailableVersion, u.IsSecurity, u.Classification, u.Cves, u.IsKev, u.MaxCvss, u.MaxEpss, u.FirstSeenAt })
+            .ToListAsync(ct);
+
+        var sep = Csv.Separator;
+        var windows = host.OsFamily == OsFamily.Windows;
+        var sb = new System.Text.StringBuilder();
+        string[] header = L.IsGerman
+            ? [windows ? "Update" : "Paket", "Installiert", windows ? "KB" : "Verfügbar", "Security", windows ? "Klassifizierung" : "Quelle",
+                "CVEs", "KEV", "CVSS", "EPSS", "Anstehend seit (UTC)"]
+            : [windows ? "Update" : "Package", "Installed", windows ? "KB" : "Available", "Security", windows ? "Classification" : "Source",
+                "CVEs", "KEV", "CVSS", "EPSS", "Pending since (UTC)"];
+        sb.AppendLine(Csv.Row(header, sep));
+        foreach (var u in updates)
+        {
+            sb.AppendLine(Csv.Row(
+            [
+                u.Name, u.CurrentVersion ?? "", u.AvailableVersion ?? "", Csv.YesNo(u.IsSecurity), u.Classification ?? "",
+                u.Cves ?? "", Csv.YesNo(u.IsKev),
+                u.MaxCvss?.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) ?? "",
+                u.MaxEpss?.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture) ?? "",
+                Csv.Time(u.FirstSeenAt),
+            ], sep));
+        }
+
+        var what = onlySecurity ? "security" : "updates";
+        return Csv.File(sb.ToString(), Csv.FileName($"aiopatcher-{what}-{host.Name}-{DateTime.UtcNow:yyyy-MM-dd}.csv"));
     }
 
     private static async Task<IResult> GetHost(Guid id, AppDbContext db, AIOPatcherOptions options, ServerClock clock, FeatureFlags features, AgentDownloads downloads,

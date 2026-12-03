@@ -20,6 +20,10 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **Host list and pending updates as CSV:** the patch report and the upgrade report could already be downloaded,
+  the lists could not. Hosts now has a "CSV" button (the hosts of the selected site with their updates, status,
+  plan and tags), and a host's update tab has one for the updates it has open — security only, if that is the
+  filter. Both open in Excel with the right separator and umlauts.
 - **The update list of a Windows host reads properly:** it used the columns of a Linux host, so every update said
   "Installed: new" and carried its KB number under "Available". A Windows host now gets the columns it deserves:
   Update, KB, vulnerabilities, classification and since when it has been pending.

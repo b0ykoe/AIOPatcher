@@ -51,7 +51,7 @@ public static class ReportEndpoints
         {
             var report = await BuildAsync(db, options, siteId, days, slaDays, ct);
             var name = $"aiopatcher-report-{report.SiteName ?? "all"}-{report.To:yyyy-MM-dd}.csv".Replace(' ', '-');
-            return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ToCsv(report))).ToArray(), "text/csv; charset=utf-8", name);
+            return Csv.File(ToCsv(report), name);
         });
         group.MapGet("/release", async (Guid? siteId, AppDbContext db, AIOPatcherOptions options, FeatureFlags features, ScanSchedule schedule, CancellationToken ct) =>
             Results.Ok(await BuildReleaseAsync(db, options, features, siteId, schedule.ReleaseChannel, ct)));
@@ -59,7 +59,7 @@ public static class ReportEndpoints
         {
             var report = await BuildReleaseAsync(db, options, features, siteId, schedule.ReleaseChannel, ct);
             var name = $"aiopatcher-distro-upgrade-{report.SiteName ?? "all"}-{report.GeneratedAt:yyyy-MM-dd}.csv".Replace(' ', '-');
-            return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ToCsv(report))).ToArray(), "text/csv; charset=utf-8", name);
+            return Csv.File(ToCsv(report), name);
         });
     }
 
@@ -174,22 +174,22 @@ public static class ReportEndpoints
 
     public static string ToCsv(ReleaseReport report)
     {
-        var sep = L.IsGerman ? ";" : ",";
+        var sep = Csv.Separator;
         var sb = new StringBuilder();
         string[] header = L.IsGerman
             ? ["Host", "Site", "System", "Status", "Aktuelles Release", "Nächstes Release", "Weg", "Blocker", "Hinweise", "Geprüft (UTC)", "Befunde"]
             : ["Host", "Site", "System", "Status", "Current release", "Next release", "Method", "Blockers", "Notes", "Checked (UTC)", "Findings"];
-        sb.AppendLine(Row(header, sep));
+        sb.AppendLine(Csv.Row(header, sep));
         foreach (var r in report.Hosts)
         {
             string[] values =
             [
                 r.Host, r.Site, r.Os, r.Status, r.Codename ?? r.VersionId ?? "",
                 r.TargetName is null ? "" : r.TargetIsPrerelease ? $"{r.TargetName} ({(L.IsGerman ? "Vorabversion" : "pre-release")})" : r.TargetName, r.Method,
-                Num(r.Blockers), Num(r.Warnings), r.CheckedAt?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "",
+                Csv.Num(r.Blockers), Csv.Num(r.Warnings), r.CheckedAt?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "",
                 string.Join(" | ", r.Findings.Select(x => x.Detail is null ? $"{x.Severity}: {x.Code}" : $"{x.Severity}: {x.Code} ({x.Detail})")),
             ];
-            sb.AppendLine(Row(values, sep));
+            sb.AppendLine(Csv.Row(values, sep));
         }
 
         return sb.ToString();
@@ -197,40 +197,23 @@ public static class ReportEndpoints
 
     public static string ToCsv(PatchReport report)
     {
-        // Deutsches Excel erwartet Semikolon, englisches Komma.
-        var sep = L.IsGerman ? ";" : ",";
+        var sep = Csv.Separator;
         var sb = new StringBuilder();
         string[] header = L.IsGerman
             ? ["Host", "Site", "System", "Status", "Tags", "Offene Updates", "Security", "KEV", "Älteste Security (Tage)", "Zuletzt gepatcht (UTC)", "Patches ok", "Patches fehlgeschlagen", "Auto-Patch", "Neustart nötig", "Konform"]
             : ["Host", "Site", "System", "Status", "Tags", "Pending updates", "Security", "KEV", "Oldest security (days)", "Last patched (UTC)", "Patches ok", "Patches failed", "Auto-patch", "Reboot required", "Compliant"];
-        sb.AppendLine(Row(header, sep));
+        sb.AppendLine(Csv.Row(header, sep));
         foreach (var r in report.Hosts)
         {
             string[] values =
             [
-                r.Host, r.Site, r.Os, r.Status, r.Tags ?? "", Num(r.PendingUpdates), Num(r.SecurityUpdates), Num(r.KevUpdates),
+                r.Host, r.Site, r.Os, r.Status, r.Tags ?? "", Csv.Num(r.PendingUpdates), Csv.Num(r.SecurityUpdates), Csv.Num(r.KevUpdates),
                 r.OldestSecurityDays?.ToString(CultureInfo.InvariantCulture) ?? "", r.LastPatchedAt?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "",
-                Num(r.JobsSucceeded), Num(r.JobsFailed), YesNo(r.AutoPatch), YesNo(r.RebootRequired), YesNo(r.Compliant),
+                Csv.Num(r.JobsSucceeded), Csv.Num(r.JobsFailed), Csv.YesNo(r.AutoPatch), Csv.YesNo(r.RebootRequired), Csv.YesNo(r.Compliant),
             ];
-            sb.AppendLine(Row(values, sep));
+            sb.AppendLine(Csv.Row(values, sep));
         }
 
         return sb.ToString();
-
-        static string YesNo(bool b) => b ? L.T("ja", "yes") : L.T("nein", "no");
     }
-
-    /// <summary>Eine CSV-Zeile: Trennzeichen je Sprache, Anführungszeichen verdoppelt, Formeln entschärft.</summary>
-    private static string Row(IEnumerable<string> values, string sep) => string.Join(sep, values.Select(v => Escape(v, sep)));
-
-    private static string Escape(string value, string sep) =>
-        value.Contains(sep, StringComparison.Ordinal) || value.Contains('"') || value.Contains('\n') || IsFormula(value)
-            ? "\"" + (IsFormula(value) ? "'" : "") + value.Replace("\"", "\"\"") + "\""
-            : value;
-
-    /// <summary>Excel wertet solche Zellen als Formel aus; ein vorangestelltes Hochkomma verhindert das.</summary>
-    private static bool IsFormula(string value) =>
-        value.StartsWith('=') || value.StartsWith('+') || value.StartsWith('-') || value.StartsWith('@');
-
-    private static string Num(int n) => n.ToString(CultureInfo.InvariantCulture);
 }
