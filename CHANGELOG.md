@@ -8,6 +8,12 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Fixed
+- **"Update now" on a Portainer stack shows the new image right away:** after a successful stack update you had to
+  press "Refresh" yourself before the stack stopped being listed as outdated. The update now reads Portainer and
+  asks the registry for the current digests before it reports the job as done, and it looks again a few seconds
+  later if the containers still report the old image. The job log says what it found.
+
 ## [0.18.4] - 2026-12-02
 
 ### Fixed

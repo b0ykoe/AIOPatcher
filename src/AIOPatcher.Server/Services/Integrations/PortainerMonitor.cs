@@ -115,6 +115,9 @@ public sealed class PortainerStackUpdates(IServiceScopeFactory scopes, Portainer
 {
     private readonly Channel<Guid> _queue = Channel.CreateUnbounded<Guid>();
 
+    /// <summary>Wartezeit, bis Docker die neuen Container meldet, bevor ein zweites Mal eingelesen wird (Tests: 0).</summary>
+    public TimeSpan SettleDelay { get; init; } = TimeSpan.FromSeconds(10);
+
     public void Enqueue(Guid jobId) => _queue.Writer.TryWrite(jobId);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -152,7 +155,10 @@ public sealed class PortainerStackUpdates(IServiceScopeFactory scopes, Portainer
         }
     }
 
-    /// <summary>Einen Job ausführen: Stack neu ausrollen, danach Portainer neu einlesen (neue Digests, Badge verschwindet).</summary>
+    /// <summary>
+    /// Einen Job ausführen: Stack neu ausrollen, danach Portainer neu einlesen (neue Digests, Badge verschwindet). Der Job gilt
+    /// erst als fertig, wenn der neue Stand gelesen ist – so zeigt die Stacks-Seite direkt nach dem Job das neue Image.
+    /// </summary>
     public async Task RunAsync(AppDbContext db, Guid jobId, CancellationToken ct)
     {
         var job = await db.StackUpdateJobs.Include(j => j.Integration).FirstOrDefaultAsync(j => j.Id == jobId, ct);
@@ -175,32 +181,78 @@ public sealed class PortainerStackUpdates(IServiceScopeFactory scopes, Portainer
             $"Start: stack {job.StackName} (ID {job.StackId}, environment {job.EnvironmentId}) via {integration.Name}"));
         await db.SaveChangesAsync(ct);
 
+        JobStatus status;
+        string? summary;
         try
         {
             using var client = clients.For(integration);
-            job.Summary = await client.RedeployAsync(job.StackId, job.EnvironmentId, Log, ct);
-            job.Status = JobStatus.Succeeded;
+            summary = await client.RedeployAsync(job.StackId, job.EnvironmentId, Log, ct);
+            status = JobStatus.Succeeded;
         }
         catch (IntegrationException ex)
         {
             Log(ex.Message);
-            job.Status = JobStatus.Failed;
-            job.Summary = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
+            status = JobStatus.Failed;
+            summary = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
         }
 
+        // Noch als "läuft" einlesen: die Seite fragt bei laufendem Job häufiger nach und hat den neuen Stand damit sofort.
+        if (status == JobStatus.Succeeded)
+        {
+            await SettleAsync(db, integration, job.StackId, Log, ct);
+        }
+
+        job.Status = status;
+        job.Summary = summary;
         job.FinishedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
 
-        notifier.Publish(new Notification(job.Status == JobStatus.Succeeded ? NotificationEvents.JobSucceeded : NotificationEvents.JobFailed,
-            job.Status == JobStatus.Succeeded
+        notifier.Publish(new Notification(status == JobStatus.Succeeded ? NotificationEvents.JobSucceeded : NotificationEvents.JobFailed,
+            status == JobStatus.Succeeded
                 ? L.T($"Stack {job.StackName} aktualisiert", $"Stack {job.StackName} updated")
                 : L.T($"Stack {job.StackName}: Update fehlgeschlagen", $"Stack {job.StackName}: update failed"),
-            $"Portainer {integration.Name}: {job.Summary}",
-            job.Status == JobStatus.Succeeded ? NotificationSeverity.Info : NotificationSeverity.Warning, integration.SiteId, LinkPath: "/inventory?tab=stacks"));
+            $"Portainer {integration.Name}: {summary}",
+            status == JobStatus.Succeeded ? NotificationSeverity.Info : NotificationSeverity.Warning, integration.SiteId, LinkPath: "/inventory?tab=stacks"));
+    }
 
-        if (job.Status == JobStatus.Succeeded)
+    /// <summary>
+    /// Nach dem Ausrollen: Portainer neu einlesen und die Images sofort bei der Registry prüfen – genau wie "Neu einlesen". Ohne
+    /// die Registry-Abfrage bliebe der Digest der letzten Runde stehen, und ein Stack, dessen Image inzwischen weiterzog, stünde
+    /// trotz Update weiter auf "veraltet". Meldet Docker noch die alten Container, wird nach <see cref="SettleDelay"/> erneut gelesen.
+    /// </summary>
+    private async Task SettleAsync(AppDbContext db, Integration integration, int stackId, Action<string> log, CancellationToken ct)
+    {
+        log(L.T("Portainer neu einlesen und Images bei der Registry prüfen …", "Reading Portainer again and checking the images in the registry …"));
+        for (var attempt = 1; attempt <= 2; attempt++)
         {
-            await monitor.RefreshAsync(db, integration, ct);
+            PortainerStatus? status;
+            try
+            {
+                status = await monitor.RefreshAsync(db, integration, ct, forceImageCheck: true);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Das Update selbst ist durch: der Job bleibt erfolgreich, der nächste Abruf holt den Stand nach.
+                logger.LogWarning(ex, "Reading Portainer {Integration} after the stack update failed", integration.Name);
+                log(L.T("Neu einlesen fehlgeschlagen; der nächste Abruf holt den Stand nach.",
+                    "Reading Portainer again failed; the next check picks up the new state."));
+                return;
+            }
+
+            if (status?.OutdatedStacks?.Contains(stackId) != true)
+            {
+                return;
+            }
+
+            if (attempt == 1)
+            {
+                log(L.T("Der Stack meldet noch das alte Image, gleich noch einmal nachsehen …", "The stack still reports the old image, checking again shortly …"));
+                await Task.Delay(SettleDelay, ct);
+            }
+            else
+            {
+                log(L.T("Portainer meldet weiterhin ein älteres Image als die Registry.", "Portainer still reports an older image than the registry."));
+            }
         }
     }
 }

@@ -256,11 +256,41 @@ public sealed class PortainerTests : IDisposable
         Assert.NotNull(job.FinishedAt);
         Assert.Contains("Start: stack shortener", job.Log);
         Assert.Contains("redeployed", job.Summary);
+        Assert.Contains("Reading Portainer again", job.Log);
         Assert.Equal(3, PortainerMonitor.Parse(integration.StatusJson)!.Stacks.Count); // danach neu eingelesen
+        Assert.Single(_portainer.Requests, r => r.Method == "GET" && r.Path == "/api/stacks"); // aktuelles Image: kein zweiter Versuch
 
         // Zweiter Lauf desselben Jobs: nichts mehr tun
         await updates.RunAsync(_db, job.Id, CancellationToken.None);
         Assert.Single(_portainer.Requests, r => r.Method == "PUT");
+    }
+
+    /// <summary>Melden die Container nach dem Ausrollen noch das alte Image, wird ein zweites Mal eingelesen.</summary>
+    [Fact]
+    public async Task Job_StackStillOutdated_ReadsPortainerAgain()
+    {
+        SetupRead();
+        _portainer.On("GET", "/api/stacks/3", JsonNode.Parse(Stacks)![0]!.ToJsonString());
+        _portainer.On("GET", "/api/stacks/3/file", """{"StackFileContent":"services: {}"}""");
+        _portainer.On("PUT", "/api/stacks/3", """{"Id":3,"Name":"shortener","Status":1}""");
+
+        var integration = NewIntegration();
+        _db.Integrations.Add(integration);
+        _db.ImageChecks.Add(new ImageCheck { Reference = "docker.io/shlinkio/shlink:stable", RemoteDigest = NewDigest, CheckedAt = Now });
+        var job = new StackUpdateJob { IntegrationId = integration.Id, StackId = 3, EnvironmentId = 1, StackName = "shortener", RequestedBy = "alice" };
+        _db.StackUpdateJobs.Add(job);
+        await _db.SaveChangesAsync();
+
+        var factory = new PortainerClientFactory(_http, () => _portainer);
+        var notifier = new Notifier();
+        var monitor = new PortainerMonitor(null!, factory, notifier, new FeatureFlags(new AIOPatcherOptions()), NullLogger<PortainerMonitor>.Instance);
+        var updates = new PortainerStackUpdates(null!, factory, monitor, notifier, NullLogger<PortainerStackUpdates>.Instance) { SettleDelay = TimeSpan.Zero };
+        await updates.RunAsync(_db, job.Id, CancellationToken.None);
+
+        Assert.Equal(JobStatus.Succeeded, job.Status); // das Ausrollen selbst war erfolgreich
+        Assert.Equal(2, _portainer.Requests.Count(r => r.Method == "GET" && r.Path == "/api/stacks"));
+        Assert.Contains("checking again shortly", job.Log);
+        Assert.Contains("still reports an older image", job.Log);
     }
 
     [Fact]
