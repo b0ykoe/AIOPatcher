@@ -28,7 +28,7 @@ import {
   IconShieldCheck,
   IconTrash,
 } from "@tabler/icons-react";
-import { api, ApiError, formatDateTime, kbOf, splitTags, formatRelative, formatUptime, isActiveJob, type HostDetail, type Job, type JobType, type MonitoringHostRow, type PatchScope } from "../api";
+import { api, ApiError, formatDateTime, kbArticleUrl, kbOf, splitTags, formatRelative, formatUptime, isActiveJob, type HostDetail, type Job, type JobType, type MonitoringHostRow, type PatchScope } from "../api";
 import { HostScanCard } from "../components/ScanIntervals";
 import { HostPolicyCard } from "../components/HostPolicy";
 import { ChangelogModal } from "../components/ChangelogModal";
@@ -102,6 +102,7 @@ export function HostDetailPage() {
   if (!host) return <Loader />;
 
   const h = host.summary;
+  const windows = h.osFamily === "Windows";
   const updates = updateFilter === "security" ? host.updates.filter((u) => u.isSecurity) : host.updates;
   const activeJob = jobs.find((j) => isActiveJob(j.status));
   const canRun = h.status !== "Revoked" && !activeJob;
@@ -407,7 +408,7 @@ export function HostDetailPage() {
 
         <Tabs.Panel value="updates">
           <Stack gap="md">
-          {h.osFamily !== "Windows" && updates.length > 0 && <HostUpdateSummaryCard hostId={h.id} updateCount={host.updates.length} />}
+          {!windows && updates.length > 0 && <HostUpdateSummaryCard hostId={h.id} updateCount={host.updates.length} />}
           <Card p={0}>
             {!h.lastScanAt ? (
               <EmptyState icon={<IconScan size={28} />} title={t("hostDetail.noScanTitle")} text={t("hostDetail.noScanText")} />
@@ -423,13 +424,20 @@ export function HostDetailPage() {
                 ) : (
                   <Table.ScrollContainer minWidth={760}>
                     <Table>
+                      {/* Windows kennt keine Versionen: dort ist die Spalte die KB-Nummer, nicht „installiert → verfügbar“. */}
                       <Table.Thead>
                         <Table.Tr>
-                          <Table.Th>{t("hostDetail.package")}</Table.Th>
-                          <Table.Th>{t("hostDetail.installed")}</Table.Th>
-                          <Table.Th>{t("hostDetail.available")}</Table.Th>
+                          <Table.Th>{t(windows ? "hostDetail.updateTitle" : "hostDetail.package")}</Table.Th>
+                          {windows ? (
+                            <Table.Th>{t("hostDetail.kb")}</Table.Th>
+                          ) : (
+                            <>
+                              <Table.Th>{t("hostDetail.installed")}</Table.Th>
+                              <Table.Th>{t("hostDetail.available")}</Table.Th>
+                            </>
+                          )}
                           <Table.Th>{t("security.vulnerabilities")}</Table.Th>
-                          <Table.Th>{t("hostDetail.source")}</Table.Th>
+                          <Table.Th>{t(windows ? "hostDetail.classification" : "hostDetail.source")}</Table.Th>
                           <Table.Th>{t("hostDetail.since")}</Table.Th>
                           <Table.Th />
                         </Table.Tr>
@@ -444,18 +452,24 @@ export function HostDetailPage() {
                                 <Text size="sm" fw={500}>{up.name}</Text>
                               </Group>
                             </Table.Td>
-                            <Table.Td><Text size="xs" c="dimmed" ff="monospace">{up.currentVersion ?? t("hostDetail.new")}</Text></Table.Td>
-                            <Table.Td><Text size="xs" ff="monospace">{up.availableVersion}</Text></Table.Td>
+                            {windows ? (
+                              <Table.Td><Text size="xs" ff="monospace">{up.availableVersion ?? kbOf(up.name) ?? "–"}</Text></Table.Td>
+                            ) : (
+                              <>
+                                <Table.Td><Text size="xs" c="dimmed" ff="monospace">{up.currentVersion ?? t("hostDetail.new")}</Text></Table.Td>
+                                <Table.Td><Text size="xs" ff="monospace">{up.availableVersion}</Text></Table.Td>
+                              </>
+                            )}
                             <Table.Td><CveCell update={up} /></Table.Td>
                             <Table.Td><Text size="xs" c="dimmed" lineClamp={1}>{up.classification}</Text></Table.Td>
                             <Table.Td><Text size="xs" c="dimmed">{formatRelative(up.firstSeenAt)}</Text></Table.Td>
                             <Table.Td w={72}>
                               <Group gap={2} wrap="nowrap" justify="flex-end">
-                              {h.osFamily === "Windows" ? (
+                              {windows ? (
                                 kbOf(up.name) && (
                                   <Tooltip label={t("changelog.kb")}>
                                     <ActionIcon size="sm" variant="subtle" color="gray" component="a" target="_blank" rel="noreferrer"
-                                      href={`https://support.microsoft.com/help/${kbOf(up.name)!.slice(2)}`} aria-label={t("changelog.kb")}>
+                                      href={kbArticleUrl(kbOf(up.name)!)} aria-label={t("changelog.kb")}>
                                       <IconInfoCircle size={14} />
                                     </ActionIcon>
                                   </Tooltip>
@@ -488,7 +502,7 @@ export function HostDetailPage() {
           </Stack>
         </Tabs.Panel>
 
-        <Tabs.Panel value="software"><Card p={0}><SoftwareTab hostId={h.id} windows={h.osFamily === "Windows"} busy={!!activeJob} /></Card></Tabs.Panel>
+        <Tabs.Panel value="software"><Card p={0}><SoftwareTab hostId={h.id} windows={windows} busy={!!activeJob} /></Card></Tabs.Panel>
         <Tabs.Panel value="containers"><ContainerTable containers={host.containers} hostId={h.id} onRechecked={() => void load()} management={host.containerManagement} /></Tabs.Panel>
         <Tabs.Panel value="metrics">{isOn("Metrics") && <HostMetricsPanel hostId={h.id} />}</Tabs.Panel>
         <Tabs.Panel value="compliance"><ComplianceTab hostId={h.id} os={h.osFamily} /></Tabs.Panel>

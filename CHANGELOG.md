@@ -20,6 +20,9 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **The update list of a Windows host reads properly:** it used the columns of a Linux host, so every update said
+  "Installed: new" and carried its KB number under "Available". A Windows host now gets the columns it deserves:
+  Update, KB, vulnerabilities, classification and since when it has been pending.
 - **The job list no longer ends silently:** it showed the last 200 jobs and gave no sign that there were more.
   "Load 200 more" now walks back through the history, up to 2000 jobs.
 - **Filters stay where you put them:** the filters on Jobs, Security, Stacks, Backups and Utilization lived only in
