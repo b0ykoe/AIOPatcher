@@ -164,7 +164,10 @@ public static class WindowsUpdateApi
                       + (failures.Count > notInstalled ? $", {failures.Count - notInstalled} not downloaded" : "")
                       + FailureList(failures);
         log($"[agent] {summary} Reboot required: {(reboot ? "yes" : "no")}.");
-        return new WindowsInstallResult(failures.Count == 0, reboot, summary, failures);
+
+        // Teilerfolg bleibt ein Erfolg: die installierten Updates sind drin (und brauchen ggf. den Neustart).
+        // Der Server macht daraus "mit Fehlern erledigt", weil die Fehlerliste mitkommt. Nichts installiert = Fehler.
+        return new WindowsInstallResult(succeeded > 0, reboot, summary, failures);
     }
 
     private static dynamic Search(dynamic session, string criteria = SearchCriteria)

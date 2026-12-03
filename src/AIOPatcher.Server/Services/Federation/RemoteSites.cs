@@ -295,15 +295,18 @@ public sealed class RemoteSites(AppDbContext db, FederationClient client, Server
             foreach (var job in finished)
             {
                 var failed = job.Status is "Failed" or "Rejected";
-                if (!failed && job.Status != "Succeeded")
+                var withErrors = job.Status == "SucceededWithErrors";
+                if (!failed && !withErrors && job.Status != "Succeeded")
                 {
                     continue;
                 }
 
-                Publish(site, failed ? NotificationEvents.JobFailed : NotificationEvents.JobSucceeded,
+                Publish(site, failed || withErrors ? NotificationEvents.JobFailed : NotificationEvents.JobSucceeded,
                     failed ? L.T($"{job.Type} auf {job.HostName} fehlgeschlagen", $"{job.Type} on {job.HostName} failed")
+                           : withErrors ? L.T($"{job.Type} auf {job.HostName} mit Fehlern erledigt", $"{job.Type} on {job.HostName} done with errors")
                            : L.T($"{job.Type} auf {job.HostName} erfolgreich", $"{job.Type} on {job.HostName} succeeded"),
-                    $"{job.Summary} · {L.T("Geteilte Site", "Shared site")} {DisplayName(site)}", failed ? NotificationSeverity.Critical : NotificationSeverity.Success);
+                    $"{job.Summary} · {L.T("Geteilte Site", "Shared site")} {DisplayName(site)}",
+                    failed ? NotificationSeverity.Critical : withErrors ? NotificationSeverity.Warning : NotificationSeverity.Success);
             }
         }
 

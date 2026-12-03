@@ -252,17 +252,17 @@ public sealed class JobExecutor(
 
         if (!info.RebootRequired)
         {
-            return new JobExecutionResult(JobOutcome.Succeeded, summary, ScannedUpdates: updates, BrokenSources: inventory.BrokenSources);
+            return new JobExecutionResult(JobOutcome.Succeeded, summary, ScannedUpdates: updates, BrokenSources: inventory.BrokenSources, FailedUpdates: outcome.Failed);
         }
 
         if (job.AllowReboot && policy.AllowReboot)
         {
-            return new JobExecutionResult(JobOutcome.Succeeded, summary, RebootRequested: true, ScannedUpdates: updates, BrokenSources: inventory.BrokenSources);
+            return new JobExecutionResult(JobOutcome.Succeeded, summary, RebootRequested: true, ScannedUpdates: updates, BrokenSources: inventory.BrokenSources, FailedUpdates: outcome.Failed);
         }
 
         var reason = job.AllowReboot ? "local policy forbids reboots" : "not requested";
         log($"[agent] Reboot required, not performed ({reason}).");
-        return new JobExecutionResult(JobOutcome.Succeeded, $"{summary} Reboot required ({reason}).", ScannedUpdates: updates, BrokenSources: inventory.BrokenSources);
+        return new JobExecutionResult(JobOutcome.Succeeded, $"{summary} Reboot required ({reason}).", ScannedUpdates: updates, BrokenSources: inventory.BrokenSources, FailedUpdates: outcome.Failed);
     }
 
     private static JobExecutionResult Reboot(AgentPolicy policy, Action<string> log)

@@ -86,6 +86,7 @@ export function JobPage() {
         )}
         {job.summary && (
           <Alert color={job.status === "Succeeded" ? "teal" : job.status === "Cancelled" ? "gray" : job.status === "Failed" ? "red" : "orange"} icon={<IconInfoCircle size={18} />}>
+            {/* "Mit Fehlern erledigt" und "Abgelehnt" bleiben orange: erledigt, aber nicht vollstaendig. */}
             {job.summary}
           </Alert>
         )}

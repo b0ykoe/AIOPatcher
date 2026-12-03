@@ -80,8 +80,9 @@ public static class ReportEndpoints
                 Security = h.PendingUpdates.Count(u => u.IsSecurity),
                 Kev = h.PendingUpdates.Count(u => u.IsKev),
                 OldestSecurity = h.PendingUpdates.Where(u => u.IsSecurity).Min(u => (DateTime?)u.FirstSeenAt),
-                LastPatched = h.Jobs.Where(j => j.Type == JobType.Patch && j.Status == JobStatus.Succeeded).Max(j => j.FinishedAt),
-                Succeeded = h.Jobs.Count(j => j.Type == JobType.Patch && j.Status == JobStatus.Succeeded && j.FinishedAt >= from),
+                // „Mit Fehlern erledigt" zählt als gepatcht: der Host hat die Updates bekommen, die gingen.
+                LastPatched = h.Jobs.Where(j => j.Type == JobType.Patch && (j.Status == JobStatus.Succeeded || j.Status == JobStatus.SucceededWithErrors)).Max(j => j.FinishedAt),
+                Succeeded = h.Jobs.Count(j => j.Type == JobType.Patch && (j.Status == JobStatus.Succeeded || j.Status == JobStatus.SucceededWithErrors) && j.FinishedAt >= from),
                 Failed = h.Jobs.Count(j => j.Type == JobType.Patch && j.Status == JobStatus.Failed && j.FinishedAt >= from),
             })
             .ToListAsync(ct);

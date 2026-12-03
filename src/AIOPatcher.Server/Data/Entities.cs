@@ -233,6 +233,13 @@ public enum JobStatus
     Failed,
     Rejected,
     Cancelled,
+
+    /// <summary>
+    /// Patch: ein Teil der Updates ist installiert, einzelne sind gescheitert (siehe <see cref="PatchJob.FailedUpdates"/>).
+    /// Zählt als erledigt – ein dauerhaft kaputtes Update soll nicht jeden Monat den Patch-Plan anhalten.
+    /// Nur am Ende anhängen: der Wert steht als Text in der Datenbank.
+    /// </summary>
+    SucceededWithErrors,
 }
 
 public sealed class PatchJob

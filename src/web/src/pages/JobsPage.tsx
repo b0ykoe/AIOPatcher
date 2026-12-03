@@ -27,7 +27,7 @@ export function JobsPage() {
   }, [scoped, fresh, limit]);
 
   const shown = jobs?.filter((j) =>
-    filter === "active" ? isActiveJob(j.status) : filter === "auto" ? j.requestedBy === "scheduler" : filter === "failed" ? j.status === "Failed" || j.status === "Rejected" : true,
+    filter === "active" ? isActiveJob(j.status) : filter === "auto" ? j.requestedBy === "scheduler" : filter === "failed" ? j.status === "Failed" || j.status === "Rejected" || j.status === "SucceededWithErrors" : true,
   );
 
   return (

@@ -169,6 +169,25 @@ public sealed class RunbookEngineTests : IDisposable
     // --- Tests ---------------------------------------------------------------------------------------
 
     [Fact]
+    public async Task UpdateThatFailed_DoesNotStopThePlan_ButIsNotedOnTheHost()
+    {
+        var run = await StartAsync();
+        await TickAsync();
+
+        await CompleteAsync(_web1, JobStatus.SucceededWithErrors); // ein KB ließ sich nicht installieren
+        await CompleteAsync(_web2);
+        await TickAsync(); // Welle 1 geprüft
+        await TickAsync(); // Welle 2 startet
+
+        run = await ReloadAsync(run.Id);
+        Assert.Equal(RunStatus.Running, run.Status); // nicht angehalten
+        var item = run.Items.Single(i => i.HostId == _web1.Id);
+        Assert.Equal(RunItemStatus.Succeeded, item.Status);
+        Assert.Contains("Some updates could not be installed", item.Message);
+        Assert.True(await _db.Jobs.AnyAsync(j => j.HostId == _pve.Id)); // Welle 2 läuft
+    }
+
+    [Fact]
     public async Task HappyPath_RunsWavesInOrder()
     {
         var run = await StartAsync();

@@ -523,8 +523,11 @@ public static class AgentEndpoints
     internal static async Task CompleteJobCoreAsync(AppDbContext db, AuditLog audit, Notifier notifier, ManagedHost host, PatchJob job,
         JobOutcome outcome, string? summary, bool rebootPerformed, CancellationToken ct, IReadOnlyList<UpdateFailure>? failedUpdates = null)
     {
+        // Erfolg mit Fehlerliste = „mit Fehlern erledigt": der Host hat einen Teil installiert, einzelne Updates nicht.
+        // Das hält den Patch-Plan nicht an, bleibt aber sichtbar (orange, mit Grund an jedem Update).
         job.Status = outcome switch
         {
+            JobOutcome.Succeeded when failedUpdates is { Count: > 0 } => JobStatus.SucceededWithErrors,
             JobOutcome.Succeeded => JobStatus.Succeeded,
             JobOutcome.Rejected => JobStatus.Rejected,
             _ => JobStatus.Failed,
@@ -551,13 +554,17 @@ public static class AgentEndpoints
         await db.SaveChangesAsync(ct);
 
         var succeeded = job.Status == JobStatus.Succeeded;
+        var withErrors = job.Status == JobStatus.SucceededWithErrors;
+        // „Mit Fehlern" geht an alle, die Fehlschläge abonniert haben – aber als Warnung, nicht als Alarm.
         notifier.Publish(new Notification(
             succeeded ? NotificationEvents.JobSucceeded : NotificationEvents.JobFailed,
             succeeded
                 ? L.T($"{host.Name}: {job.Type} erfolgreich", $"{host.Name}: {job.Type} succeeded")
-                : L.T($"{host.Name}: {job.Type} fehlgeschlagen", $"{host.Name}: {job.Type} failed"),
+                : withErrors
+                    ? L.T($"{host.Name}: {job.Type} mit Fehlern erledigt", $"{host.Name}: {job.Type} done with errors")
+                    : L.T($"{host.Name}: {job.Type} fehlgeschlagen", $"{host.Name}: {job.Type} failed"),
             job.Summary ?? "",
-            succeeded ? NotificationSeverity.Success : NotificationSeverity.Critical,
+            succeeded ? NotificationSeverity.Success : withErrors ? NotificationSeverity.Warning : NotificationSeverity.Critical,
             host.SiteId, host.Id, $"/jobs/{job.Id}"));
     }
 

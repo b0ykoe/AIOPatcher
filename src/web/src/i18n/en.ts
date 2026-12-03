@@ -314,6 +314,7 @@ const en: Translation = {
     Queued: "Queued",
     Running: "Running",
     Succeeded: "Succeeded",
+    SucceededWithErrors: "Done with errors",
     Failed: "Failed",
     Rejected: "Rejected",
     Cancelled: "Cancelled",

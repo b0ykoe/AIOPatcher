@@ -313,6 +313,7 @@ const de = {
     Queued: "Geplant",
     Running: "Läuft",
     Succeeded: "Erfolgreich",
+    SucceededWithErrors: "Mit Fehlern erledigt",
     Failed: "Fehlgeschlagen",
     Rejected: "Abgelehnt",
     Cancelled: "Abgebrochen",

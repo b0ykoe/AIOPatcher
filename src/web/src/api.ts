@@ -647,7 +647,8 @@ export interface EnrollmentToken {
 
 export type JobType = "Scan" | "Patch" | "Reboot" | "AppUpdate" | "SystemChange" | "ContainerUpdate" | "ServerUpdate" | "ContainerManage";
 export type PatchScope = "Security" | "All";
-export type JobStatus = "Queued" | "Running" | "Succeeded" | "Failed" | "Rejected" | "Cancelled";
+/** SucceededWithErrors: Patch-Job, bei dem einzelne Updates gescheitert sind (Gruende am Job). */
+export type JobStatus = "Queued" | "Running" | "Succeeded" | "SucceededWithErrors" | "Failed" | "Rejected" | "Cancelled";
 
 export interface Job {
   id: string;

@@ -115,7 +115,7 @@ public static class ChangelogEndpoints
                 : job.Status switch
                 {
                     JobStatus.Queued or JobStatus.Running => "planned",
-                    JobStatus.Succeeded => stillPending.Contains((i.Name, i.To)) ? "notInstalled" : "installed",
+                    JobStatus.Succeeded or JobStatus.SucceededWithErrors => stillPending.Contains((i.Name, i.To)) ? "notInstalled" : "installed",
                     _ => stillPending.Contains((i.Name, i.To)) ? "notInstalled" : "unknown",
                 };
             var c = i.To is null ? null : changelogs.GetValueOrDefault((i.Name, i.To));

@@ -190,6 +190,7 @@ const jobStatus: Record<JobStatus, MantineColor> = {
   Queued: "gray",
   Running: "cyan",
   Succeeded: "teal",
+  SucceededWithErrors: "orange",
   Failed: "red",
   Rejected: "orange",
   Cancelled: "gray",

@@ -20,6 +20,13 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **One broken update no longer stops the patch plan:** a single update that failed made the whole job "failed", and
+  with the usual failure policy the plan paused at the end of the group — every month, as long as the update stayed
+  broken. A job that installed part of its updates and failed on the rest now ends as **"Done with errors"**
+  (orange): the plan carries on, the host's line in the run says that not everything went through, and the
+  notification goes out as a warning instead of an alarm. The job page still names every failed update with its
+  reason. A job where nothing was installed stays a failure, and the "Errors" filter in the job list shows both.
+  This needs the agent from this version; until a host has updated, its jobs behave as before.
 - **Host list and pending updates as CSV:** the patch report and the upgrade report could already be downloaded,
   the lists could not. Hosts now has a "CSV" button (the hosts of the selected site with their updates, status,
   plan and tags), and a host's update tab has one for the updates it has open — security only, if that is the

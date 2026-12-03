@@ -43,6 +43,18 @@ public sealed class WindowsUpdateFailureTests : IDisposable
         _features.LoadAsync(_db, CancellationToken.None).GetAwaiter().GetResult();
     }
 
+    /// <summary>Verschickte Benachrichtigungen abholen.</summary>
+    private List<Notification> Drain()
+    {
+        var list = new List<Notification>();
+        while (_notifier.Reader.TryRead(out var n))
+        {
+            list.Add(n);
+        }
+
+        return list;
+    }
+
     /// <summary>Antwort des Agents auf den Auftrag, der zu diesem Job gehört (denselben Weg nimmt der echte Agent).</summary>
     private async Task AnswerAsync(PatchJob job, JobOutcome outcome, string summary, IReadOnlyList<UpdateFailure>? failures)
     {
@@ -104,6 +116,39 @@ public sealed class WindowsUpdateFailureTests : IDisposable
         var dotnet = rows.Single(r => r.Name.StartsWith(".NET"));
         Assert.Equal("failed", dotnet.State);
         Assert.Equal("0x80070643", dotnet.Code);
+    }
+
+    [Fact]
+    public async Task PartlyInstalled_IsDoneWithErrors_AndWarnsInsteadOfAlarming()
+    {
+        var job = new PatchJob { HostId = _host.Id, Type = JobType.Patch, RequestedBy = "runbook:patchday", Status = JobStatus.Running };
+        _db.Jobs.Add(job);
+        await _db.SaveChangesAsync();
+
+        await AnswerAsync(job, JobOutcome.Succeeded, "3 of 4 update(s) installed, 1 failed: KB5050009 0x800F0991.",
+            [new UpdateFailure("2026-11 Cumulative Update (KB5050009)", "KB5050009", "0x800F0991", "Windows cannot apply the update")]);
+
+        // Erledigt, nicht gescheitert: so haelt ein dauerhaft kaputtes Update den Patch-Plan nicht mehr an.
+        Assert.Equal(JobStatus.SucceededWithErrors, job.Status);
+
+        var sent = Drain().Single(n => n.HostId == _host.Id);
+        Assert.Equal(NotificationEvents.JobFailed, sent.Event); // wer Fehlschlaege abonniert hat, hoert davon
+        Assert.Equal(NotificationSeverity.Warning, sent.Severity); // aber als Warnung
+        Assert.Contains("done with errors", sent.Title);
+    }
+
+    [Fact]
+    public async Task NothingInstalled_StaysAFailedJob()
+    {
+        var job = new PatchJob { HostId = _host.Id, Type = JobType.Patch, RequestedBy = "admin:tester", Status = JobStatus.Running };
+        _db.Jobs.Add(job);
+        await _db.SaveChangesAsync();
+
+        await AnswerAsync(job, JobOutcome.Failed, "No update could be downloaded: KB5050009 0x80246007.",
+            [new UpdateFailure("2026-11 Cumulative Update (KB5050009)", "KB5050009", "0x80246007", "The update was not downloaded")]);
+
+        Assert.Equal(JobStatus.Failed, job.Status);
+        Assert.Equal(NotificationSeverity.Critical, Drain().Single(n => n.HostId == _host.Id).Severity);
     }
 
     [Fact]

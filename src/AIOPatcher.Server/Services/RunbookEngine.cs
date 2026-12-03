@@ -247,7 +247,8 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
 
                 switch (job.Status)
                 {
-                    case JobStatus.Succeeded:
+                    // „Mit Fehlern erledigt" zählt als gepatcht: einzelne kaputte Updates halten den Plan nicht an.
+                    case JobStatus.Succeeded or JobStatus.SucceededWithErrors:
                         item.Status = RunItemStatus.Verifying;
                         item.VerifyDeadline = now + VerifyTimeout;
                         item.Message = L.T("Prüfe, ob sich der Host zurückmeldet …", "Checking whether the host reports back …");
@@ -563,6 +564,12 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             : job.RebootPerformed
                 ? L.T("Gepatcht und neu gestartet, Host ist wieder online.", "Patched and rebooted, host is back online.")
                 : L.T("Gepatcht, Host ist online.", "Patched, host is online.");
+        if (job.Status == JobStatus.SucceededWithErrors)
+        {
+            // Der Lauf geht weiter, aber in der Zeile steht, dass nicht alles durchging (Grund steht am Job).
+            note += L.T(" Einzelne Updates ließen sich nicht installieren (siehe Job).", " Some updates could not be installed (see the job).");
+        }
+
         Finish(item, RunItemStatus.Succeeded, note, now);
     }
 
