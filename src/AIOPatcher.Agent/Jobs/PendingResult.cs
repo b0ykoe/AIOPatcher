@@ -15,7 +15,8 @@ public sealed record PendingResult(
     DateTime RebootRequestedAtUtc,
     bool AwaitReboot = true,
     int ForceAttempts = 0,
-    DateTime? LastForcedAtUtc = null)
+    DateTime? LastForcedAtUtc = null,
+    IReadOnlyList<UpdateFailure>? FailedUpdates = null)
 {
     public const string FileName = "pending-result.json";
 

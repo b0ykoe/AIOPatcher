@@ -1,0 +1,129 @@
+using System.Runtime.Versioning;
+using AIOPatcher.Agent.Platforms.Windows;
+using AIOPatcher.Contracts;
+using AIOPatcher.Server.Data;
+using AIOPatcher.Server.Endpoints;
+using AIOPatcher.Server.Options;
+using AIOPatcher.Server.Services;
+using AIOPatcher.Server.Services.Notifications;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace AIOPatcher.Tests;
+
+/// <summary>
+/// Gescheiterte Updates: Der Agent übersetzt den Fehlercode, der Server merkt sich den Fehlschlag am Job und das
+/// Dashboard bekommt ihn mit Code und Grund (statt nur „nicht installiert“).
+/// </summary>
+public sealed class WindowsUpdateFailureTests : IDisposable
+{
+    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+    private readonly AppDbContext _db;
+    private readonly FeatureFlags _features = new(new AIOPatcherOptions());
+    private readonly AgentDownloads _downloads = new(new AIOPatcherOptions { DataDirectory = Path.Combine(Path.GetTempPath(), "aiopatcher-tests", Guid.NewGuid().ToString("N")) });
+    private readonly Notifier _notifier = new();
+    private readonly ManagedHost _host;
+
+    public WindowsUpdateFailureTests()
+    {
+        L.Use("en");
+        _connection.Open();
+        _db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        _db.Database.Migrate();
+        _host = new ManagedHost
+        {
+            Site = new Site { Name = "Home" }, Name = "win1", Hostname = "win1", CertificateThumbprint = "x",
+            CertificateExpiresAt = DateTime.UtcNow.AddYears(2), OsFamily = OsFamily.Windows,
+        };
+        _db.Hosts.Add(_host);
+        _db.SaveChanges();
+        _features.LoadAsync(_db, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    /// <summary>Antwort des Agents auf den Auftrag, der zu diesem Job gehört (denselben Weg nimmt der echte Agent).</summary>
+    private async Task AnswerAsync(PatchJob job, JobOutcome outcome, string summary, IReadOnlyList<UpdateFailure>? failures)
+    {
+        var task = new AgentTaskRecord
+        {
+            HostId = _host.Id, Module = AgentModules.Updates, Action = ModuleActions.Install, JobId = job.Id, Status = JobStatus.Running,
+        };
+        _db.AgentTasks.Add(task);
+        await _db.SaveChangesAsync();
+
+        var (status, _) = await PullEndpoints.ApplyResultAsync(_db, new AuditLog(_db, new HttpContextAccessor()), _notifier, _features, _downloads, null,
+            _host, task.Id, new TaskResultRequest(outcome, summary, FailedUpdates: failures), NullLogger.Instance, CancellationToken.None);
+        Assert.Equal(200, status);
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void Describe_ExplainsTheServicingCodes_AndStaysSilentOnUnknownOnes()
+    {
+        Assert.Contains("component store", WindowsUpdateApi.Describe(unchecked((int)0x800F0991)));
+        Assert.Contains("component store", WindowsUpdateApi.Describe(unchecked((int)0x800F0984)));
+        Assert.NotNull(WindowsUpdateApi.Describe(unchecked((int)0x80070005)));
+        Assert.Null(WindowsUpdateApi.Describe(unchecked((int)0x8badf00d)));
+    }
+
+    [Fact]
+    public async Task FailedUpdate_IsKeptOnTheJob_AndReportedWithCodeAndReason()
+    {
+        var update = new PendingUpdate { HostId = _host.Id, Name = "2026-11 Cumulative Update (KB5050009)", AvailableVersion = "KB5050009", IsSecurity = true };
+        _db.PendingUpdates.Add(update);
+        var job = new PatchJob
+        {
+            HostId = _host.Id, Type = JobType.Patch, Scope = PatchScope.Security, RequestedBy = "admin:tester", Status = JobStatus.Running,
+            UpdatesSnapshot = await ChangelogEndpoints.SnapshotAsync(_db, _host.Id, PatchScope.All, CancellationToken.None),
+        };
+        _db.Jobs.Add(job);
+        await _db.SaveChangesAsync();
+
+        // Der Agent meldet den Fehlschlag mit HRESULT; dazu ein Update, das beim Start noch nicht anstand.
+        await AnswerAsync(job, JobOutcome.Failed, "0 of 1 update(s) installed, 1 failed: KB5050009 0x800F0991.",
+            [
+                new UpdateFailure("2026-11 Cumulative Update (KB5050009)", "KB5050009", "0x800F0991", "Windows cannot apply the update"),
+                new UpdateFailure(".NET 8 Update (KB5050111)", "KB5050111", "0x80070643", "The installer of the update failed"),
+            ]);
+
+        Assert.Equal(JobStatus.Failed, job.Status);
+        Assert.NotNull(job.FailedUpdates);
+
+        var result = await ChangelogEndpoints.JobUpdatesAsync(job.Id, _db, CancellationToken.None);
+        var rows = Assert.IsType<Ok<List<ChangelogEndpoints.JobUpdateDto>>>(result).Value!;
+
+        var cumulative = rows.Single(r => r.Name.StartsWith("2026-11"));
+        Assert.Equal("failed", cumulative.State);
+        Assert.Equal("0x800F0991", cumulative.Code);
+        Assert.Equal("KB5050009", cumulative.Package);
+        Assert.Equal("Windows cannot apply the update", cumulative.Reason);
+
+        // Nicht im Schnappschuss, aber gemeldet: hängt hinten dran, damit der Grund nicht verloren geht.
+        var dotnet = rows.Single(r => r.Name.StartsWith(".NET"));
+        Assert.Equal("failed", dotnet.State);
+        Assert.Equal("0x80070643", dotnet.Code);
+    }
+
+    [Fact]
+    public async Task WithoutFailures_TheJobStaysAsBefore()
+    {
+        var job = new PatchJob { HostId = _host.Id, Type = JobType.Patch, RequestedBy = "admin:tester", Status = JobStatus.Running };
+        _db.Jobs.Add(job);
+        await _db.SaveChangesAsync();
+
+        await AnswerAsync(job, JobOutcome.Succeeded, "1 of 1 update(s) installed.", null);
+
+        Assert.Equal(JobStatus.Succeeded, job.Status);
+        Assert.Null(job.FailedUpdates);
+        var result = await ChangelogEndpoints.JobUpdatesAsync(job.Id, _db, CancellationToken.None);
+        Assert.Empty(Assert.IsAssignableFrom<IValueHttpResult>(result).Value as IEnumerable<ChangelogEndpoints.JobUpdateDto> ?? []);
+    }
+
+    public void Dispose()
+    {
+        _db.Dispose();
+        _connection.Dispose();
+    }
+}

@@ -267,6 +267,12 @@ public sealed class PatchJob
     public string? UpdatesSnapshot { get; set; }
 
     /// <summary>
+    /// Patch: Updates, die der Host nicht installieren konnte, mit Fehlercode (JSON, Liste von
+    /// <see cref="AIOPatcher.Contracts.UpdateFailure"/>). Ältere Agents melden das nicht.
+    /// </summary>
+    public string? FailedUpdates { get; set; }
+
+    /// <summary>
     /// ContainerManage "read": Inhalt der Compose-Datei (JSON von <see cref="AIOPatcher.Contracts.ComposeFileResult"/>). Wird gelöscht,
     /// sobald das Dashboard ihn abgeholt hat (kann Passwörter aus der Datei enthalten).
     /// </summary>

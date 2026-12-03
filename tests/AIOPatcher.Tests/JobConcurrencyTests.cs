@@ -166,15 +166,33 @@ public sealed class JobConcurrencyTests : IDisposable
         await migrator.MigrateAsync("20261201122021_ReleaseChannel");
 
         var host = new ManagedHost { Site = new Site { Name = "Homelab" }, Name = "web01", Hostname = "web01", CertificateThumbprint = "x" };
-        var t0 = new DateTime(2026, 11, 1, 3, 0, 0, DateTimeKind.Utc);
-        PatchJob Job(JobStatus status, int minutes, string by) => new()
-        {
-            Host = host, Type = JobType.Patch, RequestedBy = by, Status = status, CreatedAt = t0.AddMinutes(minutes),
-            StartedAt = status == JobStatus.Running ? t0.AddMinutes(minutes + 1) : null,
-        };
-        db.Jobs.AddRange(Job(JobStatus.Running, 0, "old-running"), Job(JobStatus.Running, 5, "new-running"), Job(JobStatus.Queued, 1, "queued-a"),
-            Job(JobStatus.Queued, 2, "queued-b"), Job(JobStatus.Succeeded, 3, "done"));
+        db.Hosts.Add(host);
         await db.SaveChangesAsync();
+
+        // Jobs mit SQL anlegen, nicht über das Modell: die Datenbank steht hier auf einem alten Stand, das Modell kennt
+        // aber schon Spalten späterer Migrationen (sonst scheitert der Test bei jeder neuen Job-Spalte).
+        var t0 = new DateTime(2026, 11, 1, 3, 0, 0, DateTimeKind.Utc);
+        const string columns = "INSERT INTO Jobs (Id, HostId, Type, Scope, AllowReboot, Status, RemoveOldKernels, RequestedBy, CreatedAt, RebootPerformed";
+        async Task JobAsync(JobStatus status, int minutes, string by)
+        {
+            // Laufende Jobs haben eine Startzeit, wartende nicht (die Spalte bleibt dann einfach weg).
+            if (status == JobStatus.Running)
+            {
+                await db.Database.ExecuteSqlRawAsync($"{columns}, StartedAt) VALUES ({{0}}, {{1}}, 'Patch', 'Security', 0, {{2}}, 0, {{3}}, {{4}}, 0, {{5}})",
+                    Guid.NewGuid(), host.Id, status.ToString(), by, t0.AddMinutes(minutes), t0.AddMinutes(minutes + 1));
+            }
+            else
+            {
+                await db.Database.ExecuteSqlRawAsync($"{columns}) VALUES ({{0}}, {{1}}, 'Patch', 'Security', 0, {{2}}, 0, {{3}}, {{4}}, 0)",
+                    Guid.NewGuid(), host.Id, status.ToString(), by, t0.AddMinutes(minutes));
+            }
+        }
+
+        await JobAsync(JobStatus.Running, 0, "old-running");
+        await JobAsync(JobStatus.Running, 5, "new-running");
+        await JobAsync(JobStatus.Queued, 1, "queued-a");
+        await JobAsync(JobStatus.Queued, 2, "queued-b");
+        await JobAsync(JobStatus.Succeeded, 3, "done");
 
         await migrator.MigrateAsync();
 

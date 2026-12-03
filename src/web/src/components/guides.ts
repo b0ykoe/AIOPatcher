@@ -12,7 +12,8 @@ export interface Guide {
   note?: string;
 }
 
-export type GuideTopic = "Proxmox" | "HetznerCloud" | "Opnsense" | "ProxmoxBackup" | "Portainer" | "Ntfy" | "Email" | "Discord" | "Slack" | "Telegram" | "Webhook" | "Api";
+export type GuideTopic = "Proxmox" | "HetznerCloud" | "Opnsense" | "ProxmoxBackup" | "Portainer" | "Ntfy" | "Email" | "Discord" | "Slack" | "Telegram" | "Webhook" | "Api"
+  | "WindowsUpdateFailed";
 
 const de: Record<GuideTopic, Guide> = {
   Proxmox: {
@@ -127,6 +128,19 @@ const de: Record<GuideTopic, Guide> = {
       { text: "Alle Hosts scannen (Operator-Token):", code: 'curl -X POST -H "Authorization: Bearer aiop_…" -H "Content-Type: application/json" -d \'{"hostIds":["<id>"],"type":"Scan"}\' {origin}/api/jobs/bulk' },
       { text: "Alle Endpunkte stehen auf der API-Seite; die Beschreibung als OpenAPI unter {origin}/api/openapi/v1.json." },
     ],
+  },
+  WindowsUpdateFailed: {
+    title: "Windows-Update lässt sich nicht installieren",
+    steps: [
+      { text: "Fehlercode und KB-Nummer notieren: beide stehen oben in der roten Meldung, ausführlich im Job-Log." },
+      { text: "Auf dem Host als Administrator den Komponentenspeicher prüfen und reparieren:", code: "DISM /Online /Cleanup-Image /RestoreHealth\nsfc /scannow" },
+      { text: "Danach im Dashboard noch einmal „Updates installieren“ auf dem Host. Geht es durch, ist der Fall erledigt." },
+      { text: "Bleibt der Fehler: „Im Update-Katalog suchen“ anklicken und das vollständige Paket für die Architektur des Hosts (x64, arm64) herunterladen – dazu das neueste Servicing-Stack-Update (SSU) derselben Windows-Version." },
+      { text: "Pakete auf den Host kopieren und von Hand installieren, SSU zuerst:", code: "dism /Online /Add-Package /PackagePath:C:\\Temp\\ssu.msu\ndism /Online /Add-Package /PackagePath:C:\\Temp\\update.msu" },
+      { text: "Neu starten, dann im Dashboard „Scannen“ – das Update verschwindet aus der Liste." },
+      { text: "Soll es vorerst nicht mehr versucht werden (z. B. bis Microsoft es repariert): „Zurückhalten“ mit Grund und Frist. Dann hält es auch den Patch-Plan nicht mehr auf." },
+    ],
+    note: "AIOPatcher lädt nichts aus dem Katalog: er hat keine verlässliche Schnittstelle, und welches Paket passt, entscheidet besser ein Mensch.",
   },
 };
 
@@ -243,6 +257,19 @@ const en: Record<GuideTopic, Guide> = {
       { text: "Scan hosts (Operator token):", code: de.Api.steps[3].code },
       { text: "All endpoints are listed on the API page; the OpenAPI description is at {origin}/api/openapi/v1.json." },
     ],
+  },
+  WindowsUpdateFailed: {
+    title: "A Windows update will not install",
+    steps: [
+      { text: "Note the error code and the KB number: both are in the red message above, in full in the job log." },
+      { text: "On the host, as administrator, check and repair the component store:", code: de.WindowsUpdateFailed.steps[1].code },
+      { text: "Then press \"Install updates\" on the host again. If it goes through, you are done." },
+      { text: "If the error stays: press \"Search in the Update Catalog\" and download the full package for the host's architecture (x64, arm64) – plus the latest servicing stack update (SSU) for the same Windows version." },
+      { text: "Copy both to the host and install them by hand, the SSU first:", code: de.WindowsUpdateFailed.steps[4].code },
+      { text: "Reboot, then press \"Scan\" in the dashboard – the update disappears from the list." },
+      { text: "To stop trying it for now (e.g. until Microsoft fixes it): \"Hold this update\" with a reason and a deadline. It then no longer holds up the patch plan either." },
+    ],
+    note: "AIOPatcher does not download from the catalog: it has no dependable interface, and which package fits is better decided by a person.",
   },
 };
 

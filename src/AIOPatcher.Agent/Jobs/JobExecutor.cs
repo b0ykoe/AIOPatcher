@@ -10,7 +10,8 @@ public sealed record JobExecutionResult(
     string Summary,
     bool RebootRequested = false,
     IReadOnlyList<AvailableUpdate>? ScannedUpdates = null,
-    IReadOnlyList<BrokenAptSource>? BrokenSources = null);
+    IReadOnlyList<BrokenAptSource>? BrokenSources = null,
+    IReadOnlyList<UpdateFailure>? FailedUpdates = null);
 
 /// <summary>
 /// Führt einen Job aus. Der Agent kennt nur diese drei Aktionen, keine Shell und keine freien Parameter.
@@ -232,7 +233,7 @@ public sealed class JobExecutor(
         var outcome = await patcher.PatchAsync(job.Scope, holds, options, log, ct);
         if (!outcome.Success)
         {
-            return new JobExecutionResult(JobOutcome.Failed, outcome.Summary);
+            return new JobExecutionResult(JobOutcome.Failed, outcome.Summary, FailedUpdates: outcome.Failed);
         }
 
         // Frischer Stand fürs Dashboard: was ist noch offen, braucht es einen Neustart?

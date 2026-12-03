@@ -22,7 +22,8 @@ file static class Json
     public static TaskOutcome From(JobExecutionResult result) =>
         new(result.Outcome, result.Summary,
             result.ScannedUpdates is { } updates ? PullJsonContext.ToElement(new UpdateScanResult(updates, result.BrokenSources), PullJsonContext.Default.UpdateScanResult) : null,
-            result.RebootRequested);
+            result.RebootRequested,
+            FailedUpdates: result.FailedUpdates);
 }
 
 /// <summary>system.describe: Systemdaten, IPs, Module und Ergebnis des letzten Self-Updates.</summary>

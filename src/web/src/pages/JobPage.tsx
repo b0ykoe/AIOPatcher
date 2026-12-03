@@ -97,7 +97,13 @@ export function JobPage() {
           <Fact label={t("jobType.reboot")} value={job.rebootPerformed ? t("jobPage.rebootDone") : job.allowReboot ? t("jobPage.rebootAllowed") : t("jobPage.rebootNotAllowed")} />
         </SimpleGrid>
 
-        {job.type === "Patch" && <JobUpdatesCard jobId={job.id} finished={!isActiveJob(job.status)} />}
+        {job.type === "Patch" && (
+          <JobUpdatesCard
+            jobId={job.id}
+            finished={!isActiveJob(job.status)}
+            host={{ id: job.hostId, name: job.hostName, siteName: job.siteName }}
+          />
+        )}
 
         <Console title={`${job.hostName} · ${describeJob(job)}`} lines={lines} live={isActiveJob(job.status)} />
       </Stack>

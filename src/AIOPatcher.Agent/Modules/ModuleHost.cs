@@ -12,7 +12,8 @@ public sealed record TaskOutcome(
     string Summary,
     JsonElement? Payload = null,
     bool RebootRequested = false,
-    Func<TaskResultResponse, Task>? AfterAnswer = null)
+    Func<TaskResultResponse, Task>? AfterAnswer = null,
+    IReadOnlyList<UpdateFailure>? FailedUpdates = null)
 {
     public static TaskOutcome Rejected(string summary) => new(JobOutcome.Rejected, summary);
 }

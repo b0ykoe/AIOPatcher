@@ -11,7 +11,7 @@ public sealed class WindowsPatcher : IPatchPlatform
     public async Task<PatchOutcome> PatchAsync(PatchScope scope, IReadOnlyList<string> holds, PatchOptions options, Action<string> log, CancellationToken ct)
     {
         var result = await WindowsUpdateApi.InstallAsync(scope, holds, log).WaitAsync(ct);
-        return new PatchOutcome(result.Success, result.Summary);
+        return new PatchOutcome(result.Success, result.Summary, result.Failed);
     }
 
     public async Task<bool> RequestRebootAsync(Action<string> log, CancellationToken ct)

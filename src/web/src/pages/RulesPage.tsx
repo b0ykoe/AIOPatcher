@@ -268,7 +268,8 @@ export function HoldModal({
 }: {
   opened: boolean;
   sites: Site[];
-  hosts: HostSummary[];
+  /** Nur Name und Site werden gebraucht, damit auch eine Job-Seite den Dialog öffnen kann. */
+  hosts: Pick<HostSummary, "id" | "name" | "siteName">[];
   initial?: { pattern: string; hostId: string };
   /** Gewählte Site oben: neue Regel gilt dann zunächst für diese Site. */
   defaultSiteId?: string | null;

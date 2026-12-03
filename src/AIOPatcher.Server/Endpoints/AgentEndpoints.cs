@@ -519,8 +519,9 @@ public static class AgentEndpoints
     }
 
     /// <summary>Job abschließen: Status, Audit, Benachrichtigung. Für Check-in (v1) und Pull (v2).</summary>
+    /// <param name="failedUpdates">Updates, die der Host nicht installieren konnte (nur Pull-Agents ab 0.19).</param>
     internal static async Task CompleteJobCoreAsync(AppDbContext db, AuditLog audit, Notifier notifier, ManagedHost host, PatchJob job,
-        JobOutcome outcome, string? summary, bool rebootPerformed, CancellationToken ct)
+        JobOutcome outcome, string? summary, bool rebootPerformed, CancellationToken ct, IReadOnlyList<UpdateFailure>? failedUpdates = null)
     {
         job.Status = outcome switch
         {
@@ -530,6 +531,15 @@ public static class AgentEndpoints
         };
         job.Summary = summary is null ? null : Truncate(summary, 2000);
         job.RebootPerformed = rebootPerformed;
+        // Fehlgeschlagene Updates mit Fehlercode am Job ablegen, damit das Dashboard den Grund zeigen kann.
+        if (failedUpdates is { Count: > 0 })
+        {
+            var failures = failedUpdates.Take(50)
+                .Select(f => new UpdateFailure(Truncate(f.Name, 300), Short(f.Package, 60), Short(f.Code, 20), Short(f.Reason, 300)))
+                .ToList();
+            job.FailedUpdates = System.Text.Json.JsonSerializer.Serialize(failures, PullJsonContext.Default.ListUpdateFailure);
+        }
+
         job.FinishedAt = DateTime.UtcNow;
         host.LastSeenAt = DateTime.UtcNow;
         if (job.Status == JobStatus.Succeeded && job.Type == JobType.SystemChange)
@@ -642,4 +652,8 @@ public static class AgentEndpoints
     // Agents sind nicht vertrauenswürdig genug, um Längen und null-Werte ungeprüft zu übernehmen.
     internal static string Truncate(string? value, int max) =>
         value is null ? "" : value.Length <= max ? value : value[..max];
+
+    /// <summary>Wie <see cref="Truncate"/>, behält aber null (für optionale Felder).</summary>
+    private static string? Short(string? value, int max) =>
+        value is null ? null : value.Length <= max ? value : value[..max];
 }

@@ -159,13 +159,15 @@ public sealed class PollService(
         TaskResultResponse response;
         try
         {
-            response = await client.SendTaskResultAsync(task.TaskId, new TaskResultRequest(outcome.Outcome, outcome.Summary, outcome.Payload), ct);
+            response = await client.SendTaskResultAsync(task.TaskId,
+                new TaskResultRequest(outcome.Outcome, outcome.Summary, outcome.Payload, FailedUpdates: outcome.FailedUpdates), ct);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ServerRejectedException { Status: >= HttpStatusCode.InternalServerError }
                                    && !ct.IsCancellationRequested)
         {
             // Server gerade weg: Ergebnis (ohne Daten) aufheben und vor der nächsten Abfrage nachliefern.
-            new PendingResult(task.TaskId, outcome.Outcome, outcome.Summary, DateTime.UtcNow, AwaitReboot: false).Save(state.Directory);
+            new PendingResult(task.TaskId, outcome.Outcome, outcome.Summary, DateTime.UtcNow, AwaitReboot: false,
+                FailedUpdates: outcome.FailedUpdates).Save(state.Directory);
             throw;
         }
 
@@ -179,7 +181,7 @@ public sealed class PollService(
     /// <summary>Ergebnis zuerst auf die Platte, dann Log senden, dann Neustart auslösen.</summary>
     private async Task<bool> TryScheduleRebootAsync(AgentTask task, TaskOutcome outcome, JobLog log, CancellationToken ct)
     {
-        new PendingResult(task.TaskId, outcome.Outcome, outcome.Summary, DateTime.UtcNow).Save(state.Directory);
+        new PendingResult(task.TaskId, outcome.Outcome, outcome.Summary, DateTime.UtcNow, FailedUpdates: outcome.FailedUpdates).Save(state.Directory);
         log.Write("[agent] Triggering reboot. The result will be reported after the reboot.");
         await log.FlushAsync(ct);
 
@@ -208,11 +210,12 @@ public sealed class PollService(
         TaskResultRequest request;
         if (!pending.AwaitReboot)
         {
-            request = new TaskResultRequest(pending.Outcome, pending.Summary);
+            request = new TaskResultRequest(pending.Outcome, pending.Summary, FailedUpdates: pending.FailedUpdates);
         }
         else if (pending.HasRebooted(bootTime))
         {
-            request = new TaskResultRequest(pending.Outcome, $"{pending.Summary} Rebooted, back online since {bootTime.ToLocalTime():yyyy-MM-dd HH:mm}.", RebootPerformed: true);
+            request = new TaskResultRequest(pending.Outcome, $"{pending.Summary} Rebooted, back online since {bootTime.ToLocalTime():yyyy-MM-dd HH:mm}.",
+                RebootPerformed: true, FailedUpdates: pending.FailedUpdates);
         }
         else if (pending.ShouldForceReboot(bootTime, DateTime.UtcNow))
         {
@@ -229,7 +232,8 @@ public sealed class PollService(
         }
         else
         {
-            request = new TaskResultRequest(JobOutcome.Failed, $"{pending.Summary} Reboot was triggered but did not happen.");
+            request = new TaskResultRequest(JobOutcome.Failed, $"{pending.Summary} Reboot was triggered but did not happen.",
+                FailedUpdates: pending.FailedUpdates);
         }
 
         try

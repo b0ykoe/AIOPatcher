@@ -165,7 +165,9 @@ public sealed record PollResponse(int PollIntervalSeconds, AgentTask? Task, stri
 public sealed record AgentTask(Guid TaskId, string Module, string Action, JsonElement? Payload = null);
 
 /// <param name="Payload">Daten der Antwort, z. B. <see cref="SystemDescription"/> oder <see cref="UpdateScanResult"/>.</param>
-public sealed record TaskResultRequest(JobOutcome Outcome, string? Summary, JsonElement? Payload = null, bool RebootPerformed = false);
+/// <param name="FailedUpdates">Updates, die sich nicht installieren ließen (siehe <see cref="UpdateFailure"/>). Ältere Agents senden das nicht.</param>
+public sealed record TaskResultRequest(JobOutcome Outcome, string? Summary, JsonElement? Payload = null, bool RebootPerformed = false,
+    IReadOnlyList<UpdateFailure>? FailedUpdates = null);
 
 /// <summary>Rückgabe des Servers auf ein Ergebnis, z. B. das neue Zertifikat bei agent.renew.</summary>
 public sealed record TaskResultResponse(JsonElement? Payload = null);
@@ -212,6 +214,16 @@ public sealed record AgentPolicyReport(
 
 /// <param name="BrokenSources">Paketquellen, die beim letzten apt-get update nicht ladbar waren (null = Agent prüft das nicht).</param>
 public sealed record UpdateScanResult(IReadOnlyList<AvailableUpdate> Updates, IReadOnlyList<BrokenAptSource>? BrokenSources = null);
+
+/// <summary>
+/// Ein Update, das sich nicht installieren ließ. Steht am Job, damit das Dashboard Grund, Fehlercode und KB-Nummer
+/// zeigen kann statt nur „nicht installiert“.
+/// </summary>
+/// <param name="Name">Titel des Updates, wie der Host ihn nennt (Windows: voller Titel samt KB-Nummer).</param>
+/// <param name="Package">KB-Nummer bzw. Paketname, für die Links in den Update-Katalog und zum KB-Artikel.</param>
+/// <param name="Code">Fehlercode des Systems, z. B. "0x800F0991" (Windows: HRESULT).</param>
+/// <param name="Reason">Kurzer Klartext vom Agent (englisch wie das Job-Log); bekannte Codes übersetzt das Dashboard selbst.</param>
+public sealed record UpdateFailure(string Name, string? Package = null, string? Code = null, string? Reason = null);
 
 /// <summary>Nicht ladbare apt-Paketquelle.</summary>
 /// <param name="Source">"URI Suite", z. B. "https://deb.nodesource.com/node_18.x jammy".</param>
@@ -293,6 +305,7 @@ public sealed record RenewAnswer(string CertificateSigningRequestPem);
 [JsonSerializable(typeof(AgentPolicyReport))]
 [JsonSerializable(typeof(UpdateScanResult))]
 [JsonSerializable(typeof(List<BrokenAptSource>))]
+[JsonSerializable(typeof(List<UpdateFailure>))]
 [JsonSerializable(typeof(InstallRequest))]
 [JsonSerializable(typeof(AppUpdateRequest))]
 [JsonSerializable(typeof(RecipeUpdateRequest))]

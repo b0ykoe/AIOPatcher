@@ -2,7 +2,8 @@ using AIOPatcher.Contracts;
 
 namespace AIOPatcher.Agent.Jobs;
 
-public sealed record PatchOutcome(bool Success, string Summary);
+/// <param name="Failed">Updates, die der Host nicht installieren konnte, mit Fehlercode (für das Dashboard).</param>
+public sealed record PatchOutcome(bool Success, string Summary, IReadOnlyList<UpdateFailure>? Failed = null);
 
 /// <summary>Zusätzliche Schalter am Patch-Auftrag; jeder ist bereits gegen die lokale Policy geprüft.</summary>
 /// <param name="FixBrokenSources">Dauerhaft kaputte Fremd-Paketquellen vorher deaktivieren (nur apt).</param>

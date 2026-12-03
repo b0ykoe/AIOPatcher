@@ -335,7 +335,8 @@ public static class PullEndpoints
 
         if (task.JobId is { } jobId && await db.Jobs.SingleOrDefaultAsync(j => j.Id == jobId && j.HostId == host.Id, ct) is { Status: JobStatus.Running or JobStatus.Failed } job)
         {
-            await AgentEndpoints.CompleteJobCoreAsync(db, audit, notifier, host, job, request.Outcome, request.Summary, request.RebootPerformed, ct);
+            await AgentEndpoints.CompleteJobCoreAsync(db, audit, notifier, host, job, request.Outcome, request.Summary, request.RebootPerformed, ct,
+                request.FailedUpdates);
         }
 
         JsonElement? answer = null;

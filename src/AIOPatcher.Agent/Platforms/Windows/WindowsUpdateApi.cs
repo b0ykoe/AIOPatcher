@@ -14,7 +14,8 @@ public sealed record WindowsUpdateInfo(
     string Classification,
     string? Severity);
 
-public sealed record WindowsInstallResult(bool Success, bool RebootRequired, string Summary);
+/// <param name="Failed">Updates, die nicht geladen oder nicht installiert werden konnten, mit HRESULT.</param>
+public sealed record WindowsInstallResult(bool Success, bool RebootRequired, string Summary, IReadOnlyList<UpdateFailure>? Failed = null);
 
 /// <summary>
 /// Windows-Update-Agent-API (wuapi, COM "Microsoft.Update.Session"). Funktioniert mit Windows Update direkt
@@ -104,23 +105,31 @@ public static class WindowsUpdateApi
         var downloadResult = downloader.Download();
         log($"[agent] Download: {ResultText((int)downloadResult.ResultCode)}");
 
+        // Fehler pro Update sammeln (nicht nur ins Log): Grund und HRESULT landen am Job im Dashboard.
+        var failures = new List<UpdateFailure>();
         var toInstall = CreateComObject("Microsoft.Update.UpdateColl");
+        var installing = new List<WindowsUpdateInfo>();
         for (var i = 0; i < (int)collection.Count; i++)
         {
             var update = collection[i];
+            var info = selected[i].Info;
             if ((bool)update.IsDownloaded)
             {
                 toInstall.Add(update);
+                installing.Add(info);
             }
             else
             {
-                log($"[agent] Not downloaded, skipping: {update.Title}");
+                var hresult = (int)downloadResult.GetUpdateResult(i).HResult;
+                var failure = Failure(info, hresult, "Update could not be downloaded");
+                log($"[agent] NOT DOWNLOADED: {info.Title} ({failure.Code ?? "no code"}: {failure.Reason})");
+                failures.Add(failure);
             }
         }
 
         if ((int)toInstall.Count == 0)
         {
-            return new WindowsInstallResult(false, false, "No update could be downloaded.");
+            return new WindowsInstallResult(false, false, $"No update could be downloaded{FailureList(failures)}", failures);
         }
 
         log($"[agent] Installing {(int)toInstall.Count} update(s) ...");
@@ -129,28 +138,33 @@ public static class WindowsUpdateApi
         installer.Updates = toInstall;
         var installResult = installer.Install();
 
-        int succeeded = 0, failed = 0;
+        var succeeded = 0;
         for (var i = 0; i < (int)toInstall.Count; i++)
         {
             var code = (int)installResult.GetUpdateResult(i).ResultCode;
             var hresult = (int)installResult.GetUpdateResult(i).HResult;
-            var title = (string)toInstall[i].Title;
+            var info = installing[i];
             if (code is 2 or 3)
             {
                 succeeded++;
-                log($"[agent] OK: {title}");
+                log($"[agent] OK: {info.Title}");
             }
             else
             {
-                failed++;
-                log($"[agent] ERROR ({ResultText(code)}, 0x{hresult:X8}): {title}");
+                var failure = Failure(info, hresult, $"Installation {ResultText(code)}");
+                log($"[agent] ERROR: {info.Title} ({failure.Code ?? "no code"}: {failure.Reason})");
+                failures.Add(failure);
             }
         }
 
         var reboot = (bool)installResult.RebootRequired;
-        var summary = $"{succeeded} of {(int)toInstall.Count} update(s) installed" + (failed > 0 ? $", {failed} failed" : "");
-        log($"[agent] {summary}. Reboot required: {(reboot ? "yes" : "no")}.");
-        return new WindowsInstallResult(failed == 0, reboot, summary);
+        var notInstalled = (int)toInstall.Count - succeeded;
+        var summary = $"{succeeded} of {selected.Count} update(s) installed"
+                      + (notInstalled > 0 ? $", {notInstalled} failed" : "")
+                      + (failures.Count > notInstalled ? $", {failures.Count - notInstalled} not downloaded" : "")
+                      + FailureList(failures);
+        log($"[agent] {summary} Reboot required: {(reboot ? "yes" : "no")}.");
+        return new WindowsInstallResult(failures.Count == 0, reboot, summary, failures);
     }
 
     private static dynamic Search(dynamic session, string criteria = SearchCriteria)
@@ -201,6 +215,19 @@ public static class WindowsUpdateApi
         }
     }
 
+    /// <summary>Ein Fehlschlag mit Klartext: bekannter Code gewinnt, sonst die Ersatzbeschreibung.</summary>
+    private static UpdateFailure Failure(WindowsUpdateInfo info, int hresult, string fallback) =>
+        new(info.Title, info.KbArticle,
+            hresult == 0 ? null : $"0x{hresult:X8}",
+            (hresult == 0 ? null : Describe(hresult)) ?? fallback);
+
+    /// <summary>Kurzliste der Fehlschläge für die Zusammenfassung (sie steht im Dashboard und in Benachrichtigungen).</summary>
+    private static string FailureList(IReadOnlyList<UpdateFailure> failures) =>
+        failures.Count == 0
+            ? "."
+            : $": {string.Join(", ", failures.Take(5).Select(f => f.Code is null ? f.Package ?? f.Name : $"{f.Package ?? f.Name} {f.Code}"))}"
+              + (failures.Count > 5 ? $" and {failures.Count - 5} more." : ".");
+
     private static string ResultText(int code) => code switch
     {
         0 => "not started",
@@ -226,7 +253,7 @@ public static class WindowsUpdateApi
             }
             catch (COMException ex)
             {
-                tcs.SetException(new InvalidOperationException($"Windows Update reports 0x{ex.HResult:X8}: {Describe(ex.HResult)}", ex));
+                tcs.SetException(new InvalidOperationException($"Windows Update reports 0x{ex.HResult:X8}: {Describe(ex.HResult) ?? "unknown error"}", ex));
             }
             catch (Exception ex)
             {
@@ -242,8 +269,11 @@ public static class WindowsUpdateApi
         return tcs.Task;
     }
 
-    /// <summary>Die häufigsten Fehlercodes in Klartext.</summary>
-    public static string Describe(int hresult) => unchecked((uint)hresult) switch
+    /// <summary>
+    /// Die häufigsten Fehlercodes in Klartext (englisch wie das übrige Job-Log), null bei unbekannten.
+    /// Was zu tun ist, erklärt das Dashboard in der Sprache des Benutzers; hier steht nur, was der Code bedeutet.
+    /// </summary>
+    public static string? Describe(int hresult) => unchecked((uint)hresult) switch
     {
         0x8024402C or 0x8024401C or 0x80244022 => "Update server unreachable (check proxy/firewall/WSUS)",
         0x80240438 => "No connection to the update service",
@@ -252,6 +282,18 @@ public static class WindowsUpdateApi
         0x80070005 => "Access denied (agent must run as SYSTEM/Administrator)",
         0x8024001E => "Operation aborted (service is shutting down)",
         0x80240016 => "Another installation is in progress",
-        _ => "unknown error",
+        0x80240017 => "Update does not apply to this system",
+        // Servicing (CBS/PSFX): Windows kann das Paket nicht auf den installierten Stand anwenden.
+        0x800F0991 or 0x800F0984 => "Windows cannot apply the update to the installed files: the component store is missing the files the update is based on",
+        0x800F0831 => "An earlier update is missing in the component store",
+        0x800F081F or 0x80073701 => "A component the update needs is missing (component store damaged)",
+        0x800F0922 => "Servicing failed: often too little free space in the system reserved partition",
+        0x80070070 => "Not enough disk space",
+        0x80070020 => "A file the update needs is in use",
+        0x8007000E => "Out of memory",
+        0x80248007 => "Windows Update is missing the data or licence terms of this update",
+        0x8024200B or 0x80070643 => "The installer of the update failed",
+        0x80246007 => "The update was not downloaded",
+        _ => null,
     };
 }

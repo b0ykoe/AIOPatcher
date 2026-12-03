@@ -8,6 +8,22 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+- **A Windows update that fails now says why:** a patch job only reported "3 of 4 update(s) installed, 1 failed" —
+  which update failed, and why, was buried in the log. The job page now lists every update the host could not
+  install with its KB number, the error code and what that code means, plus the next steps: search it in the
+  Microsoft Update Catalog, open the KB article, or hold it (with a reason and a deadline) so it is no longer
+  retried. A short guide next to it walks through the usual way out: repair the component store with DISM, patch
+  again, and if that does not help, install the full package from the catalog by hand. Explained codes include
+  0x800F0991, 0x800F0984, 0x800F0831, 0x800F0922, 0x800F081F, 0x80073701, 0x80070643 and 0x80248007, plus the
+  common download, service and disk-space errors. The job's result line — and with it the notification — now names
+  the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
+
+### Fixed
+- **An update Windows cannot download no longer passes as a success:** if Windows Update failed to download one of
+  the updates, the agent skipped it with one line in the log and the job could still end as "succeeded". Such an
+  update now counts as failed, with its error code, like any other failure.
+
 ## [0.18.5] - 2026-12-03
 
 ### Added

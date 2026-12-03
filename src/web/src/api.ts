@@ -491,9 +491,15 @@ export interface JobUpdate {
   from: string | null;
   to: string | null;
   security: boolean;
-  state: "planned" | "installed" | "notInstalled" | "unknown";
+  state: "planned" | "installed" | "notInstalled" | "failed" | "unknown";
   hasChangelog: boolean;
   summary: string | null;
+  /** Nur bei "failed": KB-Nummer bzw. Paketname für die Links (Update-Katalog, KB-Artikel). */
+  package: string | null;
+  /** Nur bei "failed": Fehlercode des Systems, z. B. "0x800F0991". */
+  code: string | null;
+  /** Nur bei "failed": Klartext des Agents (englisch), falls das Dashboard den Code nicht kennt. */
+  reason: string | null;
 }
 
 /** Release-Kanal des Distro-Upgrade-Checks: nur stabile Releases (Standard) oder auch Vorabversionen. */
@@ -1018,6 +1024,12 @@ export function kbOf(title: string): string | null {
   const m = /\bKB\d{6,8}\b/i.exec(title);
   return m ? m[0].toUpperCase() : null;
 }
+
+/** KB-Artikel bei Microsoft (die Nummer ohne "KB" davor). */
+export const kbArticleUrl = (kb: string) => `https://support.microsoft.com/help/${kb.replace(/^KB/i, "")}`;
+
+/** Suche im Microsoft Update Catalog: dort liegt das vollständige Paket zum Herunterladen. */
+export const updateCatalogUrl = (term: string) => `https://www.catalog.update.microsoft.com/Search.aspx?q=${encodeURIComponent(term)}`;
 
 // --- Integrationen -------------------------------------------------------------------------------
 

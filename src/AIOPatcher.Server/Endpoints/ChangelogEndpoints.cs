@@ -29,8 +29,13 @@ public static class ChangelogEndpoints
     /// <summary>Ein Update in einem Patch-Job (beim Start festgehalten).</summary>
     public sealed record JobUpdateItem(string Name, string? From, string? To, bool Security);
 
-    /// <param name="State">"planned" (Job läuft noch), "installed", "notInstalled" (steht weiter an), "unknown" (Job gescheitert).</param>
-    public sealed record JobUpdateDto(string Name, string? From, string? To, bool Security, string State, bool HasChangelog, string? Summary);
+    /// <param name="State">"planned" (Job läuft noch), "installed", "notInstalled" (steht weiter an), "failed" (Host meldet
+    /// einen Fehler dazu), "unknown" (Job gescheitert).</param>
+    /// <param name="Package">Bei "failed": KB-Nummer bzw. Paketname für die Links (Update-Katalog, KB-Artikel).</param>
+    /// <param name="Code">Bei "failed": Fehlercode des Systems, z. B. "0x800F0991".</param>
+    /// <param name="Reason">Bei "failed": Klartext des Agents (englisch); das Dashboard übersetzt bekannte Codes selbst.</param>
+    public sealed record JobUpdateDto(string Name, string? From, string? To, bool Security, string State, bool HasChangelog, string? Summary,
+        string? Package = null, string? Code = null, string? Reason = null);
 
     /// <param name="State">"ready", "pending" (KI arbeitet), "error", "off" (keine KI eingerichtet), "none" (keine Updates).</param>
     public sealed record HostSummaryDto(string State, string? Text, string? Error, string? Model, int UpdateCount, DateTime? CreatedAt);
@@ -73,7 +78,7 @@ public static class ChangelogEndpoints
             ? Ready(entry, name, from, version)
             : new ChangelogDto("unsupported", name, from, version, Reason: "notFound"));
 
-    private static async Task<IResult> JobUpdatesAsync(Guid id, AppDbContext db, CancellationToken ct)
+    public static async Task<IResult> JobUpdatesAsync(Guid id, AppDbContext db, CancellationToken ct)
     {
         var job = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id, ct);
         if (job is null)
@@ -81,9 +86,18 @@ public static class ChangelogEndpoints
             return Results.NotFound();
         }
 
+        // Vom Host gemeldete Fehlschläge (mit Fehlercode) nach Titel, damit die Zeile den Grund tragen kann.
+        List<UpdateFailure> failures = job.FailedUpdates is null
+            ? []
+            : System.Text.Json.JsonSerializer.Deserialize<List<UpdateFailure>>(job.FailedUpdates, SnapshotJson) ?? [];
+        var byName = failures
+            .GroupBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
         if (job.UpdatesSnapshot is null)
         {
-            return Results.Ok(Array.Empty<JobUpdateDto>());
+            // Ohne Schnappschuss (z. B. nie gescannt) bleiben wenigstens die Fehlschläge sichtbar.
+            return Results.Ok(failures.Select(Failed).ToList());
         }
 
         var items = System.Text.Json.JsonSerializer.Deserialize<List<JobUpdateItem>>(job.UpdatesSnapshot, SnapshotJson) ?? [];
@@ -93,18 +107,30 @@ public static class ChangelogEndpoints
         var changelogs = (await db.PackageChangelogs.AsNoTracking().Where(c => names.Contains(c.Name))
             .Select(c => new { c.Name, c.Version, HasText = c.Text != null, c.Summary }).ToListAsync(ct)).ToDictionary(c => (c.Name, c.Version));
 
-        return Results.Ok(items.Select(i =>
+        var rows = items.Select(i =>
         {
-            var state = job.Status switch
-            {
-                JobStatus.Queued or JobStatus.Running => "planned",
-                JobStatus.Succeeded => stillPending.Contains((i.Name, i.To)) ? "notInstalled" : "installed",
-                _ => stillPending.Contains((i.Name, i.To)) ? "notInstalled" : "unknown",
-            };
+            var failure = byName.GetValueOrDefault(i.Name);
+            var state = failure is not null
+                ? "failed"
+                : job.Status switch
+                {
+                    JobStatus.Queued or JobStatus.Running => "planned",
+                    JobStatus.Succeeded => stillPending.Contains((i.Name, i.To)) ? "notInstalled" : "installed",
+                    _ => stillPending.Contains((i.Name, i.To)) ? "notInstalled" : "unknown",
+                };
             var c = i.To is null ? null : changelogs.GetValueOrDefault((i.Name, i.To));
-            return new JobUpdateDto(i.Name, i.From, i.To, i.Security, state, c?.HasText ?? false, c?.Summary);
-        }).ToList());
+            return new JobUpdateDto(i.Name, i.From, i.To, i.Security, state, c?.HasText ?? false, c?.Summary,
+                failure?.Package, failure?.Code, failure?.Reason);
+        }).ToList();
+
+        // Fehlschläge, die nicht im Schnappschuss stehen (z. B. erst nach dem Scan erschienen), hinten anhängen.
+        var known = items.Select(i => i.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        rows.AddRange(failures.Where(f => !known.Contains(f.Name)).Select(Failed));
+        return Results.Ok(rows);
     }
+
+    private static JobUpdateDto Failed(UpdateFailure f) =>
+        new(f.Name, null, f.Package, false, "failed", false, null, f.Package, f.Code, f.Reason);
 
     private static async Task<IResult> HostSummaryAsync(Guid id, AppDbContext db, UpdateSummaries summaries, CancellationToken ct)
     {
