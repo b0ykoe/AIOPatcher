@@ -34,6 +34,7 @@ import {
   IconLayoutDashboard,
   IconLogout,
   IconMoon,
+  IconPackage,
   IconPlus,
   IconRefresh,
   IconShieldHalfFilled,
@@ -53,7 +54,7 @@ import {
   IconUserCog,
 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, ApiError, type HostSummary, type Me, type Overview, type ServerInfo, type SetupStatus, type UiMode, type UserRole } from "./api";
+import { api, ApiError, formatRelative, type HostSummary, type Me, type Overview, type ServerInfo, type SetupStatus, type UiMode, type UpdateSearchHit, type UserRole } from "./api";
 import { AddHostModal } from "./components/AddHostModal";
 import { SetupWizard } from "./components/SetupWizard";
 import { errorText } from "./components/ui";
@@ -259,6 +260,21 @@ function Shell({ me, onMeChanged, onLoggedOut }: { me: Me; onMeChanged: (me: Me)
     }
   };
 
+  // Befehlspalette: offene Updates suchen ("KB5050009" oder ein Paketname) – welcher Host braucht es?
+  const [updateHits, setUpdateHits] = useState<UpdateSearchHit[]>([]);
+  useEffect(() => {
+    const term = spotlightQuery.trim();
+    if (term.length < 3) {
+      setUpdateHits([]);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void api.get<UpdateSearchHit[]>(`/api/updates/hosts?q=${encodeURIComponent(term)}`).then(setUpdateHits).catch(() => setUpdateHits([]));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [spotlightQuery]);
+
   // Befehlspalette: CVE-Nummer direkt öffnen, sonst Begriff in der CVE-Suche suchen
   const spotlightCve = normalizeCveId(spotlightQuery);
   const cveActions: SpotlightActionData[] =
@@ -278,6 +294,15 @@ function Shell({ me, onMeChanged, onLoggedOut }: { me: Me; onMeChanged: (me: Me)
       ? [{ id: "add-host", label: t("nav.addHost"), description: t("nav.addHostHint"), group: t("nav.actions"), leftSection: <IconPlus size={18} />, onClick: addHost.open }]
       : []),
     ...cveActions,
+    ...updateHits.map((u) => ({
+      id: `update-${u.hostId}-${u.name}`,
+      label: `${u.hostName}: ${u.version ?? u.name}`,
+      description: `${u.name} · ${t("nav.updateOnHost", { site: u.siteName, since: formatRelative(u.firstSeenAt) })}`,
+      group: t("nav.updates"),
+      keywords: [u.name, u.version ?? "", u.hostName],
+      leftSection: <IconPackage size={18} />,
+      onClick: () => navigate(`/hosts/${u.hostId}?tab=updates`),
+    })),
     ...hosts.map((h) => ({
       id: `host-${h.id}`,
       label: h.name,

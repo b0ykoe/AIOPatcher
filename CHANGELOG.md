@@ -20,6 +20,9 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **The search finds pending updates:** Ctrl+K knew pages, hosts and CVE numbers — so "which hosts need KB5050009?"
+  meant opening host after host. Typing a KB number or part of a package name now lists the hosts that have that
+  update pending, with site and how long it has been waiting, and takes you to the host's update tab.
 - **An update that keeps failing says so:** the update list of a host now carries "failed 3 times" on an update that
   the last patch jobs could not install, with the code of the last attempt and when it was. An update that has been
   pending for more than 30 days shows its age in orange. Both make the one update that always stays behind easy to

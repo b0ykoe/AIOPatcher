@@ -653,6 +653,17 @@ export interface EnrollmentState {
   expired: boolean;
 }
 
+/** Treffer der Update-Suche in der Befehlspalette: dieser Host hat dieses Update offen. */
+export interface UpdateSearchHit {
+  hostId: string;
+  hostName: string;
+  siteName: string;
+  name: string;
+  version: string | null;
+  isSecurity: boolean;
+  firstSeenAt: string;
+}
+
 export interface EnrollmentToken {
   id: string;
   siteId: string;

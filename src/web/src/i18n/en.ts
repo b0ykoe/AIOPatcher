@@ -48,6 +48,8 @@ const en: Translation = {
     inventory: "Inventory",
     utilization: "Utilization",
     cveLookup: "CVE lookup",
+    updates: "Pending updates",
+    updateOnHost: "{{site}} · pending since {{since}}",
     cveOpen: "Look up CVE",
     cveSearchFor: "Search CVEs for “{{query}}”",
     compliance: "Compliance",

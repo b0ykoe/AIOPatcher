@@ -209,6 +209,9 @@ public static class HostEndpoints
 
     public sealed record EnrollmentTokenDto(Guid Id, Guid SiteId, string? Label, DateTime CreatedAt, DateTime ExpiresAt);
 
+    /// <summary>Ein Treffer der Update-Suche: dieser Host hat dieses Update offen.</summary>
+    public sealed record UpdateSearchHitDto(Guid HostId, string HostName, string SiteName, string Name, string? Version, bool IsSecurity, DateTime FirstSeenAt);
+
     /// <summary>Stand einer Anmeldung: Hat sich mit diesem Token schon ein Host gemeldet? (Für „Host hinzufügen“.)</summary>
     /// <param name="Reported">Der Agent hat sich nach der Anmeldung auch gemeldet (Systemdaten da).</param>
     public sealed record EnrollmentStateDto(Guid? HostId, string? HostName, bool Reported, bool Expired);
@@ -221,6 +224,7 @@ public static class HostEndpoints
         api.MapGet("/overview", GetOverview);
         api.MapGet("/hosts", GetHosts);
         api.MapGet("/hosts.csv", HostsCsv);
+        api.MapGet("/updates/hosts", SearchUpdates);
         api.MapGet("/hosts/{id:guid}", GetHost);
         api.MapGet("/hosts/{id:guid}/updates.csv", HostUpdatesCsv);
         op.MapPut("/hosts/{id:guid}/plan", (Guid id, PlanAssignmentRequest request, AppDbContext db, AuditLog audit, CancellationToken ct) =>
@@ -424,6 +428,36 @@ public static class HostEndpoints
 
         var hosts = await EnrichAsync(db, await ProjectSummaries(query, db.ImageChecks, DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, ct);
         return Results.Ok(hosts.OrderBy(h => h.SiteName).ThenBy(h => h.Name, StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Suchbegriff als LIKE-Muster: Platzhalter im Begriff werden entschärft, sonst findet „%" alles und „_"
+    /// jedes Zeichen. Escape-Zeichen ist der Backslash. (Öffentlich für Tests.)
+    /// </summary>
+    public static string LikePattern(string term) =>
+        $"%{term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_")}%";
+
+    /// <summary>
+    /// Suche in den anstehenden Updates (Befehlspalette): „Welche Hosts brauchen KB5050009?" Trifft auf den Titel
+    /// und auf die angebotene Version bzw. KB-Nummer, ohne Rücksicht auf Groß- und Kleinschreibung.
+    /// </summary>
+    private static async Task<IResult> SearchUpdates(string? q, Guid? siteId, AppDbContext db, CancellationToken ct)
+    {
+        var term = (q ?? "").Trim();
+        if (term.Length is < 3 or > 100)
+        {
+            return Results.Ok(Array.Empty<UpdateSearchHitDto>());
+        }
+
+        var pattern = LikePattern(term);
+        return Results.Ok(await db.PendingUpdates.AsNoTracking()
+            .Where(u => (siteId == null || u.Host!.SiteId == siteId)
+                        && (EF.Functions.Like(u.Name, pattern, "\\")
+                            || (u.AvailableVersion != null && EF.Functions.Like(u.AvailableVersion, pattern, "\\"))))
+            .OrderByDescending(u => u.IsSecurity).ThenBy(u => u.Host!.Name).ThenBy(u => u.Name)
+            .Take(20)
+            .Select(u => new UpdateSearchHitDto(u.HostId, u.Host!.Name, u.Host.Site!.Name, u.Name, u.AvailableVersion, u.IsSecurity, u.FirstSeenAt))
+            .ToListAsync(ct));
     }
 
     /// <summary>Hostliste als CSV, im Umfang der gewählten Site (für eine Tabelle oder die Dokumentation).</summary>

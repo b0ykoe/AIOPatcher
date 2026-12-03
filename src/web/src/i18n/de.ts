@@ -47,6 +47,8 @@ const de = {
     inventory: "Inventar",
     utilization: "Auslastung",
     cveLookup: "CVE-Suche",
+    updates: "Offene Updates",
+    updateOnHost: "{{site}} · steht seit {{since}} an",
     cveOpen: "CVE nachschlagen",
     cveSearchFor: "„{{query}}“ in CVEs suchen",
     compliance: "Compliance",

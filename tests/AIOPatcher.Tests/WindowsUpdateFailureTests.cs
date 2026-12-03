@@ -152,6 +152,14 @@ public sealed class WindowsUpdateFailureTests : IDisposable
     }
 
     [Fact]
+    public void UpdateSearch_DefusesWildcardsInTheTerm()
+    {
+        Assert.Equal("%KB5050009%", HostEndpoints.LikePattern("KB5050009"));
+        Assert.Equal(@"%100\%\_cpu%", HostEndpoints.LikePattern("100%_cpu"));
+        Assert.Equal(@"%a\\b%", HostEndpoints.LikePattern(@"a\b"));
+    }
+
+    [Fact]
     public async Task FailuresOfTheLastJobs_AreCountedPerUpdate_NewestCodeWins()
     {
         var kb = "2026-11 Cumulative Update (KB5050009)";
