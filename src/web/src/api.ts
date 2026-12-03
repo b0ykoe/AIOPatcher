@@ -512,6 +512,9 @@ export interface ScanSettings {
   /** weitere Intervalle (Auslastung, Systemdaten, Integrationen, Versionsprüfung …) */
   timings: TimingSetting[] | null;
   releaseChannel: ReleaseChannel;
+  /** geplante Jobs abbrechen, wenn der Host sie nicht in n Stunden abholt (0 = nie) */
+  jobExpiryHours: number;
+  allowedJobExpiryHours: number[] | null;
 }
 
 export interface TimingSetting {

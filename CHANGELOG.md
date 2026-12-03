@@ -8,11 +8,23 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+- **Queued jobs can expire:** if a host is switched off, a job for it used to stay queued until the host came back,
+  so jobs piled up for hosts that only run now and then. Settings → General → "Jobs without a maintenance window"
+  sets a deadline after which such a job is cancelled with "Expired: the host did not pick up the job within …".
+  The default is 24 hours; "Never (jobs stay queued)" keeps the old behaviour. Jobs from patch plans are not
+  affected — they still expire at the end of their maintenance window.
+
 ### Fixed
 - **"Update now" on a Portainer stack shows the new image right away:** after a successful stack update you had to
   press "Refresh" yourself before the stack stopped being listed as outdated. The update now reads Portainer and
   asks the registry for the current digests before it reports the job as done, and it looks again a few seconds
   later if the containers still report the old image. The job log says what it found.
+
+### Upgrade notes
+- Jobs that are already queued and have no maintenance window are cancelled 24 hours after they were created. If
+  you queue jobs for hosts that are offline for longer, set a longer deadline (or "Never") under Settings →
+  General → "Jobs without a maintenance window".
 
 ## [0.18.4] - 2026-12-02
 

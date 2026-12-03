@@ -917,6 +917,18 @@ const de = {
     notScanned: "noch nicht gescannt",
     showUpdates: "Updates ansehen",
   },
+  jobExpiry: {
+    title: "Jobs ohne Wartungsfenster",
+    intro: "Ist ein Host aus, bleibt ein Job geplant, bis der Host sich meldet. Mit einer Frist wird er stattdessen abgebrochen und stapelt sich nicht.",
+    label: "Geplante Jobs abbrechen",
+    hint: "Gilt für Jobs von Hand, aus Bulk-Aktionen und aus der API. Jobs aus Patch-Plänen verfallen am Ende ihres Wartungsfensters.",
+    never: "Nie (Jobs bleiben geplant)",
+    afterHours_one: "Nach einer Stunde ohne Check-in",
+    afterHours_other: "Nach {{count}} Stunden ohne Check-in",
+    afterDays_one: "Nach einem Tag ohne Check-in",
+    afterDays_other: "Nach {{count}} Tagen ohne Check-in",
+    saved: "Frist gespeichert",
+  },
   timings: {
     title: "Weitere Intervalle",
     intro: "Wie oft AIOPatcher Daten von den Agents holt und Integrationen abfragt. Kürzer heißt aktueller, aber mehr Last auf Hosts und APIs. Gilt sofort, ohne Neustart.",

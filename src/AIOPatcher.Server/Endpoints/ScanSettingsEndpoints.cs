@@ -14,9 +14,10 @@ namespace AIOPatcher.Server.Endpoints;
 public static class ScanSettingsEndpoints
 {
     /// <param name="ReleaseChannel">Release-Kanal des Distro-Upgrade-Checks: "stable" (Standard) oder "prerelease".</param>
+    /// <param name="JobExpiryHours">Frist für geplante Jobs ohne Wartungsfenster; 0 = sie verfallen nicht.</param>
     public sealed record ScanSettingsDto(int UpdateScanHours, int ImageCheckHours, IReadOnlyList<int> AllowedHours, string? UpdatedBy, DateTime? UpdatedAt,
         int AgentUpdateMinutes, IReadOnlyList<int> AllowedAgentMinutes, IReadOnlyList<TimingDto>? Timings = null,
-        string ReleaseChannel = ReleaseChannels.Stable);
+        string ReleaseChannel = ReleaseChannels.Stable, int JobExpiryHours = 24, IReadOnlyList<int>? AllowedJobExpiryHours = null);
 
     public sealed record ReleaseChannelRequest(string Channel);
 
@@ -26,7 +27,8 @@ public static class ScanSettingsEndpoints
     public sealed record TimingRequest(string Key, int Minutes);
 
     /// <param name="AgentUpdateMinutes">null = unverändert lassen.</param>
-    public sealed record ScanSettingsRequest(int UpdateScanHours, int ImageCheckHours, int? AgentUpdateMinutes = null);
+    /// <param name="JobExpiryHours">null = unverändert lassen; 0 = geplante Jobs verfallen nicht.</param>
+    public sealed record ScanSettingsRequest(int UpdateScanHours, int ImageCheckHours, int? AgentUpdateMinutes = null, int? JobExpiryHours = null);
 
     /// <summary>null = Standard aus den Einstellungen.</summary>
     public sealed record HostScanRequest(int? UpdateScanHours, int? ImageCheckHours);
@@ -48,7 +50,7 @@ public static class ScanSettingsEndpoints
             .Select(d => new TimingDto(d.Key, overrides.TryGetValue(d.Key, out var m) ? m : d.DefaultMinutes, d.DefaultMinutes, d.Allowed))
             .ToList();
         return new(s.UpdateScanHours, s.ImageCheckHours, ScanSchedule.AllowedHours, s.UpdatedBy, s.UpdatedAt, s.AgentUpdateMinutes, ScanSchedule.AllowedAgentMinutes, timings,
-            ReleaseChannels.Normalize(s.ReleaseChannel));
+            ReleaseChannels.Normalize(s.ReleaseChannel), s.JobExpiryHours, ScanSchedule.AllowedJobExpiryHours);
     }
 
     /// <summary>
@@ -150,6 +152,12 @@ public static class ScanSettingsEndpoints
             errors["agentUpdateMinutes"] = [L.T($"Erlaubt sind {allowed} Minuten.", $"Allowed are {allowed} minutes.")];
         }
 
+        if (request.JobExpiryHours is { } expiry && !ScanSchedule.IsAllowedJobExpiryHours(expiry))
+        {
+            var allowed = string.Join(", ", ScanSchedule.AllowedJobExpiryHours);
+            errors["jobExpiryHours"] = [L.T($"Erlaubt sind {allowed} Stunden.", $"Allowed are {allowed} hours.")];
+        }
+
         if (errors.Count > 0)
         {
             return Results.ValidationProblem(errors);
@@ -164,9 +172,11 @@ public static class ScanSettingsEndpoints
         row.UpdateScanHours = request.UpdateScanHours;
         row.ImageCheckHours = request.ImageCheckHours;
         row.AgentUpdateMinutes = request.AgentUpdateMinutes ?? row.AgentUpdateMinutes;
+        row.JobExpiryHours = request.JobExpiryHours ?? row.JobExpiryHours;
         row.UpdatedBy = user.Identity?.Name;
         row.UpdatedAt = DateTime.UtcNow;
-        audit.Add("scan.settings", $"updates every {row.UpdateScanHours} h, images every {row.ImageCheckHours} h, agent updates every {row.AgentUpdateMinutes} min");
+        audit.Add("scan.settings", $"updates every {row.UpdateScanHours} h, images every {row.ImageCheckHours} h, agent updates every {row.AgentUpdateMinutes} min, " +
+            $"queued jobs expire {(row.JobExpiryHours > 0 ? $"after {row.JobExpiryHours} h" : "never")}");
         await db.SaveChangesAsync(ct);
         schedule.Use(row);
         return Results.Ok(Dto(row));

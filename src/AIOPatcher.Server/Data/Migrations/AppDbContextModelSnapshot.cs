@@ -2396,6 +2396,9 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<int>("ImageCheckHours")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("JobExpiryHours")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ReleaseChannel")
                         .HasMaxLength(20)
                         .HasColumnType("TEXT");

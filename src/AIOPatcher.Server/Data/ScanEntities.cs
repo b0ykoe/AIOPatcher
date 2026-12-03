@@ -20,6 +20,12 @@ public sealed class ScanSettingsRecord
     /// <summary>Neue Agent-Version höchstens alle n Minuten anbieten (15, 60, 120, 180, 360, 720, 1440).</summary>
     public int AgentUpdateMinutes { get; set; } = 360;
 
+    /// <summary>
+    /// Geplante Jobs abbrechen, wenn der Host sie nicht innerhalb von n Stunden abholt (0 = nie abbrechen). Betrifft nur
+    /// Jobs ohne Wartungsfenster; geplante Läufe verfallen am Ende ihres Fensters.
+    /// </summary>
+    public int JobExpiryHours { get; set; } = 24;
+
     /// <summary>Weitere Intervalle in Minuten, nur Abweichungen vom Standard (siehe <see cref="Services.Timings"/>).</summary>
     [MaxLength(2000)]
     public string? TimingsJson { get; set; }

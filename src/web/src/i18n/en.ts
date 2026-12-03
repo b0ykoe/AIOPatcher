@@ -918,6 +918,18 @@ const en: Translation = {
     notScanned: "not scanned yet",
     showUpdates: "View updates",
   },
+  jobExpiry: {
+    title: "Jobs without a maintenance window",
+    intro: "While a host is off, a job stays queued until the host checks in. With a deadline it is cancelled instead, so jobs do not pile up.",
+    label: "Cancel queued jobs",
+    hint: "Applies to jobs started by hand, from bulk actions and from the API. Jobs from patch plans expire at the end of their maintenance window.",
+    never: "Never (jobs stay queued)",
+    afterHours_one: "After one hour without a check-in",
+    afterHours_other: "After {{count}} hours without a check-in",
+    afterDays_one: "After one day without a check-in",
+    afterDays_other: "After {{count}} days without a check-in",
+    saved: "Deadline saved",
+  },
   timings: {
     title: "More intervals",
     intro: "How often AIOPatcher fetches data from the agents and queries integrations. Shorter means more current, but more load on hosts and APIs. Applies right away, no restart.",

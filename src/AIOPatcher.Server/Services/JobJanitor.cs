@@ -7,10 +7,11 @@ namespace AIOPatcher.Server.Services;
 
 /// <summary>
 /// Räumt periodisch auf:
+/// - Geplante Jobs, die der Host nicht abholt (Einstellungen → Jobs: Frist), werden abgebrochen.
 /// - Jobs, die seit Stunden "Running" sind und keine Logzeilen mehr liefern (Host weg), werden als fehlgeschlagen markiert.
 /// - Logzeilen alter Jobs werden nach der Aufbewahrungsfrist gelöscht (der Job selbst bleibt für die Historie).
 /// </summary>
-public sealed class JobJanitor(IServiceScopeFactory scopes, AIOPatcherOptions options, ILogger<JobJanitor> logger) : BackgroundService
+public sealed class JobJanitor(IServiceScopeFactory scopes, AIOPatcherOptions options, ILogger<JobJanitor> logger, ScanSchedule? schedule = null) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan StaleAfter = TimeSpan.FromHours(6);
@@ -32,12 +33,59 @@ public sealed class JobJanitor(IServiceScopeFactory scopes, AIOPatcherOptions op
         while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 
+    /// <summary>
+    /// Geplante Jobs abbrechen, die der Host in der eingestellten Frist nicht abgeholt hat (Host aus, Agent nicht erreichbar).
+    /// Sonst stapeln sich für selten laufende Hosts Jobs, die beim nächsten Start alle nacheinander kämen. Jobs mit
+    /// Wartungsfenster bleiben außen vor: um die kümmert sich <see cref="AutoPatchScheduler"/> am Fensterende.
+    /// </summary>
+    /// <param name="expiry">Eingestellte Frist; null = Jobs verfallen nicht.</param>
+    /// <returns>Anzahl der abgebrochenen Jobs.</returns>
+    public static async Task<int> ExpireQueuedAsync(AppDbContext db, TimeSpan? expiry, DateTime now, CancellationToken ct)
+    {
+        if (expiry is not { } after)
+        {
+            return 0;
+        }
+
+        var queuedBefore = now - after;
+        var expired = await db.Jobs
+            .AsNoTracking()
+            .Where(j => j.Status == JobStatus.Queued && j.NotAfter == null && j.CreatedAt < queuedBefore)
+            .Select(j => new { j.Id, j.HostId, HostName = j.Host!.Name, j.Host.SiteId, j.Type })
+            .ToListAsync(ct);
+        var count = 0;
+        foreach (var job in expired)
+        {
+            // Hat der Agent den Job im letzten Moment noch abgeholt, läuft er zu Ende (sonst ginge sein Ergebnis verloren).
+            if (!await JobPlanner.TryWithdrawAsync(db, job.Id, ExpiredSummary(after), now, ct))
+            {
+                continue;
+            }
+
+            count++;
+            db.AuditEntries.Add(new AuditEntry
+            {
+                Actor = "janitor", Action = "job.expired",
+                Details = $"{job.HostName}: {job.Type} job was not picked up within {after.TotalHours:0} h.",
+                SiteId = job.SiteId, HostId = job.HostId,
+            });
+        }
+
+        await db.SaveChangesAsync(ct);
+        return count;
+    }
+
+    private static string ExpiredSummary(TimeSpan after) => L.T(
+        $"Abgelaufen: Der Host hat den Job in {after.TotalHours:0} Stunden nicht abgeholt. Bitte neu starten, wenn der Host wieder läuft.",
+        $"Expired: the host did not pick up the job within {after.TotalHours:0} hours. Start it again once the host is up.");
+
     public async Task RunOnceAsync(CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var now = DateTime.UtcNow;
         var staleBefore = now - StaleAfter;
+        var expired = await ExpireQueuedAsync(db, schedule?.JobExpiry, now, ct);
 
         var stale = await db.Jobs
             .Where(j => j.Status == JobStatus.Running && j.StartedAt < staleBefore)
@@ -90,10 +138,10 @@ public sealed class JobJanitor(IServiceScopeFactory scopes, AIOPatcherOptions op
         // Pakete für Monitoring-Clients: nach 30 Tagen ohne Neuladen weg (werden bei Bedarf neu geholt)
         scope.ServiceProvider.GetService<Monitoring.MonitoringPackages>()?.CleanUp(now - TimeSpan.FromDays(30));
 
-        if (stale.Count > 0 || deleted > 0 || samples > 0 || tasks > 0)
+        if (stale.Count > 0 || expired > 0 || deleted > 0 || samples > 0 || tasks > 0)
         {
-            logger.LogInformation("Cleaned up: {Stale} stale jobs, {Lines} old log lines, {Samples} metric samples, {Tasks} agent tasks",
-                stale.Count, deleted, samples, tasks);
+            logger.LogInformation("Cleaned up: {Stale} stale jobs, {Expired} expired jobs, {Lines} old log lines, {Samples} metric samples, {Tasks} agent tasks",
+                stale.Count, expired, deleted, samples, tasks);
         }
     }
 }

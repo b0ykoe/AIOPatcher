@@ -17,6 +17,9 @@ public sealed class ScanSchedule
     /// <summary>Wählbare Abstände für Agent-Update-Angebote in Minuten.</summary>
     public static readonly int[] AllowedAgentMinutes = [15, 60, 120, 180, 360, 720, 1440];
 
+    /// <summary>Wählbare Fristen für geplante Jobs in Stunden; 0 = nie abbrechen.</summary>
+    public static readonly int[] AllowedJobExpiryHours = [0, 6, 12, 24, 48, 72, 168];
+
     private volatile ScanSettingsRecord _current = new();
     private volatile IReadOnlyDictionary<string, int> _timings = new Dictionary<string, int>();
 
@@ -48,7 +51,12 @@ public sealed class ScanSchedule
     /// <summary>Release-Kanal des Distro-Upgrade-Checks ("stable" oder "prerelease").</summary>
     public string ReleaseChannel => AIOPatcher.Contracts.ReleaseChannels.Normalize(_current.ReleaseChannel);
 
+    /// <summary>Frist für geplante Jobs ohne Wartungsfenster; null = sie verfallen nicht.</summary>
+    public TimeSpan? JobExpiry => _current.JobExpiryHours > 0 ? TimeSpan.FromHours(_current.JobExpiryHours) : null;
+
     public static bool IsAllowedAgentMinutes(int minutes) => AllowedAgentMinutes.Contains(minutes);
+
+    public static bool IsAllowedJobExpiryHours(int hours) => AllowedJobExpiryHours.Contains(hours);
 
     /// <summary>null (= Standard) oder einer der wählbaren Werte.</summary>
     public static bool IsAllowed(int? hours) => hours is null || AllowedHours.Contains(hours.Value);

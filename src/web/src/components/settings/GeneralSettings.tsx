@@ -7,7 +7,7 @@ import { api, formatRelative, type ServerInfo } from "../../api";
 import { useCan } from "../../App";
 import { MirrorStatusLine } from "../../pages/CveLookupPage";
 import { openSetupWizard } from "../SetupWizard";
-import { ScanSettingsCard, TimingsCard } from "../ScanIntervals";
+import { JobExpiryCard, ScanSettingsCard, TimingsCard } from "../ScanIntervals";
 import { CardTitle } from "../ui";
 import { checkForUpdate, ServerUpdateButton, ServerUpdateManual, ServerUpdateRunning } from "../UpdateBanner";
 
@@ -70,6 +70,8 @@ export function GeneralSettings() {
       </Card>
 
       <ScanSettingsCard className="card-tall" />
+
+      <JobExpiryCard />
 
       <Card>
         <CardTitle>{t("settings.generalCve")}</CardTitle>

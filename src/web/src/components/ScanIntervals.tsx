@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Card, Select, SimpleGrid, Stack, Text } from "@mantine/core";
-import { IconClockHour4, IconRadar } from "@tabler/icons-react";
+import { IconClockHour4, IconClockPause, IconRadar } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, formatDateTime, formatRelative, type HostDetail, type ReleaseChannel, type ScanSettings, type TimingSetting } from "../api";
 import { useCan } from "../App";
@@ -69,6 +69,47 @@ export function ScanSettingsCard({ className }: { className?: string }) {
         <Select label={t("scan.releaseChannel")} description={t("scan.releaseChannelHint")} allowDeselect={false} disabled={!settings || !can.admin}
           data={(["stable", "prerelease"] as const).map((c) => ({ value: c, label: t(`scan.releaseChannel_${c}`) }))}
           value={settings?.releaseChannel ?? null} onChange={(v) => v && void saveChannel(v as ReleaseChannel)} />
+        {!can.admin && <Text size="xs" c="dimmed">{t("scan.adminOnly")}</Text>}
+      </Stack>
+    </Card>
+  );
+}
+
+/**
+ * Einstellungen → Allgemein: geplante Jobs abbrechen, die kein Host abholt. Betrifft nur Jobs ohne Wartungsfenster;
+ * geplante Läufe verfallen ohnehin am Ende ihres Fensters.
+ */
+export function JobExpiryCard({ className }: { className?: string }) {
+  const { t } = useTranslation();
+  const can = useCan();
+  const [settings, setSettings] = useScanSettings();
+
+  const save = async (hours: number) => {
+    if (!settings) return;
+    try {
+      setSettings(await api.put<ScanSettings>("/api/settings/scan", {
+        updateScanHours: settings.updateScanHours,
+        imageCheckHours: settings.imageCheckHours,
+        agentUpdateMinutes: settings.agentUpdateMinutes,
+        jobExpiryHours: hours,
+      }));
+      notifySuccess(t("jobExpiry.saved"));
+    } catch (e) {
+      notifyError(e);
+    }
+  };
+
+  return (
+    <Card className={className}>
+      <CardTitle icon={<IconClockPause size={18} />}>{t("jobExpiry.title")}</CardTitle>
+      <Stack gap="sm">
+        <Text size="sm" c="dimmed">{t("jobExpiry.intro")}</Text>
+        <Select label={t("jobExpiry.label")} description={t("jobExpiry.hint")} allowDeselect={false} disabled={!settings || !can.admin}
+          data={(settings?.allowedJobExpiryHours ?? [0, 6, 12, 24, 48, 72, 168]).map((h) => ({
+            value: String(h),
+            label: h === 0 ? t("jobExpiry.never") : h < 48 ? t("jobExpiry.afterHours", { count: h }) : t("jobExpiry.afterDays", { count: h / 24 }),
+          }))}
+          value={settings ? String(settings.jobExpiryHours) : null} onChange={(v) => v && void save(Number(v))} />
         {!can.admin && <Text size="xs" c="dimmed">{t("scan.adminOnly")}</Text>}
       </Stack>
     </Card>
