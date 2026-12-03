@@ -25,7 +25,8 @@ public static class JobEndpoints
         DateTime? FinishedAt,
         string? Summary,
         bool RebootPerformed,
-        DateTime? NotAfter);
+        DateTime? NotAfter,
+        bool RemoveOldKernels = false);
 
     public sealed record JobLogLineDto(long Id, DateTime Timestamp, string Text);
 
@@ -46,7 +47,7 @@ public static class JobEndpoints
     private static IQueryable<JobDto> Project(IQueryable<PatchJob> jobs) =>
         jobs.Select(j => new JobDto(
             j.Id, j.HostId, j.Host!.Name, j.Host.Site!.Name, j.Type, j.Scope, j.AllowReboot, j.Status,
-            j.RequestedBy, j.CreatedAt, j.StartedAt, j.FinishedAt, j.Summary, j.RebootPerformed, j.NotAfter));
+            j.RequestedBy, j.CreatedAt, j.StartedAt, j.FinishedAt, j.Summary, j.RebootPerformed, j.NotAfter, j.RemoveOldKernels));
 
     private static IResult? CheckFeature(JobType type, FeatureFlags features) => type switch
     {

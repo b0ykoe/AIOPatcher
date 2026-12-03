@@ -677,6 +677,8 @@ export interface Job {
   summary: string | null;
   rebootPerformed: boolean;
   notAfter: string | null;
+  /** Nur apt: nach den Updates alte Kernel entfernen (fuer "erneut ausfuehren"). */
+  removeOldKernels: boolean;
 }
 
 export interface JobLogLine {

@@ -20,6 +20,9 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **"Run again" on a job:** after a job that failed you had to go back to the host and start the same thing by hand.
+  A finished scan, patch or reboot job now has a button that queues it again with the same settings — the old job
+  stays in the history.
 - **Failed jobs are on the start page:** a job that failed only showed up in a notification and in the job list —
   if you missed the message, nothing on the dashboard mentioned it again. "Needs attention" now counts the jobs that
   failed in the last 7 days and takes you straight to the one job, or to the job list filtered to errors. Jobs that

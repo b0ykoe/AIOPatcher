@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { Alert, Button, Card, Loader, SimpleGrid, Stack, Text } from "@mantine/core";
-import { IconClockPause, IconInfoCircle, IconX } from "@tabler/icons-react";
+import { IconClockPause, IconInfoCircle, IconRefresh, IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, describeJob, describeRequester, formatDateTime, isActiveJob, type Job, type JobDetail, type JobLogLine } from "../api";
 import { useCan } from "../App";
+import { useFeatures } from "../features";
 import { Console } from "../components/Console";
-import { confirmAction, DetailHeader, errorText, JobStatusBadge, notifySuccess } from "../components/ui";
+import { confirmAction, DetailHeader, errorText, JobStatusBadge, notifyError, notifySuccess } from "../components/ui";
 import { JobUpdatesCard } from "../components/UpdateSummary";
 
 export function JobPage() {
   const { t } = useTranslation();
   const can = useCan();
+  const { isOn } = useFeatures();
+  const navigate = useNavigate();
   const { id } = useParams();
   const [job, setJob] = useState<Job | null>(null);
   const [lines, setLines] = useState<JobLogLine[]>([]);
@@ -64,6 +67,31 @@ export function JobPage() {
 
   const auto = job.requestedBy === "scheduler";
 
+  // Noch einmal mit denselben Einstellungen: nach einem Fehlschlag der häufigste nächste Schritt.
+  const repeatable = job.type === "Patch" || job.type === "Reboot" || job.type === "Scan";
+  const featureOn = job.type === "Patch" ? isOn("PatchJobs") : job.type === "Reboot" ? isOn("Reboots") : true;
+  const canRetry = can.operate && repeatable && featureOn && !isActiveJob(job.status);
+  const retry = () =>
+    confirmAction({
+      title: t("jobPage.retryTitle", { job: describeJob(job) }),
+      message: t("jobPage.retryText", { host: job.hostName }),
+      confirmLabel: t("jobPage.retry"),
+      onConfirm: async () => {
+        try {
+          const next = await api.post<Job>(`/api/hosts/${job.hostId}/jobs`, {
+            type: job.type,
+            scope: job.scope,
+            allowReboot: job.allowReboot,
+            removeOldKernels: job.removeOldKernels,
+          });
+          notifySuccess(t("hostDetail.jobQueued"), t("hostDetail.jobQueuedText"));
+          navigate(`/jobs/${next.id}`);
+        } catch (e) {
+          notifyError(e, t("hostDetail.jobFailed"));
+        }
+      },
+    });
+
   return (
     <>
       <DetailHeader
@@ -71,11 +99,20 @@ export function JobPage() {
         title={describeJob(job)}
         status={<JobStatusBadge status={job.status} />}
         subtitle={`${job.hostName} · ${job.siteName}`}
-        actions={job.status === "Queued" && can.operate && (
-          <Button variant="light" color="red" leftSection={<IconX size={16} />} onClick={cancel}>
-            {t("common.cancel")}
-          </Button>
-        )}
+        actions={
+          <>
+            {canRetry && (
+              <Button variant="light" leftSection={<IconRefresh size={16} />} onClick={retry}>
+                {t("jobPage.retry")}
+              </Button>
+            )}
+            {job.status === "Queued" && can.operate && (
+              <Button variant="light" color="red" leftSection={<IconX size={16} />} onClick={cancel}>
+                {t("common.cancel")}
+              </Button>
+            )}
+          </>
+        }
       />
 
       <Stack gap="md">

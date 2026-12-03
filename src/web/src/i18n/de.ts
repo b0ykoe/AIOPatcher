@@ -392,6 +392,9 @@ const de = {
     limitReached: "Die letzten {{count}} Jobs werden gezeigt. Ältere bleiben in der Datenbank.",
   },
   jobPage: {
+    retry: "Erneut ausführen",
+    retryTitle: "{{job}} noch einmal ausführen?",
+    retryText: "Ein neuer Job mit denselben Einstellungen für {{host}}. Der alte bleibt als Verlauf stehen.",
     cancelTitle: "Geplanten Job abbrechen?",
     cancelText: "Der Job wird nicht mehr an den Agent vergeben.",
     cancelConfirm: "Job abbrechen",

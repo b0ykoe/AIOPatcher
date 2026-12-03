@@ -393,6 +393,9 @@ const en: Translation = {
     limitReached: "The last {{count}} jobs are shown. Older ones stay in the database.",
   },
   jobPage: {
+    retry: "Run again",
+    retryTitle: "Run {{job}} again?",
+    retryText: "A new job with the same settings for {{host}}. The old one stays in the history.",
     cancelTitle: "Cancel queued job?",
     cancelText: "The job will no longer be handed to the agent.",
     cancelConfirm: "Cancel job",
