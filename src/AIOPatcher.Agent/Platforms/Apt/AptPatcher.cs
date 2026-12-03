@@ -30,7 +30,7 @@ public sealed partial class AptPatcher : IPatchPlatform
     public async Task<PatchOutcome> PatchAsync(PatchScope scope, IReadOnlyList<string> holds, PatchOptions options, Action<string> log, CancellationToken ct)
     {
         var fixBrokenSources = options.FixBrokenSources;
-        var (updateExit, check) = await UpdateListsAsync(log, ct);
+        var (updateExit, check, updateProblems) = await UpdateListsAsync(log, ct);
         var note = "";
 
         // Dauerhaft kaputte Fremdquellen (z. B. eingestelltes Repo) deaktivieren und die Listen neu laden
@@ -61,13 +61,13 @@ public sealed partial class AptPatcher : IPatchPlatform
             if (disabled.Count > 0)
             {
                 note = $" Disabled broken package source(s): {string.Join(", ", disabled)} (backup in {AptSources.BackupDirectory}).";
-                (updateExit, check) = await UpdateListsAsync(log, ct);
+                (updateExit, check, updateProblems) = await UpdateListsAsync(log, ct);
             }
         }
 
         if (!check.CanContinue)
         {
-            return new PatchOutcome(false, $"apt-get update failed (exit {updateExit}).{note}");
+            return new PatchOutcome(false, $"apt-get update failed (exit {updateExit}).{updateProblems}{note}");
         }
 
         // Übrige kaputte Quellen: trotzdem patchen (die anderen Quellen sind aktuell), aber deutlich melden
@@ -114,6 +114,7 @@ public sealed partial class AptPatcher : IPatchPlatform
 
         log($"$ apt-get {string.Join(' ', args)}");
         string? summary = null;
+        var problems = new List<string>();
         var exit = await RunPrivilegedAsync("apt-get", args, UpgradeTimeout, line =>
         {
             log(line);
@@ -121,11 +122,17 @@ public sealed partial class AptPatcher : IPatchPlatform
             {
                 summary = line.TrimEnd('.');
             }
+            else if (AptUpdateCheck.IsProblem(line))
+            {
+                problems.Add(line);
+            }
         }, ct);
 
         if (exit != 0)
         {
-            return new PatchOutcome(false, $"apt-get exited with code {exit}. See the log for details.");
+            // Der Grund gehört in die Zusammenfassung: sie steht im Dashboard und in der Benachrichtigung.
+            var why = AptUpdateCheck.ProblemSummary(problems);
+            return new PatchOutcome(false, $"apt-get exited with code {exit}.{(why.Length == 0 ? " See the log for details." : why)}");
         }
 
         // Erst nach den Updates: dann steht der neue Kernel schon installiert da und bleibt als "neuester" erhalten.
@@ -200,7 +207,7 @@ public sealed partial class AptPatcher : IPatchPlatform
     private static string? ReadRunningKernel() =>
         File.Exists("/proc/sys/kernel/osrelease") ? File.ReadLines("/proc/sys/kernel/osrelease").FirstOrDefault()?.Trim() : null;
 
-    private static async Task<(int Exit, AptUpdateCheck.Result Check)> UpdateListsAsync(Action<string> log, CancellationToken ct)
+    private static async Task<(int Exit, AptUpdateCheck.Result Check, string Problems)> UpdateListsAsync(Action<string> log, CancellationToken ct)
     {
         log("$ apt-get update");
         var lines = new List<string>();
@@ -209,7 +216,7 @@ public sealed partial class AptPatcher : IPatchPlatform
             log(line);
             lines.Add(line);
         }, ct);
-        return (exit, AptUpdateCheck.Analyze(exit, lines));
+        return (exit, AptUpdateCheck.Analyze(exit, lines), AptUpdateCheck.ProblemSummary(lines));
     }
 
     public async Task<bool> RequestRebootAsync(Action<string> log, CancellationToken ct)

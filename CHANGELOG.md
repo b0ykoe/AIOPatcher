@@ -19,6 +19,11 @@ Written for users, not as a list of commits.
   common download, service and disk-space errors. The job's result line — and with it the notification — now names
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
+### Improved
+- **A failed Linux patch job names the reason:** the result was always "apt-get exited with code 100. See the log for
+  details." — so every failure meant opening the log. The decisive lines of apt and dpkg (the broken package, the
+  unreachable source, no space left) are now part of the result, and therefore of the notification as well.
+
 ### Fixed
 - **An update Windows cannot download no longer passes as a success:** if Windows Update failed to download one of
   the updates, the agent skipped it with one line in the log and the job could still end as "succeeded". Such an

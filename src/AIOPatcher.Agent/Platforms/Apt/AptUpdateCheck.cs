@@ -32,6 +32,28 @@ public static partial class AptUpdateCheck
     [GeneratedRegex(@"^(Hit|Get):\d+\s")]
     private static partial Regex OkLine();
 
+    // Zeilen, die den Grund eines Fehlschlags nennen (apt und dpkg).
+    [GeneratedRegex(@"^(E: |dpkg: error|dpkg: dependency problems|Errors were encountered while processing)")]
+    private static partial Regex ProblemLine();
+
+    /// <summary>Nennt diese Zeile einen Fehler? (Beim Mitlesen der Ausgabe, damit nur solche Zeilen gesammelt werden.)</summary>
+    public static bool IsProblem(string line) => ProblemLine().IsMatch(line.Trim());
+
+    /// <summary>
+    /// Die aussagekräftigsten Fehlerzeilen für die Zusammenfassung des Jobs: ohne sie steht im Dashboard und in der
+    /// Benachrichtigung nur „siehe Log“. „E: Sub-process …“ nennt nie die Ursache und kommt deshalb zuletzt.
+    /// </summary>
+    public static string ProblemSummary(IEnumerable<string> lines)
+    {
+        var found = lines.Select(l => l.Trim()).Where(l => ProblemLine().IsMatch(l)).Distinct(StringComparer.Ordinal).ToList();
+        var ranked = found.Where(l => !l.StartsWith("E: Sub-process", StringComparison.Ordinal))
+            .Concat(found.Where(l => l.StartsWith("E: Sub-process", StringComparison.Ordinal)))
+            .Take(2)
+            .Select(l => l.Length > 200 ? $"{l[..200]}…" : l)
+            .ToList();
+        return ranked.Count == 0 ? "" : " " + string.Join(" ", ranked);
+    }
+
     [GeneratedRegex(@"\s*\[IP: [^\]]*\]")]
     private static partial Regex IpSuffix();
 

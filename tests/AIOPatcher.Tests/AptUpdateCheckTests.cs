@@ -244,4 +244,30 @@ public sealed class AptUpdateCheckTests : IDisposable
         Assert.Null(AptSources.Disable(outside, Sources, Backup));
         Assert.True(File.Exists(outside));
     }
+
+    [Fact]
+    public void ProblemSummary_NamesTheDecisiveLine_NotTheSubProcessNoise()
+    {
+        var output = Lines("""
+            Setting up libc6:amd64 (2.36-9+deb12u10) ...
+            dpkg: error processing package nginx (--configure):
+             installed nginx package post-installation script subprocess returned error exit status 1
+            Errors were encountered while processing:
+             nginx
+            E: Sub-process /usr/bin/dpkg returned an error code (1)
+            """);
+
+        var summary = AptUpdateCheck.ProblemSummary(output);
+
+        Assert.StartsWith(" dpkg: error processing package nginx (--configure):", summary);
+        Assert.Contains("Errors were encountered while processing:", summary);
+        Assert.DoesNotContain("Sub-process", summary); // nur die ersten zwei Zeilen, und die Ursache zuerst
+    }
+
+    [Fact]
+    public void ProblemSummary_FallsBackToTheSubProcessLine_AndIsEmptyWithoutErrors()
+    {
+        Assert.Contains("E: Sub-process", AptUpdateCheck.ProblemSummary(["E: Sub-process /usr/bin/dpkg returned an error code (1)"]));
+        Assert.Equal("", AptUpdateCheck.ProblemSummary(["Reading package lists...", "0 upgraded, 0 newly installed, 0 to remove"]));
+    }
 }
