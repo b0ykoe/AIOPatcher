@@ -501,6 +501,12 @@ const en: Translation = {
     caFingerprint: "CA fingerprint",
     another: "Create another token",
     done: "Done",
+    waiting: "Waiting for the host to report in …",
+    waitingHint: "Run the command on the host as root or administrator. This window notices it by itself.",
+    arrived: "{{name}} has reported in.",
+    arrivedPending: "{{name}} has registered and is now sending its data.",
+    openHost: "Open host",
+    tokenExpired: "The token has expired without being used. Create a new command.",
     command: "Install command",
   },
   autoPatch: {

@@ -628,6 +628,15 @@ export interface EnrollmentTokenCreated {
   agentSha256: string | null;
 }
 
+/** Hat sich mit diesem Token schon ein Host gemeldet? ("Host hinzufügen" sieht in Ruhe nach.) */
+export interface EnrollmentState {
+  hostId: string | null;
+  hostName: string | null;
+  /** Der Agent hat sich nach der Anmeldung auch gemeldet. */
+  reported: boolean;
+  expired: boolean;
+}
+
 export interface EnrollmentToken {
   id: string;
   siteId: string;

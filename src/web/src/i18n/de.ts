@@ -500,6 +500,12 @@ const de = {
     caFingerprint: "CA-Fingerprint",
     another: "Weiteren Token erzeugen",
     done: "Fertig",
+    waiting: "Warte auf den ersten Kontakt des Hosts …",
+    waitingHint: "Den Befehl auf dem Host als root bzw. Administrator ausführen. Dieses Fenster merkt es von selbst.",
+    arrived: "{{name}} hat sich gemeldet.",
+    arrivedPending: "{{name}} ist angemeldet und schickt gerade seine Daten.",
+    openHost: "Host öffnen",
+    tokenExpired: "Der Token ist abgelaufen, ohne benutzt zu werden. Neuen Befehl erzeugen.",
     command: "Installationsbefehl",
   },
   autoPatch: {

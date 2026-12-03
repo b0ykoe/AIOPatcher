@@ -20,6 +20,10 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **"Add host" waits with you:** after copying the install command you had to close the window and look at the host
+  list to see whether anything happened. The window now says "Waiting for the host to report in …" and turns into
+  "web01 has reported in." with a button straight to the host, as soon as the agent registers. If the token expires
+  unused, it says so.
 - **A failed Linux patch job names the reason:** the result was always "apt-get exited with code 100. See the log for
   details." — so every failure meant opening the log. The decisive lines of apt and dpkg (the broken package, the
   unreachable source, no space left) are now part of the result, and therefore of the notification as well.

@@ -203,6 +203,10 @@ public static class HostEndpoints
 
     public sealed record EnrollmentTokenDto(Guid Id, Guid SiteId, string? Label, DateTime CreatedAt, DateTime ExpiresAt);
 
+    /// <summary>Stand einer Anmeldung: Hat sich mit diesem Token schon ein Host gemeldet? (Für „Host hinzufügen“.)</summary>
+    /// <param name="Reported">Der Agent hat sich nach der Anmeldung auch gemeldet (Systemdaten da).</param>
+    public sealed record EnrollmentStateDto(Guid? HostId, string? HostName, bool Reported, bool Expired);
+
     public static void MapHostEndpoints(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup("/api").RequireAuthorization();
@@ -253,6 +257,7 @@ public static class HostEndpoints
         op.MapDelete("/hosts/{id:guid}", DeleteHost).RequireAuthorization(UserAccounts.AdminPolicy);
 
         api.MapGet("/enrollment-tokens", GetEnrollmentTokens);
+        api.MapGet("/enrollment-tokens/{id:guid}/state", EnrollmentState);
         op.MapPost("/enrollment-tokens", CreateEnrollmentToken);
         op.MapDelete("/enrollment-tokens/{id:guid}", DeleteEnrollmentToken);
     }
@@ -1205,6 +1210,23 @@ public static class HostEndpoints
         return Results.Ok(await query.OrderByDescending(t => t.CreatedAt)
             .Select(t => new EnrollmentTokenDto(t.Id, t.SiteId, t.Label, t.CreatedAt, t.ExpiresAt))
             .ToListAsync(ct));
+    }
+
+    /// <summary>„Host hinzufügen“ fragt das in Ruhe ab, solange das Fenster offen ist: hat der Host den Befehl ausgeführt?</summary>
+    private static async Task<IResult> EnrollmentState(Guid id, AppDbContext db, CancellationToken ct)
+    {
+        var token = await db.EnrollmentTokens.AsNoTracking().SingleOrDefaultAsync(t => t.Id == id, ct);
+        if (token is null)
+        {
+            return Results.NotFound();
+        }
+
+        var host = token.UsedByHostId is { } hostId
+            ? await db.Hosts.AsNoTracking().Where(h => h.Id == hostId)
+                .Select(h => new { h.Id, h.Name, h.LastSeenAt })
+                .SingleOrDefaultAsync(ct)
+            : null;
+        return Results.Ok(new EnrollmentStateDto(host?.Id, host?.Name, host?.LastSeenAt is not null, token.UsedAt is null && token.ExpiresAt <= DateTime.UtcNow));
     }
 
     private static async Task<IResult> CreateEnrollmentToken(

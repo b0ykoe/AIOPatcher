@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Alert, Anchor, Button, Code, Collapse, CopyButton, Group, Modal, Select, SimpleGrid, Stack, Switch, Tabs, Text, TextInput, Tooltip, ActionIcon } from "@mantine/core";
+import { Link } from "react-router";
+import { Alert, Anchor, Button, Code, Collapse, CopyButton, Group, Loader, Modal, Select, SimpleGrid, Stack, Switch, Tabs, Text, TextInput, Tooltip, ActionIcon } from "@mantine/core";
 import { IconBrandUbuntu, IconBrandWindows, IconCheck, IconChevronDown, IconChevronUp, IconCopy, IconInfoCircle, IconKey, IconWorld } from "@tabler/icons-react";
-import { api, formatDateTime, type EnrollmentTokenCreated, type Site } from "../api";
+import { api, formatDateTime, type EnrollmentState, type EnrollmentTokenCreated, type Site } from "../api";
 import { useTranslation } from "react-i18next";
 import { notifyError } from "./ui";
 import { useFeatures } from "../features";
@@ -132,11 +133,37 @@ export function AddHostModal({ opened, onClose }: { opened: boolean; onClose: ()
   const { list: features } = useFeatures();
   const [allow, setAllow] = useState<Allow>(DEFAULT_ALLOW);
   const [more, setMore] = useState(false);
+  const [enrollment, setEnrollment] = useState<EnrollmentState | null>(null);
   const set = <K extends keyof Allow>(key: K, value: Allow[K]) => setAllow((a) => ({ ...a, [key]: value }));
+
+  // Solange der Befehl auf dem Bildschirm steht: nachsehen, ob der Host ihn ausgeführt hat.
+  useEffect(() => {
+    if (!created) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      try {
+        const state = await api.get<EnrollmentState>(`/api/enrollment-tokens/${created.id}/state`);
+        if (cancelled) return;
+        setEnrollment(state);
+        if (state.reported) return; // angemeldet und am Reden: mehr gibt es hier nicht zu sehen
+      } catch {
+        // Server kurz weg: einfach weiter versuchen
+      }
+
+      if (!cancelled) timer = setTimeout(look, 3000);
+    };
+    timer = setTimeout(look, 3000);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [created]);
 
   useEffect(() => {
     if (!opened) return;
     setCreated(null);
+    setEnrollment(null);
     setLabel("");
     setMore(false);
     // Was im Dashboard eingeschaltet ist, gibt der Befehl dem Host gleich frei
@@ -185,9 +212,26 @@ export function AddHostModal({ opened, onClose }: { opened: boolean; onClose: ()
         </Stack>
       ) : (
         <Stack gap="md">
-          <Alert color="blue" icon={<IconInfoCircle size={18} />}>
-            {t("addHost.tokenInfo", { date: formatDateTime(created.expiresAt) })}
-          </Alert>
+          {enrollment?.hostId ? (
+            <Alert color="teal" icon={<IconCheck size={18} />}>
+              <Group justify="space-between" gap="xs" wrap="nowrap">
+                <Text size="sm" fw={600}>
+                  {t(enrollment.reported ? "addHost.arrived" : "addHost.arrivedPending", { name: enrollment.hostName })}
+                </Text>
+                <Button size="compact-sm" variant="light" color="teal" component={Link} to={`/hosts/${enrollment.hostId}`} onClick={onClose}>
+                  {t("addHost.openHost")}
+                </Button>
+              </Group>
+            </Alert>
+          ) : enrollment?.expired ? (
+            <Alert color="yellow" icon={<IconInfoCircle size={18} />}>{t("addHost.tokenExpired")}</Alert>
+          ) : (
+            <Alert color="blue" icon={<Loader size="xs" />}>
+              <Text size="sm" fw={600}>{t("addHost.waiting")}</Text>
+              <Text size="xs" c="dimmed">{t("addHost.waitingHint")}</Text>
+              <Text size="xs" c="dimmed" mt={4}>{t("addHost.tokenInfo", { date: formatDateTime(created.expiresAt) })}</Text>
+            </Alert>
+          )}
           {missing.length > 0 && (
             <Alert color="red">
               {t("addHost.missingBuilds", { list: missing.join(", ") })}
