@@ -165,7 +165,9 @@ export function SiteScopeProvider({ children }: { children: ReactNode }) {
   );
 
   // Je Auswahl ein eigenes Kennzeichen; Antworten, die unter einem älteren angefragt wurden, verfallen (siehe fresh).
-  const epoch = useMemo(() => ({ remoteId, siteId, mirror }), [remoteId, siteId, mirror]);
+  // Aus den Werten zusammengesetzt, nicht als Objekt: ein Render, den React wiederholt oder verwirft, erzeugt sonst ein
+  // neues Objekt, und die Seiten würden ihre eigenen Antworten für immer verwerfen – bis man die Seite neu lädt.
+  const epoch = `${remoteId ?? ""}|${siteId ?? ""}|${mirror ? "m" : ""}`;
   const latest = useRef(epoch);
   latest.current = epoch; // wie setMirrorBase vor dem Rendern der Seiten, damit ihre neuen Abfragen schon gelten
   const fresh = useCallback(

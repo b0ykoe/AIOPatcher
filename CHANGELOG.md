@@ -16,6 +16,14 @@ Written for users, not as a list of commits.
   affected — they still expire at the end of their maintenance window.
 
 ### Fixed
+- **After an update the browser no longer shows the old interface:** the server sent no caching rules for the
+  interface, so the browser decided for itself how long to keep `index.html` — after an update to AIOPatcher you
+  kept the old interface (or a half-loaded page, because its files no longer exist) until you reloaded the page by
+  hand with Ctrl+F5. The interface is now always checked against the server, while the files that carry their
+  version in their name may stay in the browser cache for good. A normal reload is enough from now on.
+- **A page no longer stops updating until you reload it:** since 0.18.4 pages discard answers that belong to a site
+  you have since switched away from. In rare cases a page could end up treating its own answers as outdated and
+  then showed nothing new — hosts, jobs, stacks and the other site-filtered pages — until the page was reloaded.
 - **"Update now" on a Portainer stack shows the new image right away:** after a successful stack update you had to
   press "Refresh" yourself before the stack stopped being listed as outdated. The update now reads Portainer and
   asks the registry for the current digests before it reports the job as done, and it looks again a few seconds

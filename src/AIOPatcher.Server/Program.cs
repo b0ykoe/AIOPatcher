@@ -244,8 +244,11 @@ app.Use(async (ctx, next) =>
 });
 
 app.UseRequestLanguage();
+
+// Browser-Cache der Oberfläche: index.html immer gegenprüfen, Dateien mit Hash im Namen lange behalten (siehe WebUi).
+var staticFiles = WebUi.StaticFiles();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(staticFiles);
 // Routing erst nach PortIsolation: das Federation-Gate schreibt gespiegelte API-Anfragen vorher auf /api/... um.
 app.UseRouting();
 app.UseRateLimiter();
@@ -294,7 +297,7 @@ app.MapAgentDownloadEndpoints();
 
 app.MapFallback("/api/{**path}", () => Results.NotFound());
 app.MapFallback("/federation/{**path}", () => Results.NotFound());
-app.MapFallbackToFile("index.html");
+app.MapFallbackToFile("index.html", staticFiles); // auch die Oberflächen-Pfade (/hosts, /settings …) immer gegenprüfen
 
 app.Logger.LogInformation("Dashboard: https://{Host}:{DashboardPort}  |  Agent-API: https://{Host}:{AgentPort}  |  Proxy-Port (HTTP): {ProxyPort}",
     options.PublicHostname, options.DashboardPort, options.PublicHostname, options.AgentPort, options.AgentProxyPort > 0 ? options.AgentProxyPort.ToString(System.Globalization.CultureInfo.InvariantCulture) : "off");
