@@ -31,6 +31,11 @@ public sealed partial class CveLookupService(
 
     public sealed record AffectedHost(Guid HostId, string HostName, string? Fix, string? Package, bool Acknowledged = false);
 
+    /// <summary>Ein Container, dessen Image diese Luecke hat (der Host selbst kann sauber sein).</summary>
+    /// <param name="Package">Betroffenes Paket im Image, mit Version.</param>
+    /// <param name="Update">In der Registry liegt ein neueres Image: Aktualisieren hilft sofort.</param>
+    public sealed record AffectedContainer(Guid HostId, string HostName, string Name, string Image, string? Package, bool Update, bool Acknowledged = false);
+
     public sealed record CveDetails(
         string Id,
         bool Found,
@@ -50,6 +55,7 @@ public sealed partial class CveLookupService(
         double? EpssPercentile,
         IReadOnlyList<SystemFix> Fixes,
         IReadOnlyList<AffectedHost> Hosts,
+        IReadOnlyList<AffectedContainer> Containers,
         bool ExternalDisabled,
         IReadOnlyList<string> Unavailable,
         DateTime? MirrorSyncedAt);
@@ -139,7 +145,8 @@ public sealed partial class CveLookupService(
         }
 
         var hosts = await AffectedHostsAsync(id, db, ct);
-        var found = nvd is not null || fixes.Count > 0 || osvSummary is not null || info is not null || hosts.Count > 0;
+        var containers = await AffectedContainersAsync(id, db, ct);
+        var found = nvd is not null || fixes.Count > 0 || osvSummary is not null || info is not null || hosts.Count > 0 || containers.Count > 0;
 
         return new CveDetails(
             id,
@@ -160,6 +167,7 @@ public sealed partial class CveLookupService(
             epss?.Percentile,
             fixes,
             hosts,
+            containers,
             !external,
             unavailable,
             fromMirror ? mirror!.GetStatus().SyncedAt : null);
@@ -246,6 +254,42 @@ public sealed partial class CveLookupService(
             .Select(h => h with { Acknowledged = acks.Any(a => a.Covers(h.HostId, now)) })
             .DistinctBy(h => (h.HostId, h.Fix, h.Package))
             .OrderBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Eigene Container, deren Image diese CVE hat. Wichtig neben den Hosts: Ein Image bringt seine eigenen Pakete
+    /// mit, der Host darunter kann längst gepatcht sein – „keiner deiner Hosts betroffen“ hieße sonst Entwarnung,
+    /// während die Lücke im laufenden Container steckt.
+    /// </summary>
+    public static async Task<List<AffectedContainer>> AffectedContainersAsync(string id, AppDbContext db, CancellationToken ct)
+    {
+        var rows = await db.ImageVulnerabilities
+            .Where(v => v.CveId == id)
+            .Join(db.Containers.Where(c => !c.Host!.IsRevoked), v => v.ImageId, c => c.ImageId,
+                (v, c) => new { c.HostId, HostName = c.Host!.Name, c.Name, c.Image, c.Reference, c.LocalDigest, v.Package, v.InstalledVersion })
+            .ToListAsync(ct);
+        if (rows.Count == 0)
+        {
+            return [];
+        }
+
+        var references = rows.Select(r => r.Reference).OfType<string>().Distinct().ToList();
+        var remote = await db.ImageChecks.Where(i => references.Contains(i.Reference) && i.RemoteDigest != null)
+            .ToDictionaryAsync(i => i.Reference, i => i.RemoteDigest!, ct);
+        var now = DateTime.UtcNow;
+        var acks = await db.VulnerabilityAcks.AsNoTracking().Where(a => a.CveId == id).ToListAsync(ct);
+
+        return rows
+            .Select(r => new AffectedContainer(r.HostId, r.HostName, r.Name, r.Image, $"{r.Package} {r.InstalledVersion}".Trim(),
+                r.Reference is { } reference && remote.TryGetValue(reference, out var digest) && r.LocalDigest is { } local && !local.Split(' ').Contains(digest))
+            {
+                Acknowledged = acks.Any(a => a.Covers(r.HostId, now)),
+            })
+            .DistinctBy(c => (c.HostId, c.Name, c.Package))
+            .OrderByDescending(c => c.Update)
+            .ThenBy(c => c.HostName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 

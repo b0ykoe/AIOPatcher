@@ -34,6 +34,12 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **Vulnerable containers are no longer invisible:** the CVE page looked at host packages only, so a KEV
+  vulnerability sitting in the image of a running container reported "None of your hosts is affected" — and on the
+  security page that CVE did not appear at all. Both now count containers as well: the CVE page lists every container
+  whose image carries the vulnerability, with its host and whether a newer image is already waiting in the registry,
+  and the security page has an "Affected" column covering hosts and containers. The search there matches container
+  names too.
 - **Container vulnerabilities: fewer false alarms, clearer names:** a Debian-based image listed hundreds of kernel
   CVEs, some of them from 2004. They came from `linux-libc-dev` — header files; a container never runs its own
   kernel, it uses the host's. Kernel source packages are now left out when an image is matched, and the list names

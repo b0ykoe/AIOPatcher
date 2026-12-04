@@ -4,6 +4,8 @@ using AIOPatcher.Contracts;
 using AIOPatcher.Server.Data;
 using AIOPatcher.Server.Options;
 using AIOPatcher.Server.Services.Notifications;
+using AIOPatcher.Server.Endpoints;
+using AIOPatcher.Server.Services;
 using AIOPatcher.Server.Services.Security;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -116,6 +118,49 @@ public sealed class CveRunTests : IDisposable
         Assert.True(info.IsKev);
         var update = await _db.PendingUpdates.SingleAsync();
         Assert.True(update.IsKev); // KEV-Treffer landet am Update
+    }
+
+    /// <summary>
+    /// Eine Luecke kann allein im Image eines laufenden Containers stecken. Dann darf weder die CVE-Seite noch die
+    /// Sicherheitsseite Entwarnung geben, nur weil der Host selbst sauber ist.
+    /// </summary>
+    [Fact]
+    public async Task ContainerImage_ShowsUpOnTheCvePage_EvenWhenNoHostPackageMatches()
+    {
+        L.Use("en");
+        var host = new ManagedHost
+        {
+            Site = new Site { Name = "Homelab" }, Name = "docker1", Hostname = "docker1", CertificateThumbprint = "a",
+            CertificateExpiresAt = DateTime.UtcNow.AddYears(2), OsFamily = OsFamily.Linux,
+        };
+        _db.Hosts.Add(host);
+        _db.Containers.Add(new ContainerInfo
+        {
+            Host = host, Name = "npm", Image = "jc21/nginx-proxy-manager:latest", Reference = "docker.io/jc21/nginx-proxy-manager:latest",
+            ImageId = "sha256:npm", LocalDigest = "sha256:old", State = "running",
+        });
+        _db.ImageChecks.Add(new ImageCheck { Reference = "docker.io/jc21/nginx-proxy-manager:latest", RemoteDigest = "sha256:new", CheckedAt = DateTime.UtcNow });
+        _db.ImageVulnerabilities.Add(new ImageVulnerability
+        {
+            ImageId = "sha256:npm", CveId = "CVE-2026-111497", Package = "nodejs", InstalledVersion = "26.13.1-1nodesource1", FoundAt = DateTime.UtcNow,
+        });
+        _db.CveInfos.Add(new CveInfo { Id = "CVE-2026-111497", IsKev = true, KevName = "Node.js", Epss = 1.0 });
+        await _db.SaveChangesAsync();
+
+        // CVE-Seite: der Container steht da, mit dem Hinweis, dass ein neueres Image bereitliegt
+        var containers = await CveLookupService.AffectedContainersAsync("CVE-2026-111497", _db, CancellationToken.None);
+        var npm = Assert.Single(containers);
+        Assert.Equal(("npm", "docker1", "nodejs 26.13.1-1nodesource1"), (npm.Name, npm.HostName, npm.Package));
+        Assert.True(npm.Update);
+
+        // Sicherheitsseite: die CVE taucht ueberhaupt auf, obwohl kein Host-Paket betroffen ist
+        var list = await VulnerabilityEndpoints.ListAsync(null, _db, new CveService(null!, new StubFactory(new StubHandler(Respond)), new AIOPatcherOptions(),
+            new Notifier(), NullLogger<CveService>.Instance), CancellationToken.None);
+        var row = Assert.Single(list, v => v.Cve == "CVE-2026-111497");
+        Assert.Empty(row.Hosts);
+        Assert.Equal("npm", Assert.Single(row.Containers).Name);
+        Assert.True(row.IsKev);
+        Assert.False(row.Acknowledged); // nichts akzeptiert: die Zeile bleibt rot
     }
 
     public void Dispose()

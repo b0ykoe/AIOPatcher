@@ -7,6 +7,18 @@ import { api, formatDateTime } from "../api";
 import { useCan } from "../App";
 import { CardTitle, notifyError, notifySuccess } from "./ui";
 
+/** Ein Container, dessen Image diese Luecke hat (der Host selbst kann sauber sein). */
+export interface VulnContainer {
+  hostId: string;
+  hostName: string;
+  name: string;
+  image: string;
+  package: string | null;
+  /** neueres Image liegt bereit */
+  update: boolean;
+  acknowledged?: boolean;
+}
+
 export interface VulnHost {
   hostId: string;
   hostName: string;
@@ -134,7 +146,13 @@ function CheckResult({ r }: { r: FixCheck }) {
 }
 
 /** "Deine Hosts" auf der CVE-Seite: betroffene Hosts, Prüfen-ob-behebbar, akzeptieren und Freigaben. */
-export function VulnHostsPanel({ cve, hosts, autoCheck, onChanged }: { cve: string; hosts: VulnHost[]; autoCheck?: boolean; onChanged: () => void }) {
+export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChanged }: {
+  cve: string;
+  hosts: VulnHost[];
+  containers?: VulnContainer[];
+  autoCheck?: boolean;
+  onChanged: () => void;
+}) {
   const { t } = useTranslation();
   const can = useCan();
   const [acks, setAcks] = useState<VulnAck[]>([]);
@@ -180,7 +198,7 @@ export function VulnHostsPanel({ cve, hosts, autoCheck, onChanged }: { cve: stri
       <CardTitle
         inset
         icon={<IconServer size={18} />}
-        badge={<Badge size="sm" color={hosts.length ? "red" : "teal"}>{hosts.length}</Badge>}
+        badge={<Badge size="sm" color={hosts.length + containers.length ? "red" : "teal"}>{hosts.length + containers.length}</Badge>}
         actions={can.operate && hosts.length > 0 && (
           <>
             {noFix && (
@@ -231,12 +249,12 @@ export function VulnHostsPanel({ cve, hosts, autoCheck, onChanged }: { cve: stri
         </Stack>
       )}
 
-      {hosts.length === 0 ? (
+      {hosts.length === 0 && containers.length === 0 ? (
         <Group px="md" pb="md" gap={6} wrap="nowrap" align="flex-start">
           <IconShieldCheck size={18} color="var(--mantine-color-teal-6)" style={{ flexShrink: 0 }} />
           <Text size="sm" c="dimmed">{t("cveLookup.noHosts")}</Text>
         </Group>
-      ) : (
+      ) : hosts.length === 0 ? null : (
         <Table.ScrollContainer minWidth={600}>
           <Table>
             <Table.Thead>
@@ -272,6 +290,48 @@ export function VulnHostsPanel({ cve, hosts, autoCheck, onChanged }: { cve: stri
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
+      )}
+
+      {containers.length > 0 && (
+        <>
+          <Text size="xs" fw={700} tt="uppercase" style={{ letterSpacing: 0.6 }} c="dimmed" px="md" pt={hosts.length > 0 ? "sm" : 0} pb={4}>
+            {t("cveLookup.containers")}
+          </Text>
+          <Text size="xs" c="dimmed" px="md" pb="xs">{t("cveLookup.containersHint")}</Text>
+          <Table.ScrollContainer minWidth={600}>
+            <Table>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>{t("cveLookup.container")}</Table.Th>
+                  <Table.Th>{t("cveLookup.host")}</Table.Th>
+                  <Table.Th>{t("cveLookup.state")}</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {containers.map((c) => (
+                  <Table.Tr key={`${c.hostId}-${c.name}-${c.package}`} style={c.acknowledged ? { opacity: 0.6 } : undefined}>
+                    <Table.Td>
+                      <Anchor component={Link} to={`/hosts/${c.hostId}?tab=containers`} fw={600} size="sm">{c.name}</Anchor>
+                      <Text size="xs" c="dimmed" ff="monospace" lineClamp={1}>{c.image}</Text>
+                    </Table.Td>
+                    <Table.Td><Anchor component={Link} to={`/hosts/${c.hostId}`} size="sm">{c.hostName}</Anchor></Table.Td>
+                    <Table.Td>
+                      <Group gap="xs" wrap="nowrap">
+                        {c.update
+                          ? <Badge size="sm" color="blue">{t("cveLookup.imageUpdate")}</Badge>
+                          : <Badge size="sm" color="gray">{t("cveLookup.imageLatest")}</Badge>}
+                        <Text size="sm" ff="monospace" lineClamp={1}>{c.package}</Text>
+                      </Group>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+          <Text size="xs" c="dimmed" px="md" pt={6} pb="md">
+            {containers.some((c) => c.update) ? t("cveLookup.containersFix") : t("cveLookup.containersNoFix")}
+          </Text>
+        </>
       )}
 
       {noFix && !results && (

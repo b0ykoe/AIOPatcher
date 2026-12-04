@@ -9,7 +9,7 @@ import { useReload } from "../reload";
 import { api, formatDateTime } from "../api";
 import { useCan } from "../App";
 import { EmptyState, PageHeader, StatCard } from "../components/ui";
-import { AckModal, type VulnHost } from "../components/VulnActions";
+import { AckModal, type VulnContainer, type VulnHost } from "../components/VulnActions";
 import { cvssColor, epssColor, pct } from "../severity";
 
 
@@ -25,7 +25,14 @@ interface Vulnerability {
   fixAvailable: boolean;
   sources: string[];
   hosts: VulnHost[];
+  containers: VulnContainer[];
   acknowledged: boolean;
+}
+
+/** Wer betroffen ist: erst Hosts, dann Container als „Name @ Host" (ohne Dopplungen). */
+function affectedNames(v: Vulnerability): string[] {
+  const names = v.hosts.map((h) => h.hostName).concat((v.containers ?? []).map((c) => `${c.name} @ ${c.hostName}`));
+  return names.filter((n, i, a) => a.indexOf(n) === i);
 }
 
 /** Links zu den Quellen einer CVE. */
@@ -69,7 +76,10 @@ export function SecurityPage() {
         (showAcked || !v.acknowledged) &&
         (!onlyKev || v.isKev) &&
         (fixFilter === "all" || (fixFilter === "fix" ? v.fixAvailable : !v.fixAvailable)) &&
-        (!q || v.cve.toLowerCase().includes(q) || v.hosts.some((h) => h.hostName.toLowerCase().includes(q) || (h.fix ?? h.package ?? "").toLowerCase().includes(q))),
+        (!q
+          || v.cve.toLowerCase().includes(q)
+          || v.hosts.some((h) => h.hostName.toLowerCase().includes(q) || (h.fix ?? h.package ?? "").toLowerCase().includes(q))
+          || (v.containers ?? []).some((c) => c.name.toLowerCase().includes(q) || c.hostName.toLowerCase().includes(q) || (c.package ?? "").toLowerCase().includes(q))),
     );
   }, [items, fixFilter, onlyKev, query, showAcked]);
 
@@ -124,7 +134,7 @@ export function SecurityPage() {
                   <Table.Tr>
                     <Table.Th>CVE</Table.Th>
                     <Table.Th>{t("security.rating")}</Table.Th>
-                    <Table.Th>{t("nav.hosts")}</Table.Th>
+                    <Table.Th>{t("security.affected")}</Table.Th>
                     <Table.Th>{t("security.fix")}</Table.Th>
                     <Table.Th>{t("security.sources")}</Table.Th>
                     <Table.Th w={40} />
@@ -160,11 +170,12 @@ export function SecurityPage() {
                         </Group>
                       </Table.Td>
                       <Table.Td>
-                        <HoverCard width={320} withinPortal openDelay={150}>
+                        {/* Hosts und Container zusammen: Eine Lücke kann allein im Image eines laufenden Containers stecken. */}
+                        <HoverCard width={340} withinPortal openDelay={150}>
                           <HoverCard.Target>
                             <Text size="sm" style={{ cursor: "help" }}>
-                              {v.hosts.slice(0, 3).map((h) => h.hostName).filter((n, i, a) => a.indexOf(n) === i).join(", ")}
-                              {new Set(v.hosts.map((h) => h.hostId)).size > 3 ? ` +${new Set(v.hosts.map((h) => h.hostId)).size - 3}` : ""}
+                              {affectedNames(v).slice(0, 3).join(", ")}
+                              {affectedNames(v).length > 3 ? ` +${affectedNames(v).length - 3}` : ""}
                             </Text>
                           </HoverCard.Target>
                           <HoverCard.Dropdown>
@@ -175,6 +186,14 @@ export function SecurityPage() {
                                   {" · "}
                                   {h.fix ?? `${t("security.noFix")}: ${h.package}`}
                                   {h.acknowledged && ` · ${t("vulns.acknowledged")}`}
+                                </Text>
+                              ))}
+                              {(v.containers ?? []).map((c, i) => (
+                                <Text key={`c${i}`} size="xs">
+                                  <Anchor component={Link} to={`/hosts/${c.hostId}?tab=containers`} size="xs">{c.name}</Anchor>
+                                  {` · ${t("security.inContainer", { host: c.hostName })} · `}
+                                  {c.update ? t("cveLookup.imageUpdate") : `${t("security.noFix")}: ${c.package}`}
+                                  {c.acknowledged && ` · ${t("vulns.acknowledged")}`}
                                 </Text>
                               ))}
                             </Stack>

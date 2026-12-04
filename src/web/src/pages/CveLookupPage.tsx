@@ -23,7 +23,7 @@ import { useTranslation } from "react-i18next";
 import { api, formatRelative } from "../api";
 import { useCan } from "../App";
 import { CardTitle, EmptyState, errorText, notifyError, PageHeader } from "../components/ui";
-import { VulnHostsPanel, type VulnHost } from "../components/VulnActions";
+import { VulnHostsPanel, type VulnContainer, type VulnHost } from "../components/VulnActions";
 import { epssColor, pct, severityColor } from "../severity";
 
 interface CveScore {
@@ -61,6 +61,7 @@ interface CveDetails {
   epssPercentile: number | null;
   fixes: SystemFix[];
   hosts: VulnHost[];
+  containers: VulnContainer[];
   externalDisabled: boolean;
   unavailable: string[];
   mirrorSyncedAt: string | null;
@@ -419,7 +420,7 @@ function CveDetail({ id }: { id: string }) {
         </Alert>
       )}
 
-      <VulnHostsPanel cve={data.id} hosts={data.hosts} autoCheck={autoCheck} onChanged={reload} />
+      <VulnHostsPanel cve={data.id} hosts={data.hosts} containers={data.containers ?? []} autoCheck={autoCheck} onChanged={reload} />
 
       {data.found && (linuxFixes.length > 0 || windowsFixes.length > 0) && (
         <SimpleGrid cols={{ base: 1, lg: linuxFixes.length && windowsFixes.length ? 2 : 1 }} spacing="md">
