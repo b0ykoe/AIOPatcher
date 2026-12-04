@@ -495,6 +495,28 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.ToTable("CveInfos");
                 });
 
+            modelBuilder.Entity("AIOPatcher.Server.Data.DebianCveUrgency", b =>
+                {
+                    b.Property<string>("Source")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CveId")
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Urgency")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Source", "CveId");
+
+                    b.HasIndex("CveId");
+
+                    b.ToTable("DebianUrgencies", (string)null);
+                });
+
             modelBuilder.Entity("AIOPatcher.Server.Data.EnrollmentToken", b =>
                 {
                     b.Property<Guid>("Id")

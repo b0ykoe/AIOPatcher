@@ -376,6 +376,8 @@ export interface ContainerVulnList {
     kevName: string | null;
     epss: number | null;
     epssPercentile: number | null;
+    /** Debian stuft die Luecke fuer dieses Paket als unwichtig ein */
+    unimportant: boolean;
   }[];
 }
 

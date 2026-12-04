@@ -23,7 +23,8 @@ public sealed class CveService(
     Notifier notifier,
     ILogger<CveService> logger,
     FeatureFlags? features = null,
-    CveMirror? mirror = null) : BackgroundService
+    CveMirror? mirror = null,
+    DebianTracker? debian = null) : BackgroundService
 {
     public const string HttpClientName = "cve";
 
@@ -106,6 +107,12 @@ public sealed class CveService(
         else
         {
             await TryAsync("OSV (container images)", () => ScanImagesAsync(db, onlyNew: true, now, ct), ct); // gerade eingelesene Images gleich abgleichen
+        }
+
+        // Einstufung von Debian (einmal die Woche, grosser Abruf): trennt "nie ein Problem" von "noch offen".
+        if (debian is not null && await DebianTracker.IsDueAsync(db, now, ct))
+        {
+            await TryAsync("Debian security tracker", () => debian.RefreshAsync(db, now, ct), ct);
         }
 
         await TryAsync("CVSS (NVD mirror)", () => RefreshCvssAsync(db, ct), ct);

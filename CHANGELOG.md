@@ -34,6 +34,15 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **What Debian calls unimportant is out of the way:** the vulnerability lists were dominated by entries from
+  2004 to 2011 that nobody will ever fix - OSV only says whether a vulnerability is open for your version, not
+  whether the distribution considers it a problem at all. AIOPatcher now reads the Debian security tracker once a
+  week (streamed, so the 16 MB download never lands in memory in one piece) and keeps the pairs of source package
+  and CVE that Debian rates "unimportant" in every release. Those rows are folded away behind a switch that says
+  how many there are, they are left out of the figures on the Security page, and in a container's vulnerability
+  list they sit behind the same switch. **Anything in the CISA KEV catalog always stays visible** and only gets a
+  "Debian: unimportant" badge next to it, so you see both verdicts and can judge for yourself. Applies to Debian
+  packages; Ubuntu keeps its previous behaviour.
 - **Vulnerable containers are no longer invisible:** the CVE page looked at host packages only, so a KEV
   vulnerability sitting in the image of a running container reported "None of your hosts is affected" — and on the
   security page that CVE did not appear at all. Both now count containers as well: the CVE page lists every container

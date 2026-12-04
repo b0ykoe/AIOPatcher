@@ -27,6 +27,8 @@ interface Vulnerability {
   hosts: VulnHost[];
   containers: VulnContainer[];
   acknowledged: boolean;
+  /** Debian stuft die Luecke fuer jedes betroffene Paket als unwichtig ein (KEV bleibt trotzdem sichtbar) */
+  unimportant: boolean;
 }
 
 /** Wer betroffen ist: erst Hosts, dann Container als „Name @ Host" (ohne Dopplungen). */
@@ -57,6 +59,7 @@ export function SecurityPage() {
   const [onlyKev, setOnlyKev] = useUrlFlag("kev");
   const [query, setQuery] = useUrlText("q");
   const [showAcked, setShowAcked] = useUrlFlag("acked");
+  const [showUnimportant, setShowUnimportant] = useUrlFlag("unimportant");
   const [ackFor, setAckFor] = useState<Vulnerability | null>(null);
   const { scoped, fresh } = useSiteScope();
   const can = useCan();
@@ -74,6 +77,7 @@ export function SecurityPage() {
     return (items ?? []).filter(
       (v) =>
         (showAcked || !v.acknowledged) &&
+        (showUnimportant || !v.unimportant || v.isKev) &&
         (!onlyKev || v.isKev) &&
         (fixFilter === "all" || (fixFilter === "fix" ? v.fixAvailable : !v.fixAvailable)) &&
         (!q
@@ -81,11 +85,13 @@ export function SecurityPage() {
           || v.hosts.some((h) => h.hostName.toLowerCase().includes(q) || (h.fix ?? h.package ?? "").toLowerCase().includes(q))
           || (v.containers ?? []).some((c) => c.name.toLowerCase().includes(q) || c.hostName.toLowerCase().includes(q) || (c.package ?? "").toLowerCase().includes(q))),
     );
-  }, [items, fixFilter, onlyKev, query, showAcked]);
+  }, [items, fixFilter, onlyKev, query, showAcked, showUnimportant]);
 
-  // Kennzahlen ohne akzeptierte Lücken
-  const all = (items ?? []).filter((v) => !v.acknowledged);
-  const ackedCount = (items ?? []).length - all.length;
+  // Kennzahlen ohne akzeptierte Lücken und ohne das, was Debian als unwichtig führt (KEV zählt immer mit)
+  const notAcked = (items ?? []).filter((v) => !v.acknowledged);
+  const ackedCount = (items ?? []).length - notAcked.length;
+  const unimportantCount = notAcked.filter((v) => v.unimportant && !v.isKev).length;
+  const all = notAcked.filter((v) => !v.unimportant || v.isKev);
   const kev = all.filter((v) => v.isKev).length;
   const high = all.filter((v) => (v.epss ?? 0) >= 0.1).length;
   const noFix = all.filter((v) => !v.fixAvailable).length;
@@ -117,6 +123,12 @@ export function SecurityPage() {
             <Switch size="xs" label={t("security.onlyKev")} checked={onlyKev} onChange={(e) => setOnlyKev(e.currentTarget.checked)} />
             {ackedCount > 0 && (
               <Switch size="xs" label={t("vulns.showAcked", { count: ackedCount })} checked={showAcked} onChange={(e) => setShowAcked(e.currentTarget.checked)} />
+            )}
+            {unimportantCount > 0 && (
+              <Tooltip label={t("security.unimportantHint")} multiline w={320}>
+                <Switch size="xs" label={t("security.showUnimportant", { count: unimportantCount })} checked={showUnimportant}
+                  onChange={(e) => setShowUnimportant(e.currentTarget.checked)} />
+              </Tooltip>
             )}
           </Group>
           {!items ? (
@@ -162,6 +174,12 @@ export function SecurityPage() {
                             </Tooltip>
                           )}
                           {v.kevRansomware && <Badge size="sm" color="red">{t("security.ransomware")}</Badge>}
+                          {/* Debians Urteil bleibt sichtbar, gerade wenn die Zeile trotzdem steht (KEV) */}
+                          {v.unimportant && (
+                            <Tooltip label={t("security.unimportantHint")} multiline w={320}>
+                              <Badge size="sm" color="gray" variant="outline">{t("security.unimportant")}</Badge>
+                            </Tooltip>
+                          )}
                           {v.epss !== null && (
                             <Tooltip label={t("security.epssHint", { percentile: Math.round((v.epssPercentile ?? 0) * 100) })}>
                               <Badge size="sm" color={epssColor(v.epss)}>EPSS {pct(v.epss)}</Badge>

@@ -178,6 +178,7 @@ builder.Services.AddHttpClient(CveService.HttpClientName, c =>
     c.DefaultRequestHeaders.UserAgent.ParseAdd("AIOPatcher");
     c.Timeout = TimeSpan.FromSeconds(120);
 });
+builder.Services.AddSingleton<DebianTracker>();
 builder.Services.AddSingleton<CveService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<CveService>());
 builder.Services.AddSingleton<CveMirror>();

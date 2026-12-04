@@ -119,8 +119,9 @@ public static class HostEndpoints
 
     /// <param name="Package">Quellpaket, wie OSV es kennt (z. B. "apache2").</param>
     /// <param name="Installed">Was davon wirklich im Image steckt (z. B. "apache2-utils"); null, wenn es genauso heißt.</param>
+    /// <param name="Unimportant">Debian stuft die Luecke fuer dieses Paket als unwichtig ein: Dafuer kommt kein Update.</param>
     public sealed record ContainerVulnDto(string Cve, string Package, string? InstalledVersion, bool IsKev, string? KevName, double? Epss, double? EpssPercentile,
-        string? Installed = null);
+        string? Installed = null, bool Unimportant = false);
 
     public sealed record ContainerVulnListDto(string Name, string Image, string? Os, int Packages, DateTime? ScannedAt, IReadOnlyList<ContainerVulnDto> Items);
     public sealed record AddressDto(string Address, int? PrefixLength, string? InterfaceName, string? SubnetName);
@@ -1290,14 +1291,16 @@ public static class HostEndpoints
         var ids = rows.Select(r => r.CveId).Distinct().ToList();
         var infos = await db.CveInfos.AsNoTracking().Where(c => ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct);
         var binaries = set is null ? [] : CveService.BinaryNames(set);
+        var unimportant = await DebianTracker.UnimportantAsync(db, ids, ct);
         var items = rows
             .Select(r =>
             {
                 var info = infos.GetValueOrDefault(r.CveId);
                 var epss = info?.Epss is { } e ? (e, info.EpssPercentile) : cves.EpssOf(r.CveId) is { } x ? ((double)x.Epss, (double?)x.Percentile) : ((double?)null, (double?)null);
-                return new ContainerVulnDto(r.CveId, r.Package, r.InstalledVersion, info?.IsKev == true, info?.KevName, epss.Item1, epss.Item2, Installed(r.Package));
+                return new ContainerVulnDto(r.CveId, r.Package, r.InstalledVersion, info?.IsKev == true, info?.KevName, epss.Item1, epss.Item2, Installed(r.Package),
+                    unimportant.Contains((r.Package, r.CveId)));
             })
-            .OrderByDescending(v => v.IsKev).ThenByDescending(v => v.Epss ?? 0).ThenBy(v => v.Cve)
+            .OrderByDescending(v => v.IsKev).ThenBy(v => v.Unimportant).ThenByDescending(v => v.Epss ?? 0).ThenBy(v => v.Cve)
             .ToList();
         return Results.Ok(new ContainerVulnListDto(container.Name, container.Image, set?.OsId is null ? null : $"{set.OsId} {set.OsVersion}".Trim(),
             set?.PackageCount ?? 0, set?.ScannedAt, items));

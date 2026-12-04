@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
-import { ActionIcon, Alert, Anchor, Badge, Box, Button, Card, Code, Group, Loader, Modal, Select, Stack, Table, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Badge, Box, Button, Card, Code, Group, Loader, Modal, Select, Stack, Switch, Table, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { IconAlertTriangle, IconArrowRight, IconArrowsSort, IconBox, IconDownload, IconHammer, IconInfoCircle, IconRefresh, IconScript, IconServer, IconStack2 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, formatRelative, type ContainerItem, type ContainerManagement, type ContainerRecipe, type ContainerVulnList } from "../api";
@@ -138,6 +138,7 @@ function ContainerVulnModal({ hostId, name, onClose }: { hostId: string; name: s
   const { t, i18n } = useTranslation();
   const [data, setData] = useState<ContainerVulnList | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showUnimportant, setShowUnimportant] = useState(false);
 
   useEffect(() => {
     if (!name) return;
@@ -147,6 +148,10 @@ function ContainerVulnModal({ hostId, name, onClose }: { hostId: string; name: s
   }, [hostId, name]);
 
   const percent = (n: number | null) => (n == null ? "–" : `${(n * 100).toLocaleString(i18n.language, { maximumFractionDigits: 1 })} %`);
+  // Aktiv ausgenutztes bleibt immer sichtbar, auch wenn Debian es fuer unwichtig haelt.
+  const boring = (v: { unimportant: boolean; isKev: boolean }) => v.unimportant && !v.isKev;
+  const hidden = (data?.items ?? []).filter(boring).length;
+  const shown = (data?.items ?? []).filter((v) => showUnimportant || !boring(v));
 
   return (
     <Modal opened={name !== null} onClose={onClose} size="xl" title={<Text fw={700}>{t("containers.vulnTitle", { name: name ?? "" })}</Text>}>
@@ -155,7 +160,12 @@ function ContainerVulnModal({ hostId, name, onClose }: { hostId: string; name: s
       {data && (
         <Stack gap="sm">
           <Text size="sm" c="dimmed">{t("containers.vulnIntro", { image: data.image, os: data.os ?? "–", count: data.packages })}</Text>
-          {data.items.length === 0 ? <Text size="sm">{t("containers.vulnEmpty")}</Text> : (
+          {/* Was Debian als unwichtig führt, steht hinter einem Schalter – außer es wird aktiv ausgenutzt (KEV). */}
+          {hidden > 0 && (
+            <Switch size="xs" checked={showUnimportant} onChange={(e) => setShowUnimportant(e.currentTarget.checked)}
+              label={t("containers.showUnimportant", { count: hidden })} description={t("containers.unimportantHint")} />
+          )}
+          {shown.length === 0 ? <Text size="sm">{t(hidden > 0 ? "containers.vulnOnlyUnimportant" : "containers.vulnEmpty")}</Text> : (
             <Table.ScrollContainer minWidth={560}>
               <Table>
                 <Table.Thead>
@@ -167,7 +177,7 @@ function ContainerVulnModal({ hostId, name, onClose }: { hostId: string; name: s
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
-                  {data.items.map((v) => (
+                  {shown.map((v) => (
                     <Table.Tr key={`${v.cve}-${v.package}`}>
                       <Table.Td>
                         <Group gap={6} wrap="nowrap">
@@ -175,6 +185,11 @@ function ContainerVulnModal({ hostId, name, onClose }: { hostId: string; name: s
                           {v.isKev && (
                             <Tooltip label={v.kevName ?? "KEV"} disabled={!v.kevName}>
                               <Badge size="xs" color="red">KEV</Badge>
+                            </Tooltip>
+                          )}
+                          {v.unimportant && (
+                            <Tooltip label={t("containers.unimportantHint")} multiline w={320}>
+                              <Badge size="xs" color="gray" variant="outline">{t("security.unimportant")}</Badge>
                             </Tooltip>
                           )}
                         </Group>

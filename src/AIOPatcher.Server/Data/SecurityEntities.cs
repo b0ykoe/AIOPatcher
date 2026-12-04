@@ -32,6 +32,24 @@ public sealed class VulnLookup
     public DateTime FetchedAt { get; set; }
 }
 
+/// <summary>
+/// Einstufung einer CVE durch das Debian-Sicherheitsteam je Quellpaket (Security Tracker). Gespeichert wird nur,
+/// was in allen Releases als "unimportant" gilt: Dafuer kommt kein Update, die Zeile ist in jeder Liste Rauschen.
+/// Eintraege im KEV-Katalog werden trotzdem nie versteckt.
+/// </summary>
+public sealed class DebianCveUrgency
+{
+    [System.ComponentModel.DataAnnotations.MaxLength(100)]
+    public required string Source { get; set; }
+
+    [System.ComponentModel.DataAnnotations.MaxLength(30)]
+    public required string CveId { get; set; }
+
+    /// <summary>Bisher immer "unimportant"; als Text, damit spaetere Stufen ohne Migration dazukommen koennen.</summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(30)]
+    public required string Urgency { get; set; }
+}
+
 /// <summary>Docker-Container auf einem Host, wie zuletzt vom Agent gemeldet.</summary>
 public sealed class ContainerInfo
 {

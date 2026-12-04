@@ -29,6 +29,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<StackUpdateJob> StackUpdateJobs => Set<StackUpdateJob>();
     public DbSet<CveInfo> CveInfos => Set<CveInfo>();
     public DbSet<VulnLookup> VulnLookups => Set<VulnLookup>();
+    public DbSet<DebianCveUrgency> DebianUrgencies => Set<DebianCveUrgency>();
     public DbSet<ContainerInfo> Containers => Set<ContainerInfo>();
     public DbSet<ComposeCacheEntry> ComposeCache => Set<ComposeCacheEntry>();
     public DbSet<ImageCheck> ImageChecks => Set<ImageCheck>();
@@ -257,6 +258,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             e.HasKey(x => x.Key);
             e.Property(x => x.Key).HasMaxLength(600);
+        });
+
+        b.Entity<DebianCveUrgency>(e =>
+        {
+            e.ToTable("DebianUrgencies");
+            e.HasKey(x => new { x.Source, x.CveId });
+            e.HasIndex(x => x.CveId);
         });
 
         b.Entity<ComposeCacheEntry>(e =>
