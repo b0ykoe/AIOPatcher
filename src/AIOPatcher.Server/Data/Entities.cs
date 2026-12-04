@@ -300,6 +300,16 @@ public sealed class PatchJob
     /// <summary>Auto-Patch: spätester Start (Ende des Wartungsfensters). Danach wird der Job nicht mehr vergeben.</summary>
     public DateTime? NotAfter { get; set; }
 
+    /// <summary>
+    /// Gescheiterter Job als gesehen abgehakt: Er zaehlt dann nicht mehr in „Was dich braucht". Der Job selbst
+    /// bleibt mit allem in der Historie, nur die Erinnerung hoert auf.
+    /// </summary>
+    public DateTime? AcknowledgedAt { get; set; }
+
+    /// <summary>Wer ihn abgehakt hat ("admin:&lt;name&gt;").</summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(100)]
+    public string? AcknowledgedBy { get; set; }
+
     public List<JobLogEntry> LogEntries { get; set; } = [];
 }
 

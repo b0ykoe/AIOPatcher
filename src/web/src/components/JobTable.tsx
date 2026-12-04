@@ -1,5 +1,5 @@
-import { Anchor, Group, Stack, Table, Text } from "@mantine/core";
-import { IconListCheck } from "@tabler/icons-react";
+import { Anchor, Badge, Group, Stack, Table, Text, Tooltip } from "@mantine/core";
+import { IconCheck, IconListCheck } from "@tabler/icons-react";
 import { Link } from "react-router";
 import { describeJob, describeRequester, formatRelative, type Job } from "../api";
 import { t } from "../i18n";
@@ -69,7 +69,15 @@ export function JobTable({ jobs, showHost }: { jobs: Job[]; showHost?: boolean }
                 </Table.Td>
               )}
               <Table.Td style={{ whiteSpace: "nowrap" }}>
-                <JobStatusBadge status={j.status} size="sm" />
+                <Group gap={6} wrap="nowrap">
+                  <JobStatusBadge status={j.status} size="sm" />
+                  {/* Abgehakt: steht noch da, mahnt aber nicht mehr auf der Startseite. */}
+                  {j.acknowledgedAt && (
+                    <Tooltip label={t("jobs.ackedHint", { who: describeRequester(j.acknowledgedBy ?? ""), when: formatRelative(j.acknowledgedAt) })}>
+                      <Badge size="sm" variant="outline" color="gray" leftSection={<IconCheck size={10} />}>{t("jobs.acked")}</Badge>
+                    </Tooltip>
+                  )}
+                </Group>
               </Table.Td>
               <Table.Td>
                 <Text size="sm" lineClamp={2}>

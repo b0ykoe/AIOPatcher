@@ -398,13 +398,14 @@ public static class HostEndpoints
     }
 
     /// <summary>Wie viele Jobs sind zuletzt gescheitert? „Mit Fehlern erledigt" zählt bewusst nicht mit (das hält niemanden auf).</summary>
-    private static readonly TimeSpan FailedJobsWindow = TimeSpan.FromDays(7);
+    public static readonly TimeSpan FailedJobsWindow = TimeSpan.FromDays(7);
 
-    private static async Task<FailedJobsDto?> FailedJobsAsync(AppDbContext db, Guid? siteId, CancellationToken ct)
+    /// <summary>(Öffentlich für Tests.)</summary>
+    public static async Task<FailedJobsDto?> FailedJobsAsync(AppDbContext db, Guid? siteId, CancellationToken ct)
     {
         var since = DateTime.UtcNow - FailedJobsWindow;
         var failed = await db.Jobs.AsNoTracking()
-            .Where(j => (j.Status == JobStatus.Failed || j.Status == JobStatus.Rejected) && j.FinishedAt >= since
+            .Where(j => (j.Status == JobStatus.Failed || j.Status == JobStatus.Rejected) && j.FinishedAt >= since && j.AcknowledgedAt == null
                         && (siteId == null || j.Host!.SiteId == siteId))
             .OrderByDescending(j => j.FinishedAt)
             .Select(j => new { j.Id, HostName = j.Host!.Name })
@@ -416,7 +417,7 @@ public static class HostEndpoints
         }
 
         var count = await db.Jobs.CountAsync(j => (j.Status == JobStatus.Failed || j.Status == JobStatus.Rejected) && j.FinishedAt >= since
-                                                  && (siteId == null || j.Host!.SiteId == siteId), ct);
+                                                  && j.AcknowledgedAt == null && (siteId == null || j.Host!.SiteId == siteId), ct);
         return new FailedJobsDto(count, (int)FailedJobsWindow.TotalDays,
             count == 1 ? failed[0].Id : null,
             count == 1 ? failed[0].HostName : null);

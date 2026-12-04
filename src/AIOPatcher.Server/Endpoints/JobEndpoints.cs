@@ -26,7 +26,9 @@ public static class JobEndpoints
         string? Summary,
         bool RebootPerformed,
         DateTime? NotAfter,
-        bool RemoveOldKernels = false);
+        bool RemoveOldKernels = false,
+        DateTime? AcknowledgedAt = null,
+        string? AcknowledgedBy = null);
 
     public sealed record JobLogLineDto(long Id, DateTime Timestamp, string Text);
 
@@ -42,12 +44,16 @@ public static class JobEndpoints
         api.MapGet("/jobs", ListJobs);
         api.MapGet("/jobs/{id:guid}", GetJob);
         op.MapPost("/jobs/{id:guid}/cancel", CancelJob);
+        op.MapPost("/jobs/{id:guid}/acknowledge", AcknowledgeJob);
+        op.MapDelete("/jobs/{id:guid}/acknowledge", UnacknowledgeJob);
+        op.MapPost("/jobs/acknowledge-failed", AcknowledgeFailed);
     }
 
     private static IQueryable<JobDto> Project(IQueryable<PatchJob> jobs) =>
         jobs.Select(j => new JobDto(
             j.Id, j.HostId, j.Host!.Name, j.Host.Site!.Name, j.Type, j.Scope, j.AllowReboot, j.Status,
-            j.RequestedBy, j.CreatedAt, j.StartedAt, j.FinishedAt, j.Summary, j.RebootPerformed, j.NotAfter, j.RemoveOldKernels));
+            j.RequestedBy, j.CreatedAt, j.StartedAt, j.FinishedAt, j.Summary, j.RebootPerformed, j.NotAfter, j.RemoveOldKernels,
+            j.AcknowledgedAt, j.AcknowledgedBy));
 
     private static IResult? CheckFeature(JobType type, FeatureFlags features) => type switch
     {
@@ -158,6 +164,86 @@ public static class JobEndpoints
             .ToListAsync(ct);
 
         return Results.Ok(new JobDetailDto(job, lines));
+    }
+
+    /// <summary>
+    /// Gescheiterten Job abhaken: Er verschwindet aus „Was dich braucht", bleibt aber mit Log und Ergebnis in der
+    /// Historie. Für alles, was man gesehen und entschieden hat – sonst mahnt die Startseite ewig dieselben Jobs an.
+    /// </summary>
+    private static async Task<IResult> AcknowledgeJob(Guid id, ClaimsPrincipal user, AppDbContext db, AuditLog audit, CancellationToken ct)
+    {
+        var job = await db.Jobs.Include(j => j.Host).SingleOrDefaultAsync(j => j.Id == id, ct);
+        if (job is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (job.Status is not (JobStatus.Failed or JobStatus.Rejected))
+        {
+            return Results.Problem(L.T("Nur gescheiterte Jobs lassen sich abhaken.", "Only failed jobs can be marked as seen."), statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (job.AcknowledgedAt is null)
+        {
+            job.AcknowledgedAt = DateTime.UtcNow;
+            job.AcknowledgedBy = $"admin:{user.Identity?.Name}";
+            audit.Add("job.acknowledged", $"{job.Type} for {job.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
+            await db.SaveChangesAsync(ct);
+        }
+
+        return Results.NoContent();
+    }
+
+    /// <summary>Doch wieder offen: Der Job zählt wieder mit (ein Haken aus Versehen ist so kein Verlust).</summary>
+    private static async Task<IResult> UnacknowledgeJob(Guid id, AppDbContext db, AuditLog audit, CancellationToken ct)
+    {
+        var job = await db.Jobs.Include(j => j.Host).SingleOrDefaultAsync(j => j.Id == id, ct);
+        if (job is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (job.AcknowledgedAt is not null)
+        {
+            job.AcknowledgedAt = null;
+            job.AcknowledgedBy = null;
+            audit.Add("job.unacknowledged", $"{job.Type} for {job.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
+            await db.SaveChangesAsync(ct);
+        }
+
+        return Results.NoContent();
+    }
+
+    public sealed record AcknowledgedDto(int Count);
+
+    /// <summary>
+    /// Alle gescheiterten Jobs des Zeitraums abhaken, den die Startseite anmahnt (optional nur einer Site). Genau
+    /// das, was der Knopf „Alle als gesehen markieren" dort tut.
+    /// </summary>
+    private static async Task<IResult> AcknowledgeFailed(Guid? siteId, ClaimsPrincipal user, AppDbContext db, AuditLog audit, CancellationToken ct) =>
+        Results.Ok(new AcknowledgedDto(await AcknowledgeFailedAsync(db, siteId, $"admin:{user.Identity?.Name}", DateTime.UtcNow, audit, ct)));
+
+    /// <summary>Kern von „Alle als gesehen markieren“; Rückgabe: wie viele Jobs abgehakt wurden. (Öffentlich für Tests.)</summary>
+    public static async Task<int> AcknowledgeFailedAsync(AppDbContext db, Guid? siteId, string actor, DateTime now, AuditLog? audit, CancellationToken ct)
+    {
+        var since = now - HostEndpoints.FailedJobsWindow;
+        var jobs = await db.Jobs.Include(j => j.Host)
+            .Where(j => (j.Status == JobStatus.Failed || j.Status == JobStatus.Rejected) && j.FinishedAt >= since && j.AcknowledgedAt == null
+                        && (siteId == null || j.Host!.SiteId == siteId))
+            .ToListAsync(ct);
+        foreach (var job in jobs)
+        {
+            job.AcknowledgedAt = now;
+            job.AcknowledgedBy = actor;
+        }
+
+        if (jobs.Count > 0)
+        {
+            audit?.Add("job.acknowledged", $"{jobs.Count} failed job(s) of the last {(int)HostEndpoints.FailedJobsWindow.TotalDays} days", siteId: siteId);
+            await db.SaveChangesAsync(ct);
+        }
+
+        return jobs.Count;
     }
 
     private static async Task<IResult> CancelJob(Guid id, AppDbContext db, AuditLog audit, CancellationToken ct)

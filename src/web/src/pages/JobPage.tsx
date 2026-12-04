@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { Alert, Button, Card, Loader, SimpleGrid, Stack, Text } from "@mantine/core";
-import { IconClockPause, IconInfoCircle, IconRefresh, IconX } from "@tabler/icons-react";
+import { IconCheck, IconClockPause, IconInfoCircle, IconRefresh, IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, describeJob, describeRequester, formatDateTime, isActiveJob, type Job, type JobDetail, type JobLogLine } from "../api";
 import { useCan } from "../App";
@@ -19,6 +19,7 @@ export function JobPage() {
   const [job, setJob] = useState<Job | null>(null);
   const [lines, setLines] = useState<JobLogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [acking, setAcking] = useState(false);
   const lastId = useRef(0);
 
   useEffect(() => {
@@ -66,6 +67,22 @@ export function JobPage() {
     });
 
   const auto = job.requestedBy === "scheduler";
+  const failedJob = job.status === "Failed" || job.status === "Rejected";
+  // Abhaken und wieder oeffnen gehen ueber denselben Knopf; der Job selbst aendert sich dadurch nicht.
+  const acknowledge = async () => {
+    setAcking(true);
+    try {
+      const path = `/api/jobs/${job.id}/acknowledge`;
+      if (job.acknowledgedAt) await api.delete(path);
+      else await api.post(path);
+      setJob({ ...job, acknowledgedAt: job.acknowledgedAt ? null : new Date().toISOString() });
+      notifySuccess(t(job.acknowledgedAt ? "jobPage.unacked" : "jobPage.acked"));
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setAcking(false);
+    }
+  };
 
   // Noch einmal mit denselben Einstellungen: nach einem Fehlschlag der häufigste nächste Schritt.
   const repeatable = job.type === "Patch" || job.type === "Reboot" || job.type === "Scan";
@@ -109,6 +126,13 @@ export function JobPage() {
             {job.status === "Queued" && can.operate && (
               <Button variant="light" color="red" leftSection={<IconX size={16} />} onClick={cancel}>
                 {t("common.cancel")}
+              </Button>
+            )}
+            {/* Gescheitert und abgearbeitet: abhaken, damit die Startseite Ruhe gibt (der Job bleibt wie er ist). */}
+            {failedJob && can.operate && (
+              <Button variant="light" color={job.acknowledgedAt ? "gray" : "teal"} leftSection={<IconCheck size={16} />} loading={acking}
+                onClick={() => void acknowledge()}>
+                {t(job.acknowledgedAt ? "jobPage.unack" : "jobPage.ack")}
               </Button>
             )}
           </>

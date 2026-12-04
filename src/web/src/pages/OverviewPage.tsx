@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { Alert, Anchor, Badge, Button, Card, Group, Progress, SimpleGrid, Stack, Text, ThemeIcon, Title, Tooltip } from "@mantine/core";
 import {
   IconAlertTriangle, IconBug, IconCalendarCog, IconCircleCheck, IconClock, IconClockPlay, IconHandStop, IconHeartbeat, IconListCheck, IconPackage, IconPlugConnectedX, IconPlus,
-  IconRefresh, IconServer, IconShieldCheck, IconShieldExclamation, IconUsersGroup, IconWand,
+  IconCheck, IconRefresh, IconServer, IconShieldCheck, IconShieldExclamation, IconUsersGroup, IconWand,
 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, describeJob, formatDateTime, formatRelative, formatWindowStart, type BulkJobResult, type HostSummary, type Job, type Overview, type Runbook, type RunSummary } from "../api";
@@ -47,6 +47,7 @@ export function OverviewPage() {
   const [plans, setPlans] = useState<Runbook[]>([]);
   const [assignOpen, setAssignOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
+  const [acking, setAcking] = useState(false);
 
   const load = useCallback(() => {
     refreshOverview();
@@ -55,6 +56,20 @@ export function OverviewPage() {
     void api.get<HostSummary[]>(scoped("/api/hosts")).then(fresh(setHosts)).catch(() => {});
     void api.get<Runbook[]>(scoped("/api/runbooks")).then(fresh(setPlans)).catch(() => {});
   }, [refreshOverview, siteId, scoped, fresh]);
+
+  // Gescheiterte Jobs abhaken: Sie bleiben in der Historie, nur die Erinnerung hoert auf.
+  const acknowledge = async (count: number) => {
+    setAcking(true);
+    try {
+      await api.post(scoped("/api/jobs/acknowledge-failed"));
+      notifySuccess(t("simple.failedAcked", { count }));
+      load();
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setAcking(false);
+    }
+  };
 
   useEffect(() => {
     setSiteOverview(null);
@@ -161,9 +176,17 @@ export function OverviewPage() {
       title: t("simple.failedTitle", { count: f.count }),
       text: `${f.hostName ? `${f.hostName}. ` : ""}${t("simple.failedText", { days: f.days })}`,
       action: (
-        <Button size="compact-xs" variant="light" color="red" component={Link} to={f.jobId ? `/jobs/${f.jobId}` : "/auto-patch?tab=jobs&filter=failed"}>
-          {t("simple.failedShow")}
-        </Button>
+        <Group gap={6} wrap="nowrap">
+          <Button size="compact-xs" variant="light" color="red" component={Link} to={f.jobId ? `/jobs/${f.jobId}` : "/auto-patch?tab=jobs&filter=failed"}>
+            {t("simple.failedShow")}
+          </Button>
+          {/* Gesehen und entschieden: Die Jobs bleiben in der Historie, die Startseite mahnt sie nicht weiter an. */}
+          {can.operate && (
+            <Button size="compact-xs" variant="subtle" color="gray" leftSection={<IconCheck size={12} />} loading={acking} onClick={() => void acknowledge(f.count)}>
+              {t("simple.failedAck")}
+            </Button>
+          )}
+        </Group>
       ),
     });
   }

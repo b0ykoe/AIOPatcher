@@ -8,6 +8,13 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Improved
+- **Failed jobs can be ticked off:** "Needs attention" counted every failed job of the last 7 days, so a handful of
+  jobs that you had already looked at kept the start page red for a week. Next to "Show jobs" there is now "Mark as
+  seen", and a failed job itself has the same button; the job list shows a small "seen" badge and the job page can
+  reopen it again. Nothing is deleted - status, result and log stay exactly as they were, only the reminder stops.
+
+
 ## [0.19.0] - 2026-12-04
 
 Windows updates that refuse to install are the theme of this release: the dashboard now says why one failed, and it

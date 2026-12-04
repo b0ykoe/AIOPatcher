@@ -718,6 +718,9 @@ export interface Job {
   summary: string | null;
   rebootPerformed: boolean;
   notAfter: string | null;
+  /** gescheiterter Job abgehakt: mahnt auf der Startseite nicht mehr */
+  acknowledgedAt?: string | null;
+  acknowledgedBy?: string | null;
   /** Nur apt: nach den Updates alte Kernel entfernen (fuer "erneut ausfuehren"). */
   removeOldKernels: boolean;
 }
