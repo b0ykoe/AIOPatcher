@@ -1,17 +1,24 @@
 import { useCallback, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { ActionIcon, Anchor, Badge, Card, Group, HoverCard, Loader, Menu, SegmentedControl, SimpleGrid, Stack, Switch, Table, Text, TextInput, Tooltip } from "@mantine/core";
-import { IconBug, IconDots, IconEye, IconEyeOff, IconFlame, IconSearch, IconShieldCheck, IconShieldOff, IconShieldSearch } from "@tabler/icons-react";
+import { ActionIcon, Anchor, Badge, Button, Card, Group, HoverCard, Loader, Menu, SegmentedControl, SimpleGrid, Stack, Switch, Table, Text, TextInput, Tooltip } from "@mantine/core";
+import { IconBug, IconDots, IconEye, IconEyeOff, IconFlame, IconPackage, IconSearch, IconShieldCheck, IconShieldOff, IconShieldSearch } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useSiteScope } from "../siteScope";
 import { useUrlFlag, useUrlText, useUrlValue } from "../urlState";
 import { useReload } from "../reload";
 import { api, formatDateTime } from "../api";
 import { useCan } from "../App";
-import { EmptyState, PageHeader, StatCard } from "../components/ui";
+import { useFeatures } from "../features";
+import { confirmAction, EmptyState, notifyError, notifySuccess, PageHeader, StatCard } from "../components/ui";
 import { AckModal, type VulnContainer, type VulnHost } from "../components/VulnActions";
 import { cvssColor, epssColor, pct } from "../severity";
 
+
+/** Ergebnis von "Container aktualisieren": je Host ein Job, dazu was uebersprungen wurde. */
+interface UpdateContainersResult {
+  jobs: { hostId: string; hostName: string; jobId: string; containers: string[] }[];
+  skipped: { hostId: string; hostName: string; reason: string }[];
+}
 
 interface Vulnerability {
   cve: string;
@@ -29,6 +36,11 @@ interface Vulnerability {
   acknowledged: boolean;
   /** Debian stuft die Luecke fuer jedes betroffene Paket als unwichtig ein (KEV bleibt trotzdem sichtbar) */
   unimportant: boolean;
+}
+
+/** Betroffene Container, fuer die ein neueres Image bereitliegt: Die lassen sich sofort aktualisieren. */
+function updatableContainers(v: Vulnerability): VulnContainer[] {
+  return (v.containers ?? []).filter((c) => c.update);
 }
 
 /** Wer betroffen ist: erst Hosts, dann Container als „Name @ Host" (ohne Dopplungen). */
@@ -61,9 +73,39 @@ export function SecurityPage() {
   const [showAcked, setShowAcked] = useUrlFlag("acked");
   const [showUnimportant, setShowUnimportant] = useUrlFlag("unimportant");
   const [ackFor, setAckFor] = useState<Vulnerability | null>(null);
+  const [updating, setUpdating] = useState<string | null>(null);
   const { scoped, fresh } = useSiteScope();
   const can = useCan();
+  const { isOn } = useFeatures();
   const navigate = useNavigate();
+
+  // Alle betroffenen Container mit neuerem Image aktualisieren: je Host ein Job.
+  const updateContainers = (v: Vulnerability) => {
+    const targets = updatableContainers(v);
+    const hosts = [...new Set(targets.map((c) => c.hostName))];
+    confirmAction({
+      title: t("security.containerFixTitle", { cve: v.cve }),
+      message: t("security.containerFixText", { count: targets.length, hosts: hosts.join(", ") }),
+      confirmLabel: t("security.containerFix"),
+      onConfirm: async () => {
+        setUpdating(v.cve);
+        try {
+          const path = `/api/vulnerabilities/${encodeURIComponent(v.cve)}/update-containers`;
+          const result = await api.post<UpdateContainersResult>(scoped(path));
+          if (result.jobs.length === 0) {
+            notifyError(new Error(result.skipped[0]?.reason ?? t("security.containerFixNone")));
+          } else {
+            notifySuccess(t("security.containerFixQueued", { count: result.jobs.length }));
+            navigate(result.jobs.length === 1 ? `/jobs/${result.jobs[0].jobId}` : "/auto-patch?tab=jobs&filter=active");
+          }
+        } catch (e) {
+          notifyError(e);
+        } finally {
+          setUpdating(null);
+        }
+      },
+    });
+  };
 
   const load = useCallback((first = true) => {
     api.get<Vulnerability[]>(scoped("/api/vulnerabilities")).then(fresh(setItems)).catch(fresh(() => {
@@ -219,10 +261,22 @@ export function SecurityPage() {
                         </HoverCard>
                       </Table.Td>
                       <Table.Td>
+                        {/* Steckt die Luecke in Images, fuer die es ein neueres gibt, ist das die Behebung - mit Knopf. */}
                         {v.acknowledged ? (
                           <Badge size="sm" color="gray" variant="outline" leftSection={<IconEyeOff size={10} />}>{t("vulns.acknowledged")}</Badge>
                         ) : v.fixAvailable ? (
                           <Badge size="sm" color="teal">{t("security.fixAvailable")}</Badge>
+                        ) : updatableContainers(v).length > 0 ? (
+                          can.operate && isOn("AppUpdates") ? (
+                            <Tooltip label={t("security.containerFixHint", { count: updatableContainers(v).length })} multiline w={300}>
+                              <Button size="compact-xs" variant="light" color="blue" leftSection={<IconPackage size={12} />} loading={updating === v.cve}
+                                onClick={() => updateContainers(v)}>
+                                {t("security.containerFix")}
+                              </Button>
+                            </Tooltip>
+                          ) : (
+                            <Badge size="sm" color="blue">{t("security.containerFix")}</Badge>
+                          )
                         ) : (
                           <Tooltip label={t("security.noFixHint")} multiline w={280}>
                             <Badge size="sm" color="gray">{t("security.noFix")}</Badge>

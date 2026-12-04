@@ -9,6 +9,12 @@ Written for users, not as a list of commits.
 ## [Unreleased]
 
 ### Improved
+- **"Update containers" straight from the Security page:** a vulnerability that sits only in container images was
+  listed as "No update", even when a newer image was already waiting in the registry — the hover card said so, but
+  there was nothing to press. The status column now shows **Update containers** for those, and the button queues one
+  job per affected host that updates exactly the containers carrying the vulnerability. Containers that cannot be
+  updated from here (no compose file, Portainer, an update recipe of their own) are left out and named, and a host
+  that already has a job running is skipped instead of failing.
 - **Approving a run takes one click:** a run waiting for approval could only be released on the run page, and the
   start page offered the button only when exactly one run was waiting. "Needs attention" now always has **Approve**
   next to "Show run", and a plan whose run is waiting shows the same button on its card under Patch plans.
