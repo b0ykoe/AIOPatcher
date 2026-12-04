@@ -33,12 +33,18 @@ export function mirrored(path: string): string {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  // Eine Datei (Blob) geht als Rohdaten durch, damit ein grosses Update-Paket nicht erst durch JSON muss.
+  const raw = body instanceof Blob;
   const response = await fetch(method === "GET" ? mirrored(path) : path, {
     method,
     credentials: "same-origin",
     // Der Server liefert Fehlermeldungen in dieser Sprache.
-    headers: { "Accept-Language": currentLanguage(), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: {
+      "Accept-Language": currentLanguage(),
+      ...(body !== undefined && !raw ? { "Content-Type": "application/json" } : {}),
+      ...(raw ? { "Content-Type": "application/octet-stream" } : {}),
+    },
+    body: raw ? (body as Blob) : body !== undefined ? JSON.stringify(body) : undefined,
   });
 
   if (!response.ok) {
@@ -67,6 +73,8 @@ export const api = {
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {}),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
   delete: <T>(path: string) => request<T>("DELETE", path),
+  /** Datei als Rohdaten senden (Update-Paket). */
+  upload: <T>(path: string, file: Blob) => request<T>("POST", path, file),
 };
 
 // --- Typen der Dashboard-API ---------------------------------------------------------------------
@@ -137,6 +145,8 @@ export interface AgentPolicyReport {
   allowUpdateRecipes: boolean | null;
   allowContainerManagement?: boolean | null;
   allowComposeEdit?: boolean | null;
+  /** Windows: Pakete von Hand installieren und Komponentenspeicher reparieren */
+  allowUpdateFixes?: boolean | null;
   /** Basisordner für bearbeitbare Compose-Dateien und neue Stacks */
   composeRoot?: string | null;
   disabledModules: string[] | null;
@@ -672,7 +682,9 @@ export interface EnrollmentToken {
   expiresAt: string;
 }
 
-export type JobType = "Scan" | "Patch" | "Reboot" | "AppUpdate" | "SystemChange" | "ContainerUpdate" | "ServerUpdate" | "ContainerManage";
+export type JobType =
+  | "Scan" | "Patch" | "Reboot" | "AppUpdate" | "SystemChange" | "ContainerUpdate" | "ServerUpdate" | "ContainerManage"
+  | "UpdatePackage" | "UpdateRepair";
 export type PatchScope = "Security" | "All";
 /** SucceededWithErrors: Patch-Job, bei dem einzelne Updates gescheitert sind (Gruende am Job). */
 export type JobStatus = "Queued" | "Running" | "Succeeded" | "SucceededWithErrors" | "Failed" | "Rejected" | "Cancelled";
@@ -726,6 +738,10 @@ export function describeJob(job: Pick<Job, "type" | "scope" | "allowReboot">): s
       return t("jobType.containerManage");
     case "ServerUpdate":
       return t("jobType.serverUpdate");
+    case "UpdatePackage":
+      return t("jobType.updatePackage");
+    case "UpdateRepair":
+      return t("jobType.updateRepair");
     case "Patch":
       return `${job.scope === "Security" ? t("jobType.security") : t("jobType.all")}${job.allowReboot ? t("jobType.plusReboot") : ""}`;
   }

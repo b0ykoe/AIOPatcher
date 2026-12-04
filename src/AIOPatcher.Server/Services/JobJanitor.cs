@@ -137,6 +137,8 @@ public sealed class JobJanitor(IServiceScopeFactory scopes, AIOPatcherOptions op
 
         // Pakete für Monitoring-Clients: nach 30 Tagen ohne Neuladen weg (werden bei Bedarf neu geholt)
         scope.ServiceProvider.GetService<Monitoring.MonitoringPackages>()?.CleanUp(now - TimeSpan.FromDays(30));
+        // Update-Pakete braucht nach dem Job niemand mehr; eine Woche reicht für einen zweiten Versuch.
+        scope.ServiceProvider.GetService<UpdatePackages>()?.CleanUp(now - TimeSpan.FromDays(7));
 
         if (stale.Count > 0 || expired > 0 || deleted > 0 || samples > 0 || tasks > 0)
         {

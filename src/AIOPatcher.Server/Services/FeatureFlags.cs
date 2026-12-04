@@ -64,6 +64,12 @@ public enum Feature
     /// riskant (Compose bearbeiten = root auf dem Host); jeder Host muss es zusätzlich lokal freigeben (allowContainerManagement).
     /// </summary>
     ContainerManagement,
+
+    /// <summary>
+    /// Windows: einzelne Update-Pakete (.msu/.cab) aus dem Microsoft Update Catalog installieren und den
+    /// Komponentenspeicher reparieren (DISM, sfc). Jeder Host muss es zusätzlich lokal freigeben (allowUpdateFixes).
+    /// </summary>
+    UpdateFixes,
 }
 
 public enum FeatureRisk
@@ -108,6 +114,7 @@ public sealed class FeatureFlags(AIOPatcherOptions options)
         new(Feature.Metrics, true, FeatureRisk.Low, "hosts"),
         new(Feature.MonitoringClients, false, FeatureRisk.High, "hosts"),
         new(Feature.ContainerManagement, false, FeatureRisk.High, "hosts"),
+        new(Feature.UpdateFixes, false, FeatureRisk.High, "hosts"),
         new(Feature.SnapshotTests, true, FeatureRisk.Low, "integrations"),
         new(Feature.OpnsenseUpdates, false, FeatureRisk.High, "integrations"),
         new(Feature.BackupJobChecks, false, FeatureRisk.Low, "integrations"),
@@ -234,6 +241,7 @@ public sealed class FeatureFlags(AIOPatcherOptions options)
         Feature.BackupJobChecks => german ? "Backup-Jobs prüfen" : "Check backup jobs",
         Feature.SiteSharing => german ? "Sites teilen" : "Share sites",
         Feature.ContainerManagement => german ? "Container verwalten (Mini-Docker-Manager)" : "Manage containers (mini Docker manager)",
+        Feature.UpdateFixes => german ? "Update-Pakete von Hand (Windows)" : "Update packages by hand (Windows)",
         _ => feature.ToString(),
     };
 }

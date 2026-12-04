@@ -46,17 +46,46 @@ public sealed class SystemModule(IPlatformInventory inventory, SelfMaintenance m
     }
 }
 
-/// <summary>updates.scan / install / reboot / change (eigene Update-Automatik) über die bestehende Job-Logik (Policy-Prüfung inklusive).</summary>
-public sealed class UpdatesModule(JobExecutor executor) : IAgentModule
+/// <summary>
+/// updates.scan / install / reboot / change (eigene Update-Automatik) über die bestehende Job-Logik (Policy-Prüfung
+/// inklusive); unter Windows zusätzlich package (einzelnes Paket von Hand installieren) und repair
+/// (Komponentenspeicher reparieren), beide über policy.json "allowUpdateFixes".
+/// </summary>
+public sealed class UpdatesModule(JobExecutor executor, AgentState state) : IAgentModule
 {
     public string Id => AgentModules.Updates;
     public bool Available => true;
-    public IReadOnlyList<string> Actions { get; } = AptChangelog.Supported
-        ? [ModuleActions.Scan, ModuleActions.Install, ModuleActions.Reboot, ModuleActions.Change, ModuleActions.Changelog]
-        : [ModuleActions.Scan, ModuleActions.Install, ModuleActions.Reboot, ModuleActions.Change];
+    public IReadOnlyList<string> Actions { get; } = BuildActions();
+
+    private static List<string> BuildActions()
+    {
+        List<string> actions = [ModuleActions.Scan, ModuleActions.Install, ModuleActions.Reboot, ModuleActions.Change];
+        if (AptChangelog.Supported)
+        {
+            actions.Add(ModuleActions.Changelog);
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            actions.Add(ModuleActions.Package);
+            actions.Add(ModuleActions.Repair);
+        }
+
+        return actions;
+    }
 
     public async Task<TaskOutcome> ExecuteAsync(AgentTask task, TaskContext context, CancellationToken ct)
     {
+        if (task.Action is ModuleActions.Package or ModuleActions.Repair)
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return TaskOutcome.Rejected("Update packages and servicing repair only exist on Windows.");
+            }
+
+            return await WindowsFixAsync(task, context, ct);
+        }
+
         if (task.Action == ModuleActions.Changelog)
         {
             if (!AptChangelog.Supported || PullJsonContext.FromElement(task.Payload, PullJsonContext.Default.ChangelogRequest) is not { } request)
@@ -88,6 +117,26 @@ public sealed class UpdatesModule(JobExecutor executor) : IAgentModule
         return job is null
             ? TaskOutcome.Rejected("Install task without parameters.")
             : Json.From(await executor.ExecuteAsync(job, context.Policy, context.Log, ct));
+    }
+
+    /// <summary>Paket installieren bzw. Komponentenspeicher reparieren; die lokale Policy entscheidet, ob es läuft.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private async Task<TaskOutcome> WindowsFixAsync(AgentTask task, TaskContext context, CancellationToken ct)
+    {
+        if (Platforms.Windows.WindowsServicing.PolicyRejects(context.Policy) is { } rejected)
+        {
+            context.Log($"[agent] Rejected: {rejected}");
+            return TaskOutcome.Rejected(rejected);
+        }
+
+        if (task.Action == ModuleActions.Repair)
+        {
+            return await Platforms.Windows.WindowsServicing.RepairAsync(context.Log, ct);
+        }
+
+        return PullJsonContext.FromElement(task.Payload, PullJsonContext.Default.UpdatePackageRequest) is { } package
+            ? await Platforms.Windows.WindowsServicing.InstallPackageAsync(package, state, context.Log, ct)
+            : TaskOutcome.Rejected("Package task without parameters.");
     }
 }
 

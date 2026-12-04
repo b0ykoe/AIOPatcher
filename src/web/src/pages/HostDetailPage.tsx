@@ -50,6 +50,7 @@ import { ContainerTable } from "../components/ContainerTable";
 import { RebootCheckAlert } from "../components/RebootCheckAlert";
 import { ReleaseReadinessCard } from "../components/ReleaseReadinessCard";
 import { NativeUpdatesButton } from "../components/NativeUpdatesButton";
+import { UpdateFixButtons } from "../components/UpdateFixes";
 import { HostMetricsPanel } from "../components/metrics/HostMetricsPanel";
 import { SoftwareTab } from "../components/SoftwareTab";
 import { ComplianceTab } from "../components/compliance/ComplianceTab";
@@ -426,6 +427,8 @@ export function HostDetailPage() {
                 <Group justify="space-between" gap="xs" px="md" py="sm" wrap="wrap">
                   <Text size="sm" c="dimmed">{t("hostDetail.updatesSummary", { pending: h.pendingUpdates, security: h.securityUpdates, when: formatRelative(h.lastScanAt) })}</Text>
                   <Group gap="xs" wrap="nowrap">
+                    {/* Windows: von Hand nachhelfen, wenn ein Update immer wieder scheitert */}
+                    {!remoteId && <UpdateFixButtons hostId={h.id} os={h.osFamily} modules={host.modules} policy={h.policy} onQueued={() => void load()} />}
                     <SegmentedControl size="xs" value={updateFilter} onChange={setUpdateFilter}
                       data={[{ value: "all", label: t("hostsPage.selAll") }, { value: "security", label: t("hostDetail.onlySecurity") }]} />
                     {/* Liste mitnehmen, im gewählten Umfang; bei einem Host einer geteilten Site führt der Link ins Leere. */}

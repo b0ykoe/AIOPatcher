@@ -9,6 +9,20 @@ Written for users, not as a list of commits.
 ## [Unreleased]
 
 ### Added
+- **Install a single update package from the dashboard (Windows):** when Windows keeps refusing an update because a
+  prerequisite is missing — the classic 0x800F0991 — the way out was to download the package from the Microsoft
+  Update Catalog, copy it to the host and run DISM there by hand. A Windows host's **Updates** tab now has **Install
+  package**: you look the package up in the catalog (the button takes you there, prefilled with the KB number from
+  the failed update), then either upload the `.msu`/`.cab` file or paste its download link. The server keeps the
+  file, the agent fetches it over its own connection, compares the SHA-256 and installs it with DISM — as a job
+  with a live log. Only admins; the server only downloads from Microsoft's own download addresses, and it never
+  searches the catalog itself. New switch under **Settings → Features & security**: "Update packages by hand
+  (Windows)" (off, risk high). Every host also has to allow it locally: `aiopatcher-agent policy set
+  allowUpdateFixes true`.
+- **Repair Windows servicing:** the same tab now has **Repair Windows servicing**, which runs
+  `DISM /Online /Cleanup-Image /RestoreHealth` and then `sfc /scannow` on the host as a job with a live log, so you
+  no longer need a remote session for the step that fixes most failing updates. It installs no updates and never
+  reboots; it needs the same switch and the same host permission.
 - **A Windows update that fails now says why:** a patch job only reported "3 of 4 update(s) installed, 1 failed" —
   which update failed, and why, was buried in the log. The job page now lists every update the host could not
   install with its KB number, the error code and what that code means, plus the next steps: search it in the

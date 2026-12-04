@@ -56,6 +56,19 @@ public enum JobType
     /// <see cref="ContainerManageRequest"/>). Läuft als docker.manage; braucht policy.json allowContainerManagement.
     /// </summary>
     ContainerManage,
+
+    /// <summary>
+    /// Ein einzelnes Update-Paket (.msu/.cab aus dem Microsoft Update Catalog) von Hand installieren, das der Server
+    /// vorhält (Payload = <see cref="UpdatePackageRequest"/>). Läuft als updates.package; braucht policy.json
+    /// allowUpdateFixes.
+    /// </summary>
+    UpdatePackage,
+
+    /// <summary>
+    /// Windows-Update reparieren: Komponentenspeicher prüfen und wiederherstellen (DISM /RestoreHealth, sfc /scannow).
+    /// Läuft als updates.repair; braucht policy.json allowUpdateFixes.
+    /// </summary>
+    UpdateRepair,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PatchScope>))]

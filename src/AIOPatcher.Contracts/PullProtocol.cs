@@ -42,7 +42,10 @@ public static class AgentModules
     /// <summary>describe: Systemdaten, IPs, Module, Ergebnis des letzten Self-Updates.</summary>
     public const string System = "system";
 
-    /// <summary>scan, install, reboot (apt bzw. Windows Update), change (eigene Update-Automatik des Systems an/aus).</summary>
+    /// <summary>
+    /// scan, install, reboot (apt bzw. Windows Update), change (eigene Update-Automatik des Systems an/aus),
+    /// package/repair (Windows: Paket von Hand installieren, Komponentenspeicher reparieren).
+    /// </summary>
     public const string Updates = "updates";
 
     /// <summary>inventory, appupdate (winget).</summary>
@@ -126,6 +129,27 @@ public static class ModuleActions
 
     /// <summary>release.check: Bereitschaft für das nächste Distro-Release prüfen (nur lesen).</summary>
     public const string Check = "check";
+
+    /// <summary>updates.package: ein Update-Paket installieren, das der Server vorhält (siehe <see cref="UpdatePackageRequest"/>).</summary>
+    public const string Package = "package";
+
+    /// <summary>updates.repair: Komponentenspeicher von Windows prüfen und wiederherstellen (DISM, sfc).</summary>
+    public const string Repair = "repair";
+}
+
+/// <summary>
+/// updates.package: ein einzelnes Update-Paket von Hand installieren (Windows). Die Datei kommt nur vom AIOPatcher-Server
+/// (der sie beim Microsoft Update Catalog geholt oder aus dem Dashboard bekommen hat); der Agent lädt sie über seinen
+/// eigenen Kanal und prüft sie per SHA-256, bevor DISM sie installiert.
+/// </summary>
+/// <param name="Id">Kennung der Datei beim Server (SHA-256); wird zum Pfad <see cref="Path"/>.</param>
+/// <param name="FileName">Dateiname mit Endung .msu oder .cab (nur Name, nie ein Pfad).</param>
+/// <param name="Kb">KB-Nummer, falls bekannt, nur für das Log.</param>
+public sealed record UpdatePackageRequest(string Id, string FileName, string Sha256, long Size, string? Kb = null)
+{
+    public const string PathPrefix = "/agent/v2/update-package/";
+
+    public string Path => PathPrefix + Id;
 }
 
 /// <summary>docker.packages: Paketliste dieser Images lesen (je Image ein Container; docker cp, nur lesen).</summary>
@@ -210,7 +234,8 @@ public sealed record AgentPolicyReport(
     bool? AllowContainerManagement = null,
     bool? AllowComposeEdit = null,
     string? ComposeRoot = null,
-    IReadOnlyList<string>? DisabledModules = null);
+    IReadOnlyList<string>? DisabledModules = null,
+    bool? AllowUpdateFixes = null);
 
 /// <param name="BrokenSources">Paketquellen, die beim letzten apt-get update nicht ladbar waren (null = Agent prüft das nicht).</param>
 public sealed record UpdateScanResult(IReadOnlyList<AvailableUpdate> Updates, IReadOnlyList<BrokenAptSource>? BrokenSources = null);
@@ -307,6 +332,7 @@ public sealed record RenewAnswer(string CertificateSigningRequestPem);
 [JsonSerializable(typeof(List<BrokenAptSource>))]
 [JsonSerializable(typeof(List<UpdateFailure>))]
 [JsonSerializable(typeof(InstallRequest))]
+[JsonSerializable(typeof(UpdatePackageRequest))]
 [JsonSerializable(typeof(AppUpdateRequest))]
 [JsonSerializable(typeof(RecipeUpdateRequest))]
 [JsonSerializable(typeof(ContainerManageRequest))]

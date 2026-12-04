@@ -290,6 +290,7 @@ public static class WindowsUpdateApi
         0x800F0991 or 0x800F0984 => "Windows cannot apply the update to the installed files: the component store is missing the files the update is based on",
         0x800F0831 => "An earlier update is missing in the component store",
         0x800F081F or 0x80073701 => "A component the update needs is missing (component store damaged)",
+        0x800F081E => "The package does not apply to this system (wrong architecture, edition or already installed)",
         0x800F0922 => "Servicing failed: often too little free space in the system reserved partition",
         0x80070070 => "Not enough disk space",
         0x80070020 => "A file the update needs is in use",

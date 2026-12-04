@@ -30,7 +30,8 @@ export type Feature =
   | "MonitoringClients"
   | "BackupJobChecks"
   | "SiteSharing"
-  | "ContainerManagement";
+  | "ContainerManagement"
+  | "UpdateFixes";
 
 export interface FeatureState {
   feature: Feature;

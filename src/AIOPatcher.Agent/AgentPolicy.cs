@@ -57,15 +57,20 @@ public enum PatchPermission
 /// Bind-Mount von /). Ab Werk aus; nur Dateien unter <paramref name="ComposeRoot"/>.
 /// </param>
 /// <param name="ComposeRoot">Basisordner für bearbeitbare Compose-Dateien und neue Stacks; null = <see cref="DefaultComposeRoot"/>.</param>
+/// <param name="AllowUpdateFixes">
+/// Windows: einzelne Update-Pakete (.msu/.cab) installieren, die der Server vorhält, und den Komponentenspeicher
+/// reparieren (DISM /RestoreHealth, sfc /scannow) – für Updates, die immer wieder scheitern. Ab Werk aus: Ein Paket
+/// installiert Systemdateien, daher muss das jeder Host selbst freigeben. Die Datei muss per SHA-256 passen.
+/// </param>
 public sealed record AgentPolicy(PatchPermission AllowPatch = PatchPermission.All, bool AllowReboot = true, bool AllowSelfUpdate = true, bool AllowAppUpdates = true, bool TrustServerUpdates = true,
     bool AllowSystemChanges = false, IReadOnlyList<string>? DisabledModules = null, bool AllowSourceFixes = true,
     bool AllowAutoUpdateChanges = true, bool AllowMonitoringChanges = false, bool AllowServerUpdate = false, bool AllowUpdateRecipes = false,
-    bool AllowContainerManagement = false, bool AllowComposeEdit = false, string? ComposeRoot = null)
+    bool AllowContainerManagement = false, bool AllowComposeEdit = false, string? ComposeRoot = null, bool AllowUpdateFixes = false)
 {
     /// <summary>Für die Anzeige im Dashboard (Systemdaten): alle Werte der policy.json.</summary>
     public AIOPatcher.Contracts.AgentPolicyReport ToReport() => new(AllowPatch.ToString(), AllowReboot, AllowSelfUpdate, AllowAppUpdates, TrustServerUpdates,
         AllowSystemChanges, AllowSourceFixes, AllowAutoUpdateChanges, AllowMonitoringChanges, AllowServerUpdate, AllowUpdateRecipes,
-        AllowContainerManagement, AllowComposeEdit, EffectiveComposeRoot, DisabledModules ?? []);
+        AllowContainerManagement, AllowComposeEdit, EffectiveComposeRoot, DisabledModules ?? [], AllowUpdateFixes);
 
     public const string DefaultComposeRoot = "/opt/stacks";
 
@@ -108,6 +113,7 @@ public sealed record AgentPolicy(PatchPermission AllowPatch = PatchPermission.Al
             "allowupdaterecipes" => policy with { AllowUpdateRecipes = Bool() },
             "allowcontainermanagement" => policy with { AllowContainerManagement = Bool() },
             "allowcomposeedit" => policy with { AllowComposeEdit = Bool() },
+            "allowupdatefixes" => policy with { AllowUpdateFixes = Bool() },
             "composeroot" => policy with { ComposeRoot = NormalizeComposeRoot(value) },
             "disabledmodules" => policy with { DisabledModules = value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is var list && list.All(m => AIOPatcher.Contracts.AgentModules.All.Contains(m)) ? list : throw new ArgumentException($"disabledModules: comma-separated list of {string.Join(", ", AIOPatcher.Contracts.AgentModules.All)}.") },
             _ => throw new ArgumentException($"Unknown policy key '{key}'."),

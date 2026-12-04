@@ -24,6 +24,21 @@ public static class PullEndpoints
         authenticated.MapPost("/v2/tasks/{taskId:guid}/log", TaskLog);
         authenticated.MapPost("/v2/tasks/{taskId:guid}/result", TaskResult);
         authenticated.MapGet("/v2/monitoring-package/{id}", MonitoringPackageFile);
+        authenticated.MapGet("/v2/update-package/{id}", UpdatePackageFile);
+    }
+
+    /// <summary>Update-Paket: nur für einen offenen Job dieses Hosts, der genau dieses Paket enthält.</summary>
+    private static async Task<IResult> UpdatePackageFile(string id, HttpContext http, AppDbContext db, UpdatePackages packages, CancellationToken ct)
+    {
+        var host = (ManagedHost)http.Items[AgentEndpoints.HostItemKey]!;
+        if (packages.Find(id) is not { } file)
+        {
+            return Results.NotFound();
+        }
+
+        var allowed = await db.Jobs.AnyAsync(j => j.HostId == host.Id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running)
+                                                  && j.Type == JobType.UpdatePackage && j.Payload != null && j.Payload.Contains(id), ct);
+        return allowed ? Results.File(file.FullName, "application/octet-stream") : Results.NotFound();
     }
 
     /// <summary>Paket für einen Monitoring-Client: nur für einen offenen Job dieses Hosts, der genau dieses Paket enthält.</summary>
@@ -245,6 +260,11 @@ public static class PullEndpoints
                     PullJsonContext.ToElement(ContainerManagementEndpoints.TakeRequest(job) ?? new ContainerManageRequest("invalid"), PullJsonContext.Default.ContainerManageRequest));
             case JobType.ServerUpdate:
                 return (AgentModules.ServerUpdate, ModuleActions.Update, null);
+            case JobType.UpdateRepair:
+                return (AgentModules.Updates, ModuleActions.Repair, null);
+            case JobType.UpdatePackage:
+                return (AgentModules.Updates, ModuleActions.Package,
+                    PullJsonContext.ToElement(UpdateFixEndpoints.PackageOf(job) ?? new UpdatePackageRequest("", "", "", 0), PullJsonContext.Default.UpdatePackageRequest));
             case JobType.AppUpdate:
                 return (AgentModules.Software, ModuleActions.AppUpdate,
                     PullJsonContext.ToElement(new AppUpdateRequest(job.Packages?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? []), PullJsonContext.Default.AppUpdateRequest));

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, Stack, Table, Text, Tooltip } from "@mantine/core";
-import { IconAlertTriangle, IconExternalLink, IconInfoCircle, IconPackageOff, IconRefresh, IconSparkles } from "@tabler/icons-react";
+import { IconAlertTriangle, IconExternalLink, IconInfoCircle, IconPackageImport, IconPackageOff, IconRefresh, IconSparkles } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, formatRelative, kbArticleUrl, kbOf, updateCatalogUrl, type HostSummary, type HostUpdateSummary, type JobUpdate } from "../api";
 import { useCan } from "../App";
+import { useFeatures } from "../features";
 import { HoldModal } from "../pages/RulesPage";
 import { explainUpdateError } from "../updateErrors";
 import { ChangelogModal } from "./ChangelogModal";
 import { GuidePanel } from "./GuidePanel";
+import { UpdatePackageModal } from "./UpdateFixes";
 import { CardTitle, notifyError } from "./ui";
 
 /** "Was bringen diese Updates?": KI-Zusammenfassung aller anstehenden Updates eines Hosts (nur wenn KI eingerichtet). */
@@ -78,9 +80,11 @@ export function HostUpdateSummaryCard({ hostId, updateCount }: { hostId: string;
 export function JobUpdatesCard({ jobId, finished, host }: { jobId: string; finished: boolean; host?: JobHost }) {
   const { t } = useTranslation();
   const can = useCan();
+  const { isOn } = useFeatures();
   const [items, setItems] = useState<JobUpdate[] | null>(null);
   const [open, setOpen] = useState<JobUpdate | null>(null);
   const [holdFor, setHoldFor] = useState<{ pattern: string; hostId: string } | undefined>(undefined);
+  const [packageKb, setPackageKb] = useState<string | null>(null);
 
   useEffect(() => {
     api.get<JobUpdate[]>(`/api/jobs/${jobId}/updates`).then(setItems).catch(() => setItems([]));
@@ -100,7 +104,8 @@ export function JobUpdatesCard({ jobId, finished, host }: { jobId: string; finis
           <Alert color="red" icon={<IconAlertTriangle size={18} />} title={t("summary.failedTitle", { count: failed.length })}>
             <Stack gap="md">
               {failed.slice(0, 3).map((u) => (
-                <FailedUpdate key={u.name} update={u} host={host} canOperate={can.operate} onHold={setHoldFor} />
+                <FailedUpdate key={u.name} update={u} host={host} canOperate={can.operate}
+                  canFix={can.admin && isOn("UpdateFixes")} onHold={setHoldFor} onPackage={setPackageKb} />
               ))}
               {failed.length > 3 && <Text size="xs">{t("summary.failedMore", { count: failed.length - 3 })}</Text>}
             </Stack>
@@ -152,6 +157,9 @@ export function JobUpdatesCard({ jobId, finished, host }: { jobId: string; finis
       </Table.ScrollContainer>
       <ChangelogModal name={open?.name ?? null} version={open?.to ?? undefined} from={open?.from ?? undefined} onClose={() => setOpen(null)} />
       {host && (
+        <UpdatePackageModal hostId={host.id} kb={packageKb} opened={packageKb !== null} onClose={() => setPackageKb(null)} />
+      )}
+      {host && (
         <HoldModal
           opened={holdFor !== undefined}
           sites={[]}
@@ -178,12 +186,17 @@ function FailedUpdate({
   update,
   host,
   canOperate,
+  canFix,
   onHold,
+  onPackage,
 }: {
   update: JobUpdate;
   host?: JobHost;
   canOperate: boolean;
+  /** Admin und Schalter „Update-Pakete von Hand“ an: Paket aus dem Katalog installieren */
+  canFix: boolean;
   onHold: (hold: { pattern: string; hostId: string }) => void;
+  onPackage: (kb: string) => void;
 }) {
   const { t } = useTranslation();
   const kb = kbOfFailure(update);
@@ -210,6 +223,11 @@ function FailedUpdate({
           <Button size="compact-xs" variant="subtle" color="red" component="a" href={kbArticleUrl(kb)} target="_blank" rel="noreferrer"
             leftSection={<IconInfoCircle size={12} />}>
             {t("summary.failedArticle")}
+          </Button>
+        )}
+        {canFix && host && (
+          <Button size="compact-xs" variant="subtle" color="red" leftSection={<IconPackageImport size={12} />} onClick={() => onPackage(kb ?? "")}>
+            {t("summary.failedPackage")}
           </Button>
         )}
         {canOperate && host && (
