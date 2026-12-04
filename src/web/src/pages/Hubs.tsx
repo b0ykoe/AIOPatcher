@@ -1,4 +1,4 @@
-import { IconApps, IconBrandDocker, IconBug, IconDatabase, IconFileAnalytics, IconRadar, IconCalendarTime, IconListCheck, IconNetwork, IconShieldCheck, IconShieldHalfFilled, IconShieldLock, IconVersions } from "@tabler/icons-react";
+import { IconApps, IconBrandDocker, IconBug, IconDatabase, IconDeviceDesktop, IconFileAnalytics, IconRadar, IconCalendarTime, IconListCheck, IconNetwork, IconShieldCheck, IconShieldHalfFilled, IconShieldLock, IconVersions } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useSimple } from "../App";
 import { useSiteScope } from "../siteScope";
@@ -9,6 +9,7 @@ import { CveLookupPage } from "./CveLookupPage";
 import { IpamPage } from "./IpamPage";
 import { JobsPage } from "./JobsPage";
 import { MonitoringPage } from "./MonitoringPage";
+import { OsInventoryPage } from "./OsInventoryPage";
 import { PlansPage } from "./PlansPage";
 import { ReleaseReportPage } from "./ReleaseReportPage";
 import { ReportsPage } from "./ReportsPage";
@@ -70,6 +71,7 @@ export function InventoryHub() {
   return (
     <SectionPage title={t("nav.inventory")} description={t("hubs.inventoryDescription")} sections={shared([
       { value: "software", label: t("nav.software"), icon: IconApps, element: <SoftwarePage />, shared: true },
+      { value: "os", label: t("osInventory.title"), icon: IconDeviceDesktop, element: <OsInventoryPage /> },
       { value: "network", label: t("hubs.network"), icon: IconNetwork, element: <IpamPage /> },
       { value: "monitoring", label: t("hubs.monitoring"), icon: IconRadar, element: <MonitoringPage />, shared: true },
       { value: "backups", label: t("hubs.backups"), icon: IconDatabase, element: <BackupsPage />, shared: true },

@@ -451,6 +451,56 @@ export interface ReleaseReadiness {
   targetIsPrerelease?: boolean;
 }
 
+/** Warum eine Schnellaktion im OS-Inventar nicht geht; null = sie geht. */
+export type QuickActionReason = "featureOff" | "noMapping" | "unsupported";
+
+/** Schnellaktion je Host (Snapshot, Backup prüfen): geht sie, und wenn nicht, warum nicht. */
+export interface QuickAction {
+  available: boolean;
+  reason: QuickActionReason | null;
+  /** Name der Verbindung (Proxmox VE, Hetzner Cloud) */
+  integration: string | null;
+  /** Zugeordnete VM bzw. Server ("pve/qemu/131") */
+  machine: string | null;
+}
+
+/** Eine Zeile in Inventar → OS-Inventar: Betriebssystem, Kernel und letzter Stand der Release-Prüfung. */
+export interface OsInventoryRow {
+  hostId: string;
+  host: string;
+  site: string;
+  osFamily: OsFamily;
+  os: string;
+  osVersion: string | null;
+  kernel: string | null;
+  status: HostStatus;
+  codename: string | null;
+  versionId: string | null;
+  targetName: string | null;
+  method: ReleaseMethod;
+  upgradeAvailable: boolean;
+  blockers: number;
+  warnings: number;
+  checkedAt: string | null;
+  targetIsPrerelease: boolean;
+  /** Agent dieses Hosts kann die Release-Prüfung (Linux, Modul gemeldet und nicht abgeschaltet). */
+  canCheck: boolean;
+  findings: ReadinessFinding[];
+  snapshot: QuickAction;
+  backup: QuickAction;
+}
+
+export interface OsInventory {
+  generatedAt: string;
+  siteId: string | null;
+  siteName: string | null;
+  /** Schalter „Upgrade-Bereitschaft“ an; sonst bleiben die Release-Spalten leer. */
+  releaseChecks: boolean;
+  channel: ReleaseChannel;
+  summary: { hosts: number; linux: number; checked: number; unchecked: number; upgradeAvailable: number; ready: number; blocked: number };
+  hosts: OsInventoryRow[];
+}
+
 export type AiProvider = "anthropic" | "openai" | "compatible";
 
 /** Einstellungen → KI (Zusammenfassungen der Patchnotes); der API-Schlüssel selbst kommt nie zurück. */

@@ -275,6 +275,7 @@ app.MapUpdateFixEndpoints();
 app.MapMetricsEndpoints();
 app.MapApiTokenEndpoints();
 app.MapReportEndpoints();
+app.MapOsInventoryEndpoints();
 app.MapIpamEndpoints();
 app.MapCheckEndpoints();
 app.MapComplianceEndpoints();

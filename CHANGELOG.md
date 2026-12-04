@@ -8,6 +8,17 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+- **New "OS inventory" tab under Inventory:** which operating system, which version and which kernel each host runs
+  was only visible host by host. The new tab lists every host of the selected site with its operating system,
+  release codename, running kernel, the result of the last release check (Ready, blockers, never checked), the next
+  release and when it was last checked. "Check all now" asks every Linux host again, exactly like the Distro upgrade
+  report — AIOPatcher still only reads, the release upgrade itself stays your job. Each row also has two quick
+  buttons for the moment before an upgrade: **Snapshot** takes a snapshot of the host's VM on Proxmox VE (or Hetzner
+  Cloud) and keeps it, and **Backup** says how old the latest backup of that VM is. Both are greyed out with a
+  tooltip when the host is not mapped to a connection, when the connection cannot do it, or when the "Test
+  snapshots" switch is off.
+
 ### Improved
 - **"Update containers" straight from the Security page:** a vulnerability that sits only in container images was
   listed as "No update", even when a newer image was already waiting in the registry — the hover card said so, but
