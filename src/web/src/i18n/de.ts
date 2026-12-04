@@ -152,6 +152,7 @@ const de = {
     vulnFix: "Behebung: neueres Image ziehen (Aktualisieren) bzw. neu bauen. Bleibt die Lücke, hat der Hersteller des Images den Fix noch nicht übernommen.",
     colCve: "CVE",
     colPackage: "Paket",
+    colSource: "Quellpaket {{name}}",
     colVersion: "Version",
     scanned: "Abgeglichen {{when}}",
     recipeDetected: "{{app}} erkannt (Compose-Projekt {{project}}, {{count}} Container). Updates laufen über das eigene Skript der App, nicht über einzelne Container.",

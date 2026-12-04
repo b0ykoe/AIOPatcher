@@ -756,10 +756,58 @@ public sealed class CveService(
     /// <summary>Pakete eines Images als (Quellpaket, Version), wie OSV sie kennt (dpkg: Quellpakete, apk: Ursprungspaket).</summary>
     public static List<(string Package, string Version)> ImageSourcePackages(ImagePackageSet set)
     {
-        var packages = System.Text.Json.JsonSerializer.Deserialize(set.Packages, PullJsonContext.Default.IReadOnlyListImagePackage) ?? [];
-        return set.Format == "dpkg"
-            ? SourcePackages(packages.Select(p => (p.Name, p.Source ?? p.Name, p.Version, p.SourceVersion)))
-            : packages.Select(p => (p.Source ?? p.Name, p.Version)).Distinct().ToList();
+        var packages = ImagePackages(set);
+        return (set.Format == "dpkg"
+                ? SourcePackages(packages.Select(p => (p.Name, p.Source ?? p.Name, p.Version, p.SourceVersion)))
+                : packages.Select(p => (Package: p.Source ?? p.Name, Version: p.Version)).Distinct().ToList())
+            .Where(p => !IsKernelSource(p.Package))
+            .ToList();
+    }
+
+    /// <summary>Paketliste eines Images (JSON am Satz); leer, wenn sie nicht lesbar ist.</summary>
+    public static IReadOnlyList<ImagePackage> ImagePackages(ImagePackageSet set)
+    {
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize(set.Packages, PullJsonContext.Default.IReadOnlyListImagePackage) ?? [];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Kernel-Quellpakete bleiben bei Images außen vor: Ein Container bringt keinen eigenen Kernel mit, er benutzt den
+    /// des Hosts. Im Image stecken höchstens die Header (linux-libc-dev, linux-headers-*), die niemand ausführt – über
+    /// das Quellpaket "linux" hingen sonst tausende Kernel-Lücken an jedem Debian-Image. Für Hosts gilt das nicht:
+    /// Dort läuft der Kernel wirklich.
+    /// </summary>
+    public static bool IsKernelSource(string source) =>
+        source.Equals("linux", StringComparison.OrdinalIgnoreCase) || source.StartsWith("linux-", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Welche installierten Pakete zu einem Quellpaket gehören (dpkg: "apache2" → "apache2-utils"). Fürs Dashboard:
+    /// Sonst steht im Dialog ein Apache, wo nur htpasswd installiert ist.
+    /// </summary>
+    public static Dictionary<string, List<string>> BinaryNames(ImagePackageSet set)
+    {
+        var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var package in ImagePackages(set))
+        {
+            var source = package.Source ?? package.Name;
+            if (!map.TryGetValue(source, out var names))
+            {
+                map[source] = names = [];
+            }
+
+            if (!names.Contains(package.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                names.Add(package.Name);
+            }
+        }
+
+        return map;
     }
 
     /// <summary>Neue KEV-Treffer in einem Image melden (einmal je CVE und Image), mit den Containern, die es nutzen.</summary>

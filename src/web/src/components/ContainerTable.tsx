@@ -179,7 +179,11 @@ function ContainerVulnModal({ hostId, name, onClose }: { hostId: string; name: s
                           )}
                         </Group>
                       </Table.Td>
-                      <Table.Td><Text size="sm">{v.package}</Text></Table.Td>
+                      <Table.Td>
+                        <Text size="sm">{v.installed ?? v.package}</Text>
+                        {/* OSV kennt nur Quellpakete: "apache2" ist hier apache2-utils */}
+                        {v.installed && <Text size="xs" c="dimmed">{t("containers.colSource", { name: v.package })}</Text>}
+                      </Table.Td>
                       <Table.Td><Text size="xs" ff="monospace" c="dimmed">{v.installedVersion ?? "–"}</Text></Table.Td>
                       <Table.Td ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>{percent(v.epss)}</Table.Td>
                     </Table.Tr>

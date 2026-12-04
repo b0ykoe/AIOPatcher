@@ -117,7 +117,10 @@ public static class HostEndpoints
     /// prüfbare Paketdatenbank, Error sagt warum), "agent" (Agent zu alt), "off" (CVE-Abgleich ausgeschaltet).</param>
     public sealed record ContainerVulnsDto(string State, int Count, int Kev, double? MaxEpss, string? Os, int Packages, DateTime? ScannedAt, string? Error);
 
-    public sealed record ContainerVulnDto(string Cve, string Package, string? InstalledVersion, bool IsKev, string? KevName, double? Epss, double? EpssPercentile);
+    /// <param name="Package">Quellpaket, wie OSV es kennt (z. B. "apache2").</param>
+    /// <param name="Installed">Was davon wirklich im Image steckt (z. B. "apache2-utils"); null, wenn es genauso heißt.</param>
+    public sealed record ContainerVulnDto(string Cve, string Package, string? InstalledVersion, bool IsKev, string? KevName, double? Epss, double? EpssPercentile,
+        string? Installed = null);
 
     public sealed record ContainerVulnListDto(string Name, string Image, string? Os, int Packages, DateTime? ScannedAt, IReadOnlyList<ContainerVulnDto> Items);
     public sealed record AddressDto(string Address, int? PrefixLength, string? InterfaceName, string? SubnetName);
@@ -1286,17 +1289,29 @@ public static class HostEndpoints
         var rows = container.ImageId is null ? [] : await db.ImageVulnerabilities.AsNoTracking().Where(v => v.ImageId == container.ImageId).ToListAsync(ct);
         var ids = rows.Select(r => r.CveId).Distinct().ToList();
         var infos = await db.CveInfos.AsNoTracking().Where(c => ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct);
+        var binaries = set is null ? [] : CveService.BinaryNames(set);
         var items = rows
             .Select(r =>
             {
                 var info = infos.GetValueOrDefault(r.CveId);
                 var epss = info?.Epss is { } e ? (e, info.EpssPercentile) : cves.EpssOf(r.CveId) is { } x ? ((double)x.Epss, (double?)x.Percentile) : ((double?)null, (double?)null);
-                return new ContainerVulnDto(r.CveId, r.Package, r.InstalledVersion, info?.IsKev == true, info?.KevName, epss.Item1, epss.Item2);
+                return new ContainerVulnDto(r.CveId, r.Package, r.InstalledVersion, info?.IsKev == true, info?.KevName, epss.Item1, epss.Item2, Installed(r.Package));
             })
             .OrderByDescending(v => v.IsKev).ThenByDescending(v => v.Epss ?? 0).ThenBy(v => v.Cve)
             .ToList();
         return Results.Ok(new ContainerVulnListDto(container.Name, container.Image, set?.OsId is null ? null : $"{set.OsId} {set.OsVersion}".Trim(),
             set?.PackageCount ?? 0, set?.ScannedAt, items));
+
+        // "apache2" sagt niemandem etwas, "apache2-utils" schon: hoechstens drei Namen, der Rest als Anzahl.
+        string? Installed(string source)
+        {
+            if (binaries.GetValueOrDefault(source) is not { Count: > 0 } names || (names.Count == 1 && names[0].Equals(source, StringComparison.OrdinalIgnoreCase)))
+            {
+                return null;
+            }
+
+            return string.Join(", ", names.Take(3)) + (names.Count > 3 ? $" +{names.Count - 3}" : "");
+        }
     }
 
     /// <summary>

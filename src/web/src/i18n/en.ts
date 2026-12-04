@@ -153,6 +153,7 @@ const en: Translation = {
     vulnFix: "Fix: pull a newer image (Update) or rebuild. If the vulnerability stays, the image vendor has not shipped the fix yet.",
     colCve: "CVE",
     colPackage: "Package",
+    colSource: "source package {{name}}",
     colVersion: "Version",
     scanned: "Matched {{when}}",
     recipeDetected: "{{app}} detected (compose project {{project}}, {{count}} containers). Updates run through the app's own script, not by pulling single containers.",

@@ -365,7 +365,18 @@ export interface ContainerVulnList {
   os: string | null;
   packages: number;
   scannedAt: string | null;
-  items: { cve: string; package: string; installedVersion: string | null; isKev: boolean; kevName: string | null; epss: number | null; epssPercentile: number | null }[];
+  items: {
+    cve: string;
+    /** Quellpaket, wie OSV es kennt */
+    package: string;
+    /** was davon im Image steckt (z. B. "apache2-utils"); null = heisst genauso */
+    installed: string | null;
+    installedVersion: string | null;
+    isKev: boolean;
+    kevName: string | null;
+    epss: number | null;
+    epssPercentile: number | null;
+  }[];
 }
 
 export interface AddressItem {

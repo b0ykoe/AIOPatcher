@@ -277,4 +277,32 @@ public sealed class ContainerStatusTests : IDisposable
             CancellationToken.None);
         Assert.Null(module.Due(host, Context(notifier), null));
     }
+
+    [Fact]
+    public void ImagePackages_LeaveOutTheKernel_AndSayWhatIsReallyInstalled()
+    {
+        var set = new ImagePackageSet
+        {
+            ImageId = "sha256:npm", OsId = "debian", OsVersion = "13", Format = "dpkg", Ecosystem = "Debian:13", PackageCount = 4,
+            Packages = JsonSerializer.Serialize<IReadOnlyList<ImagePackage>>(
+            [
+                new ImagePackage("linux-libc-dev", "6.12.117-1", "linux", "6.12.117-1"),
+                new ImagePackage("apache2-utils", "2.4.71-1~deb13u1", "apache2", "2.4.71-1~deb13u1"),
+                new ImagePackage("libgnutls30", "3.8.9-3+deb13u4", "gnutls28", "3.8.9-3+deb13u4"),
+                new ImagePackage("nodejs", "26.13.1-1nodesource1"),
+            ], PullJsonContext.Default.IReadOnlyListImagePackage),
+        };
+
+        // Ein Container bringt keinen Kernel mit: linux-libc-dev sind Header. Sonst haengen tausend Kernel-Luecken am Image.
+        var packages = CveService.ImageSourcePackages(set);
+        Assert.DoesNotContain(packages, p => p.Package == "linux");
+        Assert.Contains(("apache2", "2.4.71-1~deb13u1"), packages);
+        Assert.Contains(("nodejs", "26.13.1-1nodesource1"), packages);
+
+        // Fuer die Anzeige: "apache2" ist in Wahrheit apache2-utils (htpasswd), nicht der Webserver.
+        var binaries = CveService.BinaryNames(set);
+        Assert.Equal(["apache2-utils"], binaries["apache2"]);
+        Assert.Equal(["libgnutls30"], binaries["gnutls28"]);
+        Assert.Equal(["nodejs"], binaries["nodejs"]);
+    }
 }

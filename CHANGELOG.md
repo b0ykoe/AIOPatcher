@@ -34,6 +34,13 @@ Written for users, not as a list of commits.
   the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
 
 ### Improved
+- **Container vulnerabilities: fewer false alarms, clearer names:** a Debian-based image listed hundreds of kernel
+  CVEs, some of them from 2004. They came from `linux-libc-dev` — header files; a container never runs its own
+  kernel, it uses the host's. Kernel source packages are now left out when an image is matched, and the list names
+  the package that is really installed instead of the source package it is built from ("apache2-utils", with
+  "source package apache2" underneath), so a web proxy no longer looks as if it were running Apache. Host scans are
+  unchanged: there the kernel really does run.
+### Improved
 - **The search finds pending updates:** Ctrl+K knew pages, hosts and CVE numbers — so "which hosts need KB5050009?"
   meant opening host after host. Typing a KB number or part of a package name now lists the hosts that have that
   update pending, with site and how long it has been waiting, and takes you to the host's update tab.
