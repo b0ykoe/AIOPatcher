@@ -8,6 +8,14 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+
+## [0.20.0] - 2026-12-04
+
+Distribution upgrades are the theme of this release. Until now AIOPatcher told you which Linux hosts were ready for
+the next release and left the rest to you; it can now run that upgrade too — behind a switch that is off, after a
+snapshot it takes and waits for, and with every host confirmed by hand. The new **OS inventory** tab puts the whole
+picture on one page: which system, which kernel, which release each host is on, and what is in the way.
+
 ### Added
 - **Run the release upgrade from the dashboard (Debian/Ubuntu), with a snapshot first:** the distro upgrade was
   read-only until now - AIOPatcher told you a host was ready and left the upgrade to you. The new **Run release
@@ -24,11 +32,11 @@ Written for users, not as a list of commits.
   was only visible host by host. The new tab lists every host of the selected site with its operating system,
   release codename, running kernel, the result of the last release check (Ready, blockers, never checked), the next
   release and when it was last checked. "Check all now" asks every Linux host again, exactly like the Distro upgrade
-  report — AIOPatcher still only reads, the release upgrade itself stays your job. Each row also has two quick
-  buttons for the moment before an upgrade: **Snapshot** takes a snapshot of the host's VM on Proxmox VE (or Hetzner
-  Cloud) and keeps it, and **Backup** says how old the latest backup of that VM is. Both are greyed out with a
+  report; the check itself only reads. Each row also has two quick buttons for the moment before an upgrade:
+  **Snapshot** takes a snapshot of the host's VM on Proxmox VE (or Hetzner Cloud) and keeps it, and **Backup** says
+  how old the latest backup of that VM is — it reads the backup, it does not start one. Both are greyed out with a
   tooltip when the host is not mapped to a connection, when the connection cannot do it, or when the "Test
-  snapshots" switch is off.
+  snapshots" switch is off. Windows hosts are listed with their system and kernel, without a release check.
 
 ### Improved
 - **"Update containers" straight from the Security page:** a vulnerability that sits only in container images was
@@ -45,6 +53,18 @@ Written for users, not as a list of commits.
   seen", and a failed job itself has the same button; the job list shows a small "seen" badge and the job page can
   reopen it again. Nothing is deleted - status, result and log stay exactly as they were, only the reminder stops.
 
+### Upgrade notes
+
+- **Nothing upgrades itself after this update:** running release upgrades needs two switches that are both off until
+  you turn them on — "Run release upgrades" under **Settings → Features & security** (rated high risk, admins only),
+  and a per-host release on the host itself, once:
+  `sudo aiopatcher-agent policy set allowReleaseUpgrade true`. On top of that the host has to pass its release check
+  without blockers and be mapped to a Proxmox VE or Hetzner Cloud connection, because without a snapshot there is no
+  upgrade.
+- **Agents update themselves**, and they need to: the release upgrade runs in the agent. Until a host has updated,
+  the button stays greyed out with "The agent on this host cannot do this yet".
+- **A release upgrade does not reboot the host.** When it is through, the host asks for a reboot like after any
+  kernel update — you decide when.
 
 ## [0.19.0] - 2026-12-04
 
