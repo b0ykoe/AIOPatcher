@@ -8,57 +8,48 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-04
+
+Windows updates that refuse to install are the theme of this release: the dashboard now says why one failed, and it
+can do the two things that used to mean a remote session — install the missing package from the Microsoft Update
+Catalog and repair Windows servicing. A single broken update no longer brings a patch plan to a halt, and the
+vulnerability lists finally separate what matters from what never will.
+
 ### Added
-- **Install a single update package from the dashboard (Windows):** when Windows keeps refusing an update because a
-  prerequisite is missing — the classic 0x800F0991 — the way out was to download the package from the Microsoft
-  Update Catalog, copy it to the host and run DISM there by hand. A Windows host's **Updates** tab now has **Install
-  package**: you look the package up in the catalog (the button takes you there, prefilled with the KB number from
-  the failed update), then either upload the `.msu`/`.cab` file or paste its download link. The server keeps the
-  file, the agent fetches it over its own connection, compares the SHA-256 and installs it with DISM — as a job
-  with a live log. Only admins; the server only downloads from Microsoft's own download addresses, and it never
-  searches the catalog itself. New switch under **Settings → Features & security**: "Update packages by hand
-  (Windows)" (off, risk high). Every host also has to allow it locally: `aiopatcher-agent policy set
-  allowUpdateFixes true`.
-- **Repair Windows servicing:** the same tab now has **Repair Windows servicing**, which runs
-  `DISM /Online /Cleanup-Image /RestoreHealth` and then `sfc /scannow` on the host as a job with a live log, so you
-  no longer need a remote session for the step that fixes most failing updates. It installs no updates and never
-  reboots; it needs the same switch and the same host permission.
+
 - **A Windows update that fails now says why:** a patch job only reported "3 of 4 update(s) installed, 1 failed" —
   which update failed, and why, was buried in the log. The job page now lists every update the host could not
   install with its KB number, the error code and what that code means, plus the next steps: search it in the
   Microsoft Update Catalog, open the KB article, or hold it (with a reason and a deadline) so it is no longer
-  retried. A short guide next to it walks through the usual way out: repair the component store with DISM, patch
-  again, and if that does not help, install the full package from the catalog by hand. Explained codes include
-  0x800F0991, 0x800F0984, 0x800F0831, 0x800F0922, 0x800F081F, 0x80073701, 0x80070643 and 0x80248007, plus the
-  common download, service and disk-space errors. The job's result line — and with it the notification — now names
-  the KB numbers and codes as well. This needs the agent from this version; agents update themselves.
+  retried. A short guide next to it walks through the usual way out: repair the component store, patch again, and
+  if that does not help, install the full package from the catalog. Explained codes include 0x800F0991, 0x800F0984,
+  0x800F0831, 0x800F0922, 0x800F081F, 0x80073701, 0x80070643 and 0x80248007, plus the common download, service and
+  disk-space errors. The job's result line — and with it the notification — now names the KB numbers and codes as
+  well.
+- **Install a single update package from the dashboard (Windows):** when Windows keeps refusing an update because a
+  prerequisite is missing — the classic 0x800F0991 — the way out was to download the package from the Microsoft
+  Update Catalog, copy it to the host and run DISM there by hand. A Windows host's **Updates** tab now has **Install
+  package**: you look the package up in the catalog (the button takes you there, prefilled with the KB number of the
+  failed update), then either upload the `.msu`/`.cab` file or paste its download link. The server keeps the file,
+  the agent fetches it over its own connection, compares the SHA-256 and installs it with DISM — as a job with a
+  live log. Only admins; the server only downloads from Microsoft's own download addresses, and it never searches
+  the catalog itself.
+- **Repair Windows servicing:** the same tab now has **Repair Windows servicing**, which runs
+  `DISM /Online /Cleanup-Image /RestoreHealth` and then `sfc /scannow` as a job with a live log — the step that
+  fixes most failing updates, without a remote session. It installs no updates and never reboots.
 
 ### Improved
-- **What Debian calls unimportant is out of the way:** the vulnerability lists were dominated by entries from
-  2004 to 2011 that nobody will ever fix - OSV only says whether a vulnerability is open for your version, not
-  whether the distribution considers it a problem at all. AIOPatcher now reads the Debian security tracker once a
-  week (streamed, so the 16 MB download never lands in memory in one piece) and keeps the pairs of source package
-  and CVE that Debian rates "unimportant" in every release. Those rows are folded away behind a switch that says
-  how many there are, they are left out of the figures on the Security page, and in a container's vulnerability
-  list they sit behind the same switch. **Anything in the CISA KEV catalog always stays visible** and only gets a
-  "Debian: unimportant" badge next to it, so you see both verdicts and can judge for yourself. Applies to Debian
-  packages; Ubuntu keeps its previous behaviour.
-- **Vulnerable containers are no longer invisible:** the CVE page looked at host packages only, so a KEV
-  vulnerability sitting in the image of a running container reported "None of your hosts is affected" — and on the
-  security page that CVE did not appear at all. Both now count containers as well: the CVE page lists every container
-  whose image carries the vulnerability, with its host and whether a newer image is already waiting in the registry,
-  and the security page has an "Affected" column covering hosts and containers. The search there matches container
-  names too.
-- **Container vulnerabilities: fewer false alarms, clearer names:** a Debian-based image listed hundreds of kernel
-  CVEs, some of them from 2004. They came from `linux-libc-dev` — header files; a container never runs its own
-  kernel, it uses the host's. Kernel source packages are now left out when an image is matched, and the list names
-  the package that is really installed instead of the source package it is built from ("apache2-utils", with
-  "source package apache2" underneath), so a web proxy no longer looks as if it were running Apache. Host scans are
-  unchanged: there the kernel really does run.
-### Improved
-- **The search finds pending updates:** Ctrl+K knew pages, hosts and CVE numbers — so "which hosts need KB5050009?"
-  meant opening host after host. Typing a KB number or part of a package name now lists the hosts that have that
-  update pending, with site and how long it has been waiting, and takes you to the host's update tab.
+
+- **One broken update no longer stops the patch plan:** a single update that failed made the whole job "failed", and
+  with the usual failure policy the plan paused at the end of the group — every month, as long as the update stayed
+  broken. A job that installed part of its updates and failed on the rest now ends as **"Done with errors"**
+  (orange): the plan carries on, the host's line in the run says that not everything went through, and the
+  notification goes out as a warning instead of an alarm. The job page still names every failed update with its
+  reason. A job where nothing was installed stays a failure, and the "Errors" filter in the job list shows both.
+- **Failed jobs are on the start page:** a job that failed only showed up in a notification and in the job list —
+  if you missed the message, nothing on the dashboard mentioned it again. "Needs attention" now counts the jobs that
+  failed in the last 7 days and takes you straight to the one job, or to the job list filtered to errors. Jobs that
+  ended as "Done with errors" are deliberately left out: they are not holding anything up.
 - **An update that keeps failing says so:** the update list of a host now carries "failed 3 times" on an update that
   the last patch jobs could not install, with the code of the last attempt and when it was. An update that has been
   pending for more than 30 days shows its age in orange. Both make the one update that always stays behind easy to
@@ -66,42 +57,64 @@ Written for users, not as a list of commits.
 - **"Run again" on a job:** after a job that failed you had to go back to the host and start the same thing by hand.
   A finished scan, patch or reboot job now has a button that queues it again with the same settings — the old job
   stays in the history.
-- **Failed jobs are on the start page:** a job that failed only showed up in a notification and in the job list —
-  if you missed the message, nothing on the dashboard mentioned it again. "Needs attention" now counts the jobs that
-  failed in the last 7 days and takes you straight to the one job, or to the job list filtered to errors. Jobs that
-  ended as "Done with errors" are deliberately left out: they are not holding anything up.
-- **One broken update no longer stops the patch plan:** a single update that failed made the whole job "failed", and
-  with the usual failure policy the plan paused at the end of the group — every month, as long as the update stayed
-  broken. A job that installed part of its updates and failed on the rest now ends as **"Done with errors"**
-  (orange): the plan carries on, the host's line in the run says that not everything went through, and the
-  notification goes out as a warning instead of an alarm. The job page still names every failed update with its
-  reason. A job where nothing was installed stays a failure, and the "Errors" filter in the job list shows both.
-  This needs the agent from this version; until a host has updated, its jobs behave as before.
+- **A failed Linux patch job names the reason:** the result was always "apt-get exited with code 100. See the log for
+  details." — so every failure meant opening the log. The decisive lines of apt and dpkg (the broken package, the
+  unreachable source, no space left) are now part of the result, and therefore of the notification as well.
+- **The update list of a Windows host reads properly:** it used the columns of a Linux host, so every update said
+  "Installed: new" and carried its KB number under "Available". A Windows host now gets the columns it deserves:
+  Update, KB, vulnerabilities, classification and since when it has been pending.
+- **Vulnerable containers are no longer invisible:** the CVE page looked at host packages only, so a KEV
+  vulnerability sitting in the image of a running container reported "None of your hosts is affected" — and on the
+  security page that CVE did not appear at all. Both now count containers as well: the CVE page lists every
+  container whose image carries the vulnerability, with its host and whether a newer image is already waiting in the
+  registry, and the security page has an "Affected" column covering hosts and containers. The search there matches
+  container names too.
+- **What Debian calls unimportant is out of the way:** the vulnerability lists were dominated by entries from 2004
+  to 2011 that nobody will ever fix — OSV only says whether a vulnerability is open for your version, not whether
+  the distribution considers it a problem at all. AIOPatcher now reads the Debian security tracker once a week and
+  keeps the pairs of source package and CVE that Debian rates "unimportant" in every release. Those rows are folded
+  away behind a switch that says how many there are, and they are left out of the figures on the Security page.
+  **Anything in the CISA KEV catalog always stays visible** and only gets a "Debian: unimportant" badge next to it,
+  so you see both verdicts and can judge for yourself. Applies to Debian packages; Ubuntu is unchanged.
+- **Container vulnerabilities: fewer false alarms, clearer names:** a Debian-based image listed hundreds of kernel
+  CVEs, some of them from 2004. They came from `linux-libc-dev` — header files; a container never runs its own
+  kernel, it uses the host's. Kernel source packages are now left out when an image is matched, and the list names
+  the package that is really installed instead of the source package it is built from ("apache2-utils", with
+  "source package apache2" underneath), so a web proxy no longer looks as if it were running Apache. Host scans are
+  unchanged: there the kernel really does run.
+- **The search finds pending updates:** Ctrl+K knew pages, hosts and CVE numbers — so "which hosts need KB5050009?"
+  meant opening host after host. Typing a KB number or part of a package name now lists the hosts that have that
+  update pending, with site and how long it has been waiting, and takes you to the host's update tab.
 - **Host list and pending updates as CSV:** the patch report and the upgrade report could already be downloaded,
   the lists could not. Hosts now has a "CSV" button (the hosts of the selected site with their updates, status,
   plan and tags), and a host's update tab has one for the updates it has open — security only, if that is the
   filter. Both open in Excel with the right separator and umlauts.
-- **The update list of a Windows host reads properly:** it used the columns of a Linux host, so every update said
-  "Installed: new" and carried its KB number under "Available". A Windows host now gets the columns it deserves:
-  Update, KB, vulnerabilities, classification and since when it has been pending.
-- **The job list no longer ends silently:** it showed the last 200 jobs and gave no sign that there were more.
-  "Load 200 more" now walks back through the history, up to 2000 jobs.
 - **Filters stay where you put them:** the filters on Jobs, Security, Stacks, Backups and Utilization lived only in
   the page and were gone after every reload. They are now part of the address, so reloading keeps them and a link
   like `/jobs?filter=failed` or `/security?kev=1` opens the same view for a colleague. The browser's back button
   still leaves the page instead of undoing filters one by one.
+- **The job list no longer ends silently:** it showed the last 200 jobs and gave no sign that there were more.
+  "Load 200 more" now walks back through the history, up to 2000 jobs.
 - **"Add host" waits with you:** after copying the install command you had to close the window and look at the host
   list to see whether anything happened. The window now says "Waiting for the host to report in …" and turns into
   "web01 has reported in." with a button straight to the host, as soon as the agent registers. If the token expires
   unused, it says so.
-- **A failed Linux patch job names the reason:** the result was always "apt-get exited with code 100. See the log for
-  details." — so every failure meant opening the log. The decisive lines of apt and dpkg (the broken package, the
-  unreachable source, no space left) are now part of the result, and therefore of the notification as well.
 
 ### Fixed
+
 - **An update Windows cannot download no longer passes as a success:** if Windows Update failed to download one of
   the updates, the agent skipped it with one line in the log and the job could still end as "succeeded". Such an
   update now counts as failed, with its error code, like any other failure.
+
+### Upgrade notes
+
+- **Agents update themselves**, and they need to: the reasons for failed Windows updates, "Done with errors" and the
+  two new Windows actions all come from the agent. Until a host has updated, its jobs behave as before.
+- **Installing packages by hand is off:** the new switch under **Settings → Features & security** — "Update packages
+  by hand (Windows)" — is off and marked high risk. Every host also has to allow it locally, once:
+  `aiopatcher-agent policy set allowUpdateFixes true`. Without both, the buttons stay greyed out.
+- **One new outbound connection:** the server fetches `security-tracker.debian.org` once a week (16 MB) for Debian's
+  ratings. If it cannot reach it, nothing breaks — the vulnerability lists simply stay as verbose as before.
 
 ## [0.18.5] - 2026-12-03
 
