@@ -104,10 +104,13 @@ public static partial class WindowsServicing
         log("$ sfc.exe /scannow");
         var sfc = await RunAsync(Sfc, ["/scannow"], RepairTimeout, line => log(Clean(line)), ct);
 
-        var dismText = dism == 0 ? "DISM /RestoreHealth reported no errors" : $"DISM /RestoreHealth failed: {Explain(dism)}";
-        var sfcText = sfc == 0 ? "sfc /scannow finished" : $"sfc /scannow ended with exit code {sfc} (see the log)";
-        return dism == 0 && sfc == 0
-            ? new TaskOutcome(JobOutcome.Succeeded, $"{dismText}, {sfcText}. Scan the host and patch again.")
+        // 3010 heißt bei DISM „erledigt, aber Neustart nötig“ – das ist kein Fehlschlag.
+        var reboot = dism == RebootRequired || sfc == RebootRequired;
+        var dismText = dism is 0 or RebootRequired ? "DISM /RestoreHealth reported no errors" : $"DISM /RestoreHealth failed: {Explain(dism)}";
+        var sfcText = sfc is 0 or RebootRequired ? "sfc /scannow finished" : $"sfc /scannow ended with exit code {sfc} (see the log)";
+        var next = reboot ? "Reboot the host, then scan and patch again." : "Scan the host and patch again.";
+        return (dism is 0 or RebootRequired) && (sfc is 0 or RebootRequired)
+            ? new TaskOutcome(JobOutcome.Succeeded, $"{dismText}, {sfcText}. {next}")
             : new TaskOutcome(JobOutcome.Failed, $"{dismText}. {sfcText}.");
     }
 
@@ -122,6 +125,7 @@ public static partial class WindowsServicing
     {
         var text = exit switch
         {
+            RebootRequired or 1641 => "done, but the host needs a reboot",
             2 or 3 => "the package file was not found",
             5 => "access denied (the agent must run as SYSTEM)",
             50 => "the package does not fit this system (wrong architecture or edition)",

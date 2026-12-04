@@ -101,6 +101,7 @@ public sealed class UpdateFixTests : IDisposable
         Assert.Contains("does not apply to this system", WindowsServicing.Explain(unchecked((int)0x800F081E)));
         Assert.Contains("0x800F081E", WindowsServicing.Explain(unchecked((int)0x800F081E)));
         Assert.Contains("wrong architecture", WindowsServicing.Explain(50));
+        Assert.Contains("needs a reboot", WindowsServicing.Explain(WindowsServicing.RebootRequired));
         Assert.Contains("SYSTEM", WindowsServicing.Explain(5));
         // Unbekannt: nur der Code, keine erfundene Erklärung
         Assert.Equal("exit code 0x8BADF00D, see the log", WindowsServicing.Explain(unchecked((int)0x8badf00d)));
