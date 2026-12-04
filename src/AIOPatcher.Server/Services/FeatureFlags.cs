@@ -70,6 +70,13 @@ public enum Feature
     /// Komponentenspeicher reparieren (DISM, sfc). Jeder Host muss es zusätzlich lokal freigeben (allowUpdateFixes).
     /// </summary>
     UpdateFixes,
+
+    /// <summary>
+    /// Das Distributions-Upgrade auf das nächste Release ausführen (Debian/Ubuntu). Die riskanteste Aktion überhaupt:
+    /// Danach kann ein Host nicht mehr hochkommen. AIOPatcher legt vorher immer einen Snapshot an, jeder Host muss es
+    /// zusätzlich lokal freigeben (allowReleaseUpgrade), und ohne Blocker-freie Prüfung geht es nicht los.
+    /// </summary>
+    ReleaseUpgrades,
 }
 
 public enum FeatureRisk
@@ -115,6 +122,7 @@ public sealed class FeatureFlags(AIOPatcherOptions options)
         new(Feature.MonitoringClients, false, FeatureRisk.High, "hosts"),
         new(Feature.ContainerManagement, false, FeatureRisk.High, "hosts"),
         new(Feature.UpdateFixes, false, FeatureRisk.High, "hosts"),
+        new(Feature.ReleaseUpgrades, false, FeatureRisk.High, "hosts"),
         new(Feature.SnapshotTests, true, FeatureRisk.Low, "integrations"),
         new(Feature.OpnsenseUpdates, false, FeatureRisk.High, "integrations"),
         new(Feature.BackupJobChecks, false, FeatureRisk.Low, "integrations"),
@@ -242,6 +250,7 @@ public sealed class FeatureFlags(AIOPatcherOptions options)
         Feature.SiteSharing => german ? "Sites teilen" : "Share sites",
         Feature.ContainerManagement => german ? "Container verwalten (Mini-Docker-Manager)" : "Manage containers (mini Docker manager)",
         Feature.UpdateFixes => german ? "Update-Pakete von Hand (Windows)" : "Update packages by hand (Windows)",
+        Feature.ReleaseUpgrades => german ? "Release-Upgrade ausführen" : "Run release upgrades",
         _ => feature.ToString(),
     };
 }

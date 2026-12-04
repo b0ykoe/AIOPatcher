@@ -420,6 +420,7 @@ public static class AgentEndpoints
                 JobType.ContainerUpdate when !features.IsOn(Feature.AppUpdates) => Feature.AppUpdates,
                 JobType.ContainerManage when !features.IsOn(Feature.ContainerManagement) => Feature.ContainerManagement,
                 JobType.UpdatePackage or JobType.UpdateRepair when !features.IsOn(Feature.UpdateFixes) => Feature.UpdateFixes,
+                JobType.ReleaseUpgrade when !features.IsOn(Feature.ReleaseUpgrades) => Feature.ReleaseUpgrades,
                 JobType.SystemChange when ComplianceEndpoints.BlockedFeature(candidate, features) is { } needed => needed,
                 _ => null,
             };

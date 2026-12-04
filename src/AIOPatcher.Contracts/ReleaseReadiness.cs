@@ -92,6 +92,15 @@ public static class ReleaseChannels
 /// <summary>Auftrag release.check: welcher Kanal gilt. Ohne Angabe (älterer Server) nur stabile Releases.</summary>
 public sealed record ReleaseCheckRequest(string? Channel = null);
 
+/// <summary>
+/// Auftrag release.upgrade: das Distributions-Upgrade ausführen. Der Server schickt mit, was er erwartet; der Host
+/// prüft vorher selbst noch einmal und bricht ab, wenn sich etwas geändert hat (anderes Ziel, neue Blocker).
+/// </summary>
+/// <param name="TargetName">Erwartetes Ziel-Release, wie der Host es beim letzten Check genannt hat.</param>
+/// <param name="Method">Erwarteter Weg: <see cref="ReleaseReadinessReport.Methods.DoReleaseUpgrade"/> oder <see cref="ReleaseReadinessReport.Methods.Apt"/>.</param>
+/// <param name="Channel">Release-Kanal, damit der Host dasselbe Ziel ermittelt wie der Server.</param>
+public sealed record ReleaseUpgradeRequest(string? TargetName, string Method, string? Channel = null);
+
 /// <param name="Code">Siehe <see cref="ReadinessCodes"/>.</param>
 /// <param name="Detail">Konkrete Werte in Englisch (Paketnamen, Pfade, Größen); null, wenn der Titel alles sagt.</param>
 public sealed record ReadinessFinding(string Code, ReadinessSeverity Severity, string? Detail = null);

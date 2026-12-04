@@ -21,11 +21,13 @@ const DEFAULTS: Record<BoolKey, boolean> = {
   allowContainerManagement: false,
   allowComposeEdit: false,
   allowUpdateFixes: false,
+  allowReleaseUpgrade: false,
 };
 
 const ORDER: BoolKey[] = [
   "allowReboot", "allowSystemChanges", "allowMonitoringChanges", "allowAutoUpdateChanges", "allowAppUpdates",
-  "allowUpdateRecipes", "allowContainerManagement", "allowComposeEdit", "allowUpdateFixes", "allowSourceFixes", "allowSelfUpdate", "trustServerUpdates", "allowServerUpdate",
+  "allowUpdateRecipes", "allowContainerManagement", "allowComposeEdit", "allowUpdateFixes", "allowReleaseUpgrade", "allowSourceFixes", "allowSelfUpdate",
+  "trustServerUpdates", "allowServerUpdate",
 ];
 
 /**

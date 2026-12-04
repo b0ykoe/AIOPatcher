@@ -265,6 +265,10 @@ public static class PullEndpoints
             case JobType.UpdatePackage:
                 return (AgentModules.Updates, ModuleActions.Package,
                     PullJsonContext.ToElement(UpdateFixEndpoints.PackageOf(job) ?? new UpdatePackageRequest("", "", "", 0), PullJsonContext.Default.UpdatePackageRequest));
+            case JobType.ReleaseUpgrade:
+                return (AgentModules.Release, ModuleActions.Upgrade,
+                    PullJsonContext.ToElement(OsInventoryEndpoints.UpgradeOf(job) ?? new ReleaseUpgradeRequest(null, ReleaseReadinessReport.Methods.None),
+                        PullJsonContext.Default.ReleaseUpgradeRequest));
             case JobType.AppUpdate:
                 return (AgentModules.Software, ModuleActions.AppUpdate,
                     PullJsonContext.ToElement(new AppUpdateRequest(job.Packages?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? []), PullJsonContext.Default.AppUpdateRequest));

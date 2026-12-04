@@ -62,15 +62,22 @@ public enum PatchPermission
 /// reparieren (DISM /RestoreHealth, sfc /scannow) – für Updates, die immer wieder scheitern. Ab Werk aus: Ein Paket
 /// installiert Systemdateien, daher muss das jeder Host selbst freigeben. Die Datei muss per SHA-256 passen.
 /// </param>
+/// <param name="AllowReleaseUpgrade">
+/// Das Distributions-Upgrade auf das nächste Release ausführen lassen (Debian: Quellen umschreiben und full-upgrade,
+/// Ubuntu: do-release-upgrade). Ab Werk aus, und das aus gutem Grund: Von allen Aktionen ist das die einzige, nach der
+/// ein Host gar nicht mehr hochkommen kann. Der Agent prüft vor dem Start noch einmal selbst, ob es gefahrlos geht,
+/// und lehnt ab, sobald ein Blocker übrig ist.
+/// </param>
 public sealed record AgentPolicy(PatchPermission AllowPatch = PatchPermission.All, bool AllowReboot = true, bool AllowSelfUpdate = true, bool AllowAppUpdates = true, bool TrustServerUpdates = true,
     bool AllowSystemChanges = false, IReadOnlyList<string>? DisabledModules = null, bool AllowSourceFixes = true,
     bool AllowAutoUpdateChanges = true, bool AllowMonitoringChanges = false, bool AllowServerUpdate = false, bool AllowUpdateRecipes = false,
-    bool AllowContainerManagement = false, bool AllowComposeEdit = false, string? ComposeRoot = null, bool AllowUpdateFixes = false)
+    bool AllowContainerManagement = false, bool AllowComposeEdit = false, string? ComposeRoot = null, bool AllowUpdateFixes = false,
+    bool AllowReleaseUpgrade = false)
 {
     /// <summary>Für die Anzeige im Dashboard (Systemdaten): alle Werte der policy.json.</summary>
     public AIOPatcher.Contracts.AgentPolicyReport ToReport() => new(AllowPatch.ToString(), AllowReboot, AllowSelfUpdate, AllowAppUpdates, TrustServerUpdates,
         AllowSystemChanges, AllowSourceFixes, AllowAutoUpdateChanges, AllowMonitoringChanges, AllowServerUpdate, AllowUpdateRecipes,
-        AllowContainerManagement, AllowComposeEdit, EffectiveComposeRoot, DisabledModules ?? [], AllowUpdateFixes);
+        AllowContainerManagement, AllowComposeEdit, EffectiveComposeRoot, DisabledModules ?? [], AllowUpdateFixes, AllowReleaseUpgrade);
 
     public const string DefaultComposeRoot = "/opt/stacks";
 
@@ -114,6 +121,7 @@ public sealed record AgentPolicy(PatchPermission AllowPatch = PatchPermission.Al
             "allowcontainermanagement" => policy with { AllowContainerManagement = Bool() },
             "allowcomposeedit" => policy with { AllowComposeEdit = Bool() },
             "allowupdatefixes" => policy with { AllowUpdateFixes = Bool() },
+            "allowreleaseupgrade" => policy with { AllowReleaseUpgrade = Bool() },
             "composeroot" => policy with { ComposeRoot = NormalizeComposeRoot(value) },
             "disabledmodules" => policy with { DisabledModules = value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is var list && list.All(m => AIOPatcher.Contracts.AgentModules.All.Contains(m)) ? list : throw new ArgumentException($"disabledModules: comma-separated list of {string.Join(", ", AIOPatcher.Contracts.AgentModules.All)}.") },
             _ => throw new ArgumentException($"Unknown policy key '{key}'."),

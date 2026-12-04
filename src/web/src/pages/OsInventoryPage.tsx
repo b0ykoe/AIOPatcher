@@ -6,9 +6,10 @@ import { useTranslation } from "react-i18next";
 import { api, formatDateTime, formatRelative, type OsInventory, type OsInventoryRow, type QuickAction, type ReadinessSeverity } from "../api";
 import { useCan } from "../App";
 import { useSiteScope } from "../siteScope";
-import { FeatureOffHint } from "../features";
+import { FeatureOffHint, useFeatures } from "../features";
 import { EmptyState, errorText, notifyError, notifySuccess, PageHeader, StatCard } from "../components/ui";
 import { PrereleaseBadge } from "../components/ReleaseReadinessCard";
+import { ReleaseUpgradeModal } from "../components/ReleaseUpgradeModal";
 
 const tabular = { fontVariantNumeric: "tabular-nums" } as const;
 
@@ -38,11 +39,13 @@ interface BulkCheck {
 export function OsInventoryPage() {
   const { t } = useTranslation();
   const can = useCan();
+  const { isOn } = useFeatures();
   const { siteId } = useSiteScope();
   const [data, setData] = useState<OsInventory | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, QuickResult>>({});
+  const [upgrading, setUpgrading] = useState<OsInventoryRow[] | null>(null);
 
   const query = siteId ? `?siteId=${encodeURIComponent(siteId)}` : "";
 
@@ -103,6 +106,7 @@ export function OsInventoryPage() {
   };
 
   const s = data?.summary;
+  const upgradable = (data?.hosts ?? []).filter((r) => r.upgrade.available);
 
   return (
     <>
@@ -111,10 +115,20 @@ export function OsInventoryPage() {
         description={data
           ? `${t("releaseReport.generated", { date: formatDateTime(data.generatedAt) })} · ${t(`releaseReport.channel_${data.channel}`)}`
           : t("osInventory.description")}
-        actions={can.operate && data?.releaseChecks && (
-          <Button variant="gradient" className="gradient-button" leftSection={<IconRefresh size={16} />} onClick={() => void checkAll()}>
-            {t("releaseReport.checkAll")}
-          </Button>
+        actions={data && (
+          <Group gap="sm">
+            {can.admin && isOn("ReleaseUpgrades") && (
+              <Button color="red" leftSection={<IconArrowUpCircle size={16} />} disabled={upgradable.length === 0}
+                onClick={() => setUpgrading(upgradable)}>
+                {t("osInventory.upgradeAll", { count: upgradable.length })}
+              </Button>
+            )}
+            {can.operate && data.releaseChecks && (
+              <Button variant="gradient" className="gradient-button" leftSection={<IconRefresh size={16} />} onClick={() => void checkAll()}>
+                {t("releaseReport.checkAll")}
+              </Button>
+            )}
+          </Group>
         )}
       />
 
@@ -143,7 +157,7 @@ export function OsInventoryPage() {
             </Card>
           ) : (
             <Card p={0}>
-              <Table.ScrollContainer minWidth={1100}>
+              <Table.ScrollContainer minWidth={1200}>
                 <Table>
                   <Table.Thead>
                     <Table.Tr>
@@ -207,6 +221,14 @@ export function OsInventoryPage() {
                                 <QuickButton action={r.backup} label={t("osInventory.backup")} icon={<IconDatabase size={12} />}
                                   hint={t("osInventory.backupHint", { integration: r.backup.integration, machine: r.backup.machine })}
                                   loading={busy === `${r.hostId}:backup`} disabled={busy !== null} onClick={() => void backup(r)} />
+                                {can.admin && r.upgrade.available && (
+                                  <Tooltip label={t("osInventory.upgradeHint", { target: r.targetName })} multiline w={300}>
+                                    <Button size="compact-xs" variant="light" color="red" leftSection={<IconArrowUpCircle size={12} />}
+                                      onClick={() => setUpgrading([r])}>
+                                      {t("osInventory.upgrade")}
+                                    </Button>
+                                  </Tooltip>
+                                )}
                               </Group>
                               {results[r.hostId] && (
                                 <Group gap={6} wrap="nowrap" align="flex-start">
@@ -232,6 +254,8 @@ export function OsInventoryPage() {
           <Text size="xs" c="dimmed">{t("osInventory.explain")}</Text>
         </Stack>
       )}
+
+      <ReleaseUpgradeModal rows={upgrading} onClose={() => setUpgrading(null)} onDone={load} />
     </>
   );
 }

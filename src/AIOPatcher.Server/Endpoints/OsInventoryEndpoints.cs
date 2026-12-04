@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using AIOPatcher.Contracts;
 using AIOPatcher.Server.Data;
 using AIOPatcher.Server.Options;
@@ -11,8 +12,9 @@ namespace AIOPatcher.Server.Endpoints;
 
 /// <summary>
 /// Inventar → OS-Inventar: Betriebssystem, Version, Kernel und der letzte Stand der Release-Prüfung für alle Hosts
-/// einer Site, dazu die Schnellaktionen Snapshot (Proxmox VE / Hetzner) und Backup prüfen. Die Liste ist rein lesend;
-/// AIOPatcher upgradet keine Releases.
+/// einer Site, dazu die Schnellaktionen Snapshot (Proxmox VE / Hetzner) und Backup prüfen. Die Liste selbst ist rein
+/// lesend. Nur eine Aktion greift ein: das Release-Upgrade (<see cref="StartUpgrade"/>), und das erst nach einem
+/// Snapshot, den dieser Server vorher anlegt und abwartet.
 /// </summary>
 public static class OsInventoryEndpoints
 {
@@ -27,6 +29,27 @@ public static class OsInventoryEndpoints
 
         /// <summary>Die Verbindung kann das nicht (z. B. OPNsense, Portainer, Proxmox Backup Server).</summary>
         public const string Unsupported = "unsupported";
+
+        /// <summary>Schalter „Test-Snapshots“ aus: ohne Snapshot kein Upgrade.</summary>
+        public const string SnapshotOff = "snapshotOff";
+
+        /// <summary>Der Agent dieses Hosts kann release.upgrade noch nicht.</summary>
+        public const string Agent = "agent";
+
+        /// <summary>policy.json des Hosts verbietet es (allowReleaseUpgrade).</summary>
+        public const string Policy = "policy";
+
+        /// <summary>Noch nie geprüft oder kein nächstes Release.</summary>
+        public const string NotReady = "notReady";
+
+        /// <summary>Mindestens ein Blocker steht im Weg.</summary>
+        public const string Blockers = "blockers";
+
+        /// <summary>Für diesen Weg (Proxmox, unbekannt) führt AIOPatcher kein Upgrade aus.</summary>
+        public const string Method = "method";
+
+        /// <summary>Für diesen Host läuft oder wartet schon ein Job.</summary>
+        public const string Busy = "busy";
     }
 
     /// <param name="Reason">Warum es nicht geht (<see cref="QuickActionReasons"/>); null = die Aktion geht.</param>
@@ -40,7 +63,7 @@ public static class OsInventoryEndpoints
         string? Codename, string? VersionId, string? TargetName, string Method, bool UpgradeAvailable, int Blockers, int Warnings,
         DateTime? CheckedAt, bool TargetIsPrerelease, bool CanCheck,
         IReadOnlyList<ReportEndpoints.ReleaseFindingRow> Findings,
-        QuickActionDto Snapshot, QuickActionDto Backup);
+        QuickActionDto Snapshot, QuickActionDto Backup, QuickActionDto Upgrade);
 
     /// <param name="Linux">Hosts, für die es überhaupt eine Release-Prüfung gibt.</param>
     public sealed record OsInventorySummary(int Hosts, int Linux, int Checked, int Unchecked, int UpgradeAvailable, int Ready, int Blocked);
@@ -52,12 +75,22 @@ public static class OsInventoryEndpoints
     /// <param name="Name">Name des Snapshots beim Hypervisor (aiop_JJJJMMTT_hhmmss).</param>
     public sealed record SnapshotStartedDto(string Name, string Host);
 
+    /// <summary>Bestätigung aus dem Dialog: das Ziel-Release, das dort gestanden hat.</summary>
+    /// <param name="Target">Muss zum gespeicherten Ziel passen, sonst bricht der Server ab (die Seite war veraltet).</param>
+    public sealed record StartUpgradeRequest(string Target);
+
+    /// <param name="Snapshot">Name des Snapshots, der vor dem Upgrade angelegt wurde.</param>
+    public sealed record UpgradeStartedDto(Guid JobId, string Snapshot, string Target);
+
     public static void MapOsInventoryEndpoints(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup("/api").RequireAuthorization();
         api.MapGet("/os-inventory", async (Guid? siteId, AppDbContext db, AIOPatcherOptions options, FeatureFlags features, ScanSchedule schedule, CancellationToken ct) =>
             Results.Ok(await BuildAsync(db, options, features, siteId, schedule.ReleaseChannel, ct)));
         api.MapPost("/hosts/{id:guid}/snapshot", Snapshot).RequireAuthorization(UserAccounts.OperatorPolicy);
+
+        // Die riskanteste Aktion des Werkzeugs: nur Admins, und nur Host für Host.
+        api.MapPost("/hosts/{id:guid}/release-upgrade", StartUpgrade).RequireAuthorization(UserAccounts.AdminPolicy);
     }
 
     /// <summary>
@@ -81,6 +114,10 @@ public static class OsInventoryEndpoints
         var stored = releaseChecks
             ? await db.ReleaseReadiness.AsNoTracking().ToDictionaryAsync(r => r.HostId, ct)
             : [];
+        var upgrades = features.IsOn(Feature.ReleaseUpgrades);
+        var busy = (await db.Jobs.AsNoTracking()
+            .Where(j => j.Status == JobStatus.Queued || j.Status == JobStatus.Running)
+            .Select(j => j.HostId).Distinct().ToListAsync(ct)).ToHashSet();
 
         var rows = hosts
             .Select(h =>
@@ -91,13 +128,14 @@ public static class OsInventoryEndpoints
                 var status = h.LastSeenAt is null ? "Pending" : h.LastSeenAt >= onlineSince ? "Online" : "Offline";
                 var snapshot = QuickAction(h, snapshots);
                 var backup = QuickAction(h, feature: true);
+                var upgrade = UpgradeAction(h, report, upgrades, snapshots, snapshot, busy.Contains(h.Id));
                 return new OsInventoryRow(h.Id, h.Name, h.Site!.Name, h.OsFamily, h.OsName ?? h.OsFamily.ToString(), h.OsVersion, h.KernelVersion, status,
                     report?.Codename ?? row?.Codename, report?.VersionId ?? h.OsVersion, report?.TargetName ?? row?.TargetName,
                     report?.Method ?? row?.Method ?? ReleaseReadinessReport.Methods.None,
                     report?.UpgradeAvailable ?? row?.UpgradeAvailable ?? false, report?.Blockers ?? row?.Blockers ?? 0,
                     report?.Warnings ?? row?.Warnings ?? 0, row?.CheckedAt, report?.TargetIsPrerelease ?? false, canCheck,
                     report?.Findings.Select(x => new ReportEndpoints.ReleaseFindingRow(x.Code, x.Severity, x.Detail)).ToList() ?? [],
-                    snapshot, backup);
+                    snapshot, backup, upgrade);
             })
             .OrderBy(Rank).ThenBy(r => r.Site).ThenBy(r => r.Host, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -137,6 +175,196 @@ public static class OsInventoryEndpoints
         return integration.Type is IntegrationType.Proxmox or IntegrationType.HetznerCloud
             ? new QuickActionDto(true, null, integration.Name, host.ExternalId)
             : new QuickActionDto(false, QuickActionReasons.Unsupported, integration.Name, host.ExternalId);
+    }
+
+    /// <summary>
+    /// Darf dieser Host sein Release-Upgrade starten? Die Reihenfolge der Gründe ist die Reihenfolge, in der jemand
+    /// sie beheben würde: erst der Schalter, dann der Zustand des Hosts, dann Agent und lokale Freigabe, dann der
+    /// Snapshot (ohne den es nicht losgeht) und zuletzt ein schon laufender Job.
+    /// </summary>
+    private static QuickActionDto UpgradeAction(ManagedHost host, ReleaseReadinessReport? report, bool feature, bool snapshots, QuickActionDto snapshot, bool busy)
+    {
+        var machine = snapshot.Machine;
+        var integration = snapshot.Integration;
+        QuickActionDto No(string reason) => new(false, reason, integration, machine);
+
+        if (!feature)
+        {
+            return No(QuickActionReasons.FeatureOff);
+        }
+
+        if (host.OsFamily != OsFamily.Linux || report is not { UpgradeAvailable: true, TargetName: not null })
+        {
+            return No(QuickActionReasons.NotReady);
+        }
+
+        if (report.Method is not (ReleaseReadinessReport.Methods.Apt or ReleaseReadinessReport.Methods.DoReleaseUpgrade))
+        {
+            return No(QuickActionReasons.Method);
+        }
+
+        if (report.Blockers > 0)
+        {
+            return No(QuickActionReasons.Blockers);
+        }
+
+        if (!ModuleJson.Usable(host, AgentModules.Release) || !ModuleJson.Supports(host, AgentModules.Release, ModuleActions.Upgrade))
+        {
+            return No(QuickActionReasons.Agent);
+        }
+
+        // Ältere Agents melden den Schalter nicht (null): dann lässt der Server es zu und der Agent lehnt selbst ab.
+        if (PolicyReport.Parse(host.ReportedPolicy)?.AllowReleaseUpgrade == false)
+        {
+            return No(QuickActionReasons.Policy);
+        }
+
+        if (!snapshots)
+        {
+            return No(QuickActionReasons.SnapshotOff);
+        }
+
+        if (!snapshot.Available)
+        {
+            return No(snapshot.Reason ?? QuickActionReasons.NoMapping);
+        }
+
+        return busy ? No(QuickActionReasons.Busy) : new QuickActionDto(true, null, integration, machine);
+    }
+
+    /// <summary>Meldung für eine abgelehnte Anfrage (der Dialog zeigt denselben Grund schon in seiner Sprache).</summary>
+    private static string UpgradeProblem(string reason) => reason switch
+    {
+        QuickActionReasons.FeatureOff => FeatureFlags.DisabledMessage(Feature.ReleaseUpgrades),
+        QuickActionReasons.NotReady => L.T("Für diesen Host steht kein nächstes Release an (oder er wurde noch nie geprüft).",
+            "There is no next release for this host (or it has never been checked)."),
+        QuickActionReasons.Method => L.T("Für diesen Weg führt AIOPatcher kein Release-Upgrade aus (z. B. Proxmox: eigener Pfad).",
+            "AIOPatcher does not run a release upgrade for this path (Proxmox, for example, has its own)."),
+        QuickActionReasons.Blockers => L.T("Es stehen noch Blocker im Weg; sie müssen erst weg.", "Blockers are still in the way; they have to go first."),
+        QuickActionReasons.Agent => L.T("Der Agent auf diesem Host kann das noch nicht; er aktualisiert sich gleich selbst.",
+            "The agent on this host cannot do this yet; it will update itself shortly."),
+        QuickActionReasons.Policy => L.T("Auf dem Host nicht freigegeben. Dort einmal ausführen: sudo aiopatcher-agent policy set allowReleaseUpgrade true",
+            "Not allowed on the host. Run there once: sudo aiopatcher-agent policy set allowReleaseUpgrade true"),
+        QuickActionReasons.SnapshotOff => L.T("Ohne den Schalter „Test-Snapshots“ gibt es keinen Snapshot – und ohne Snapshot kein Release-Upgrade.",
+            "Without the \"Test snapshots\" switch there is no snapshot - and without a snapshot there is no release upgrade."),
+        QuickActionReasons.Unsupported => L.T("Diese Verbindung kann keine Snapshots; ohne Snapshot kein Release-Upgrade.",
+            "This connection cannot take snapshots; without a snapshot there is no release upgrade."),
+        QuickActionReasons.Busy => JobPlanner.HostBusy,
+        _ => L.T("Der Host gehört zu keiner VM: ohne Snapshot kein Release-Upgrade.", "This host is not mapped to a VM: without a snapshot there is no release upgrade."),
+    };
+
+    /// <summary>Auftrag eines Upgrade-Jobs (Payload); null, wenn der Job keinen trägt.</summary>
+    public static ReleaseUpgradeRequest? UpgradeOf(PatchJob job)
+    {
+        if (job.Type != JobType.ReleaseUpgrade || job.Payload is not { Length: > 0 } json)
+        {
+            return null;
+        }
+
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize(json, PullJsonContext.Default.ReleaseUpgradeRequest);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Release-Upgrade starten – die riskanteste Aktion des Werkzeugs, deshalb in dieser Reihenfolge: prüfen, ob es
+    /// überhaupt gehen darf; prüfen, ob das Dashboard dasselbe Ziel meint wie der Server; Snapshot anlegen und auf ihn
+    /// warten; erst dann den Job einstellen. Scheitert der Snapshot, entsteht kein Job. Der Agent prüft vor dem
+    /// Eingriff noch einmal selbst.
+    /// </summary>
+    private static async Task<IResult> StartUpgrade(Guid id, StartUpgradeRequest request, ClaimsPrincipal user, AppDbContext db, FeatureFlags features,
+        ScanSchedule schedule, VirtualizationProviderFactory providers, AuditLog audit, CancellationToken ct)
+    {
+        var host = await db.Hosts.Include(h => h.Integration).SingleOrDefaultAsync(h => h.Id == id, ct);
+        if (host is null || host.IsRevoked)
+        {
+            return Results.NotFound();
+        }
+
+        var channel = ReleaseChannels.Normalize(schedule.ReleaseChannel);
+        var report = ReleaseServerModule.Parse(await db.ReleaseReadiness.AsNoTracking().FirstOrDefaultAsync(r => r.HostId == id, ct), channel);
+        var snapshots = features.IsOn(Feature.SnapshotTests);
+        var busy = await db.Jobs.AnyAsync(j => j.HostId == id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct);
+        var action = UpgradeAction(host, report, features.IsOn(Feature.ReleaseUpgrades), snapshots, QuickAction(host, snapshots), busy);
+        if (!action.Available)
+        {
+            return Results.Problem(UpgradeProblem(action.Reason!),
+                statusCode: action.Reason == QuickActionReasons.FeatureOff ? StatusCodes.Status403Forbidden : StatusCodes.Status409Conflict);
+        }
+
+        var target = report!.TargetName!;
+        if (!target.Equals(request.Target?.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.Problem(L.T($"Das Ziel hat sich geändert: Es geht auf {target}, im Dialog stand {request.Target}. Seite neu laden und noch einmal ansehen.",
+                $"The target changed: it would go to {target}, the dialog said {request.Target}. Reload the page and look again."),
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (providers.For(host.Integration!) is not { } provider)
+        {
+            return Results.Problem(UpgradeProblem(QuickActionReasons.Unsupported), statusCode: StatusCodes.Status409Conflict);
+        }
+
+        // Erzwungener Snapshot: Er muss fertig sein, bevor es einen Job gibt – nur so gibt es immer einen Weg zurück.
+        var snapshot = SnapshotNames.For(DateTime.UtcNow);
+        try
+        {
+            var task = await provider.StartSnapshotAsync(host.ExternalId!, snapshot, $"AIOPatcher before release upgrade to {target} ({host.Name})", ct);
+            var state = await WaitForSnapshotAsync(provider, host.ExternalId!, task, ct);
+            if (state.State != ProviderTaskState.Succeeded)
+            {
+                return Results.Problem(state.State == ProviderTaskState.Running
+                    ? L.T($"Der Snapshot {snapshot} ist nach {SnapshotTimeout.TotalMinutes:0} Minuten noch nicht fertig. Es wurde kein Upgrade angestoßen; später noch einmal versuchen.",
+                        $"Snapshot {snapshot} is not done after {SnapshotTimeout.TotalMinutes:0} minutes. No upgrade was started; try again later.")
+                    : L.T($"Der Snapshot ist fehlgeschlagen: {state.Error} Ohne Snapshot gibt es kein Release-Upgrade.",
+                        $"The snapshot failed: {state.Error} Without a snapshot there is no release upgrade."),
+                    statusCode: StatusCodes.Status502BadGateway);
+            }
+        }
+        catch (IntegrationException ex)
+        {
+            return Results.Problem(L.T($"Der Snapshot ist fehlgeschlagen: {ex.Message} Ohne Snapshot gibt es kein Release-Upgrade.",
+                $"The snapshot failed: {ex.Message} Without a snapshot there is no release upgrade."), statusCode: StatusCodes.Status502BadGateway);
+        }
+
+        var job = new PatchJob
+        {
+            HostId = id,
+            Type = JobType.ReleaseUpgrade,
+            Scope = PatchScope.All,
+            RequestedBy = $"admin:{user.Identity?.Name}",
+            Payload = System.Text.Json.JsonSerializer.Serialize(new ReleaseUpgradeRequest(target, report.Method, channel), PullJsonContext.Default.ReleaseUpgradeRequest),
+            Summary = L.T($"Release-Upgrade auf {target} (Snapshot {snapshot})", $"Release upgrade to {target} (snapshot {snapshot})"),
+        };
+        db.Jobs.Add(job);
+        audit.Add("release.upgrade", $"{host.Name}: {report.Codename ?? report.VersionId} → {target} ({report.Method}), snapshot {snapshot}",
+            siteId: host.SiteId, hostId: host.Id);
+        return !await JobPlanner.TrySaveAsync(db, ct)
+            ? Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict)
+            : Results.Ok(new UpgradeStartedDto(job.Id, snapshot, target));
+    }
+
+    /// <summary>So lange wartet der Server auf den Snapshot, bevor er die Anfrage aufgibt (ohne Job).</summary>
+    private static readonly TimeSpan SnapshotTimeout = TimeSpan.FromMinutes(5);
+
+    private static async Task<ProviderTaskStatus> WaitForSnapshotAsync(IVirtualizationProvider provider, string externalId, string task, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow + SnapshotTimeout;
+        while (true)
+        {
+            var status = await provider.GetTaskAsync(externalId, task, ct);
+            if (status.State != ProviderTaskState.Running || DateTime.UtcNow > deadline)
+            {
+                return status;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+        }
     }
 
     /// <summary>

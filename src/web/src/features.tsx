@@ -31,7 +31,8 @@ export type Feature =
   | "BackupJobChecks"
   | "SiteSharing"
   | "ContainerManagement"
-  | "UpdateFixes";
+  | "UpdateFixes"
+  | "ReleaseUpgrades";
 
 export interface FeatureState {
   feature: Feature;

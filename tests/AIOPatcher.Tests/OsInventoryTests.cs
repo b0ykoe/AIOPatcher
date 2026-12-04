@@ -37,7 +37,8 @@ public sealed class OsInventoryTests : IDisposable
         _connection.Dispose();
     }
 
-    private ManagedHost Host(string name, OsFamily os = OsFamily.Linux, bool releaseModule = true, string? kernel = null) => new()
+    /// <param name="canUpgrade">Agent meldet auch release.upgrade (älterer Agent kennt nur release.check).</param>
+    private ManagedHost Host(string name, OsFamily os = OsFamily.Linux, bool releaseModule = true, string? kernel = null, bool canUpgrade = true) => new()
     {
         Site = _site, Name = name, Hostname = name, CertificateThumbprint = name, OsFamily = os, LastSeenAt = Now,
         OsName = os == OsFamily.Linux ? "Debian GNU/Linux 12" : "Windows Server 2022", OsVersion = os == OsFamily.Linux ? "12" : "10.0.20348",
@@ -45,7 +46,9 @@ public sealed class OsInventoryTests : IDisposable
         ReportedModules = JsonSerializer.Serialize<List<ModuleInfo>>(
         [
             new(AgentModules.System, true, false, [ModuleActions.Describe]),
-            .. (releaseModule ? new[] { new ModuleInfo(AgentModules.Release, true, false, [ModuleActions.Check]) } : []),
+            .. (releaseModule
+                ? new[] { new ModuleInfo(AgentModules.Release, true, false, canUpgrade ? [ModuleActions.Check, ModuleActions.Upgrade] : [ModuleActions.Check]) }
+                : []),
         ], ModuleJson.Default.ListModuleInfo),
     };
 
@@ -162,6 +165,127 @@ public sealed class OsInventoryTests : IDisposable
         Assert.Equal(OsInventoryEndpoints.QuickActionReasons.FeatureOff, lockedRows["mapped"].Snapshot.Reason);
         Assert.True(lockedRows["mapped"].Backup.Available);
     }
+
+    /// <summary>
+    /// Release-Upgrade: Es geht nur, wenn alles zusammenkommt – Schalter an, Host bereit und ohne Blocker, Agent kann
+    /// es, lokal freigegeben, Snapshot-Weg vorhanden, kein Job unterwegs. Fehlt eines, nennt die Zeile den Grund.
+    /// </summary>
+    [Fact]
+    public async Task Upgrade_NeedsEverythingAtOnce_AndNamesWhatIsMissing()
+    {
+        var pve = new Integration { Name = "pve", Type = IntegrationType.Proxmox, Enabled = true, BaseUrl = "https://pve.example:8006", ProtectedSecret = "x" };
+        _db.Integrations.Add(pve);
+
+        var ready = Mapped("ready", pve);
+        var blocked = Mapped("blocked", pve);
+        var oldAgent = Mapped("oldAgent", pve, canUpgrade: false);
+        var forbidden = Mapped("forbidden", pve);
+        forbidden.ReportedPolicy = PolicyReport.Serialize(new AgentPolicyReport("All", AllowReleaseUpgrade: false));
+        var unmapped = Host("unmapped");
+        var newest = Mapped("newest", pve);
+        var busy = Mapped("busy", pve);
+        var windows = Host("win01", OsFamily.Windows, releaseModule: false);
+        _db.Hosts.AddRange(ready, blocked, oldAgent, forbidden, unmapped, newest, busy, windows);
+        await _db.SaveChangesAsync();
+
+        foreach (var host in new[] { ready, oldAgent, forbidden, unmapped, busy })
+        {
+            await StoreAsync(host, "trixie");
+        }
+
+        await StoreAsync(blocked, "trixie", new ReadinessFinding(ReadinessCodes.PendingUpdates, ReadinessSeverity.Blocker, "3 update(s) pending"));
+        await ReleaseServerModule.StoreAsync(_db, newest.Id, new ReleaseReadinessReport("debian", "forky", "14", null,
+            ReleaseReadinessReport.Methods.Apt, false, [], Now), CancellationToken.None);
+        _db.Jobs.Add(new PatchJob { HostId = busy.Id, Type = JobType.Patch, RequestedBy = "admin:test", Status = JobStatus.Queued });
+        await _db.SaveChangesAsync();
+
+        var options = new AIOPatcherOptions();
+        var features = new FeatureFlags(options);
+        await features.SetAsync(_db, Feature.ReleaseUpgrades, true, "admin:test", CancellationToken.None);
+        var rows = (await OsInventoryEndpoints.BuildAsync(_db, options, features, null, ReleaseChannels.Stable, CancellationToken.None))
+            .Hosts.ToDictionary(h => h.Host);
+
+        Assert.True(rows["ready"].Upgrade.Available);
+        Assert.Equal("pve", rows["ready"].Upgrade.Integration);
+        Assert.Equal(OsInventoryEndpoints.QuickActionReasons.Blockers, rows["blocked"].Upgrade.Reason);
+        Assert.Equal(OsInventoryEndpoints.QuickActionReasons.Agent, rows["oldAgent"].Upgrade.Reason);
+        Assert.Equal(OsInventoryEndpoints.QuickActionReasons.Policy, rows["forbidden"].Upgrade.Reason);
+        Assert.Equal(OsInventoryEndpoints.QuickActionReasons.NoMapping, rows["unmapped"].Upgrade.Reason);
+        Assert.Equal(OsInventoryEndpoints.QuickActionReasons.NotReady, rows["newest"].Upgrade.Reason);
+        Assert.Equal(OsInventoryEndpoints.QuickActionReasons.Busy, rows["busy"].Upgrade.Reason);
+        Assert.Equal(OsInventoryEndpoints.QuickActionReasons.NotReady, rows["win01"].Upgrade.Reason);
+
+        // Ohne Snapshot-Schalter gar nicht, und ohne den Funktionsschalter sowieso nicht
+        var withoutSnapshots = new AIOPatcherOptions { LockedFeatures = nameof(Feature.SnapshotTests) };
+        var snapshotFlags = new FeatureFlags(withoutSnapshots);
+        await snapshotFlags.SetAsync(_db, Feature.ReleaseUpgrades, true, "admin:test", CancellationToken.None);
+        var noSnapshot = await OsInventoryEndpoints.BuildAsync(_db, withoutSnapshots, snapshotFlags, null, ReleaseChannels.Stable, CancellationToken.None);
+        Assert.Equal(OsInventoryEndpoints.QuickActionReasons.SnapshotOff, noSnapshot.Hosts.Single(h => h.Host == "ready").Upgrade.Reason);
+
+        var off = await BuildAsync();
+        Assert.Equal(OsInventoryEndpoints.QuickActionReasons.FeatureOff, off.Hosts.Single(h => h.Host == "ready").Upgrade.Reason);
+    }
+
+    /// <summary>Notbremse: Geht der Schalter aus, während ein Upgrade-Job wartet, bekommt der Agent ihn nicht mehr.</summary>
+    [Fact]
+    public async Task SwitchOffWhileQueued_RejectsTheJob()
+    {
+        var host = Host("deb");
+        _db.Hosts.Add(host);
+        await _db.SaveChangesAsync();
+        var job = new PatchJob { HostId = host.Id, Type = JobType.ReleaseUpgrade, RequestedBy = "admin:test", Status = JobStatus.Queued };
+        _db.Jobs.Add(job);
+        await _db.SaveChangesAsync();
+
+        var next = await AgentEndpoints.SelectJobAsync(_db, host, null, Now, CancellationToken.None, new FeatureFlags(new AIOPatcherOptions()));
+
+        Assert.Null(next);
+        Assert.Equal(JobStatus.Rejected, job.Status);
+        Assert.Contains("Run release upgrades", job.Summary);
+    }
+
+    /// <summary>Ab Werk ist der Schalter aus, und er zählt als hohes Risiko.</summary>
+    [Fact]
+    public void ReleaseUpgrades_AreOffByDefault_AndRatedHigh()
+    {
+        var definition = FeatureFlags.Definitions.Single(d => d.Feature == Feature.ReleaseUpgrades);
+
+        Assert.False(definition.Default);
+        Assert.Equal(FeatureRisk.High, definition.Risk);
+        Assert.False(new FeatureFlags(new AIOPatcherOptions()).IsOn(Feature.ReleaseUpgrades));
+    }
+
+    /// <summary>Der Auftrag im Job trägt Ziel, Weg und Kanal – daran prüft der Host, ob er noch dasselbe meint.</summary>
+    [Fact]
+    public void UpgradeJob_CarriesTargetAndMethod()
+    {
+        var job = new PatchJob
+        {
+            HostId = Guid.NewGuid(),
+            Type = JobType.ReleaseUpgrade,
+            RequestedBy = "admin:test",
+            Payload = JsonSerializer.Serialize(new ReleaseUpgradeRequest("trixie", ReleaseReadinessReport.Methods.Apt, ReleaseChannels.Stable),
+                PullJsonContext.Default.ReleaseUpgradeRequest),
+        };
+
+        var request = OsInventoryEndpoints.UpgradeOf(job);
+
+        Assert.Equal("trixie", request!.TargetName);
+        Assert.Equal(ReleaseReadinessReport.Methods.Apt, request.Method);
+        Assert.Null(OsInventoryEndpoints.UpgradeOf(new PatchJob { HostId = job.HostId, Type = JobType.Patch, RequestedBy = "admin:test" }));
+    }
+
+    private ManagedHost Mapped(string name, Integration integration, bool canUpgrade = true)
+    {
+        var host = Host(name, canUpgrade: canUpgrade);
+        host.Integration = integration;
+        host.ExternalId = $"pve/qemu/{Math.Abs(name.GetHashCode()) % 900 + 100}";
+        return host;
+    }
+
+    private Task StoreAsync(ManagedHost host, string target, params ReadinessFinding[] findings) =>
+        ReleaseServerModule.StoreAsync(_db, host.Id, new ReleaseReadinessReport("debian", "bookworm", "12", target,
+            ReleaseReadinessReport.Methods.Apt, true, findings, Now), CancellationToken.None);
 
     /// <summary>Snapshot-Namen tragen das Präfix, an dem das Aufräumen alte AIOPatcher-Snapshots erkennt.</summary>
     [Fact]

@@ -616,6 +616,7 @@ Every function is a **module** with fixed actions. The agent rejects any other t
 | `users` | `list`, `change` |
 | `agent` | `update` (self-update), `renew` (client certificate) |
 | `monitoring` | `status` (installed Wazuh/Checkmk clients), `change` (install, point to a target, uninstall) |
+| `release` | `check`: how ready the host is for the next distribution release (read-only) · `upgrade`: run that release upgrade (Debian/Ubuntu; needs `allowReleaseUpgrade`, see [Local policy](#local-policy-on-the-host)) |
 | `serverupdate` | `update`: run `aiopatcher-update` on the host running the AIOPatcher server (only where the setup installed it) |
 
 Modules can be turned off **per host** in the dashboard (host → *Agent & modules*). The server then no longer assigns
@@ -850,6 +851,7 @@ dashboard shows it under Host → Settings → **Local policy** and marks deviat
   "allowMonitoringChanges": false,
   "allowServerUpdate": false,
   "allowUpdateRecipes": false,
+  "allowReleaseUpgrade": false,
   "disabledModules": []
 }
 ```
@@ -861,8 +863,15 @@ signed updates itself. `"trustServerUpdates": false` only allows updates with a 
 users (see [Compliance](#compliance-firewall-sshrdp-users), off by default) and removing old kernels while patching
 (see [Remove old kernels](#remove-old-kernels-apt)). `"allowSourceFixes": false` prevents the agent from disabling broken package sources (see [Broken package sources](#broken-package-sources-apt)). `"allowAutoUpdateChanges": false` prevents the dashboard from turning unattended-upgrades or Windows Update off or on (see [Auto-patch](#auto-patch)). `"allowMonitoringChanges": true` allows installing, reconfiguring and uninstalling Wazuh and Checkmk clients (see [Monitoring clients](#monitoring-clients-wazuh-checkmk), off by default). `"allowAppUpdates": false` forbids program updates via winget and container updates on this host
 (both also need `allowPatch: All`). `"allowUpdateRecipes": true` allows app update scripts such as mailcow's
-`update.sh` (see [Container update recipes](#container-update-recipes-mailcow--co), off by default). The policy applies in addition to the switches in the dashboard: only what both
-allow is executed.
+`update.sh` (see [Container update recipes](#container-update-recipes-mailcow--co), off by default).
+`"allowReleaseUpgrade": true` allows the distribution upgrade to the next release on this host (Debian: rewrite the
+distribution's own sources and `full-upgrade`, Ubuntu: `do-release-upgrade`). Off by default, and of all actions this
+is the one to think about twice: afterwards a host may not come back up. It also needs the *Run release upgrades*
+switch in the dashboard, a snapshot that AIOPatcher takes and waits for before the job even exists, a release check
+without blockers, and a confirmation per host. Right before it starts, the agent checks the host itself again and
+stops at any blocker, at a changed target release, or when a package source outside Debian's own still points at the
+old release. Nothing is rebooted afterwards. The policy applies in addition to the switches in the dashboard: only
+what both allow is executed.
 
 ## Agent (development)
 

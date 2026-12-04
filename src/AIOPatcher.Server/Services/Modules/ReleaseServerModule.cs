@@ -53,6 +53,13 @@ public sealed class ReleaseServerModule : ServerModule
 
     public override async Task<JsonElement?> HandleAsync(ModuleContext context, ManagedHost host, AgentTaskRecord task, TaskResultRequest result, CancellationToken ct)
     {
+        // Nach einem gelaufenen Release-Upgrade ist jeder gespeicherte Stand falsch: gleich neu prüfen lassen.
+        if (task.Action == ModuleActions.Upgrade)
+        {
+            host.ReleaseCheckRequestedAt = context.Now;
+            return null;
+        }
+
         if (PullJsonContext.FromElement(result.Payload, PullJsonContext.Default.ReleaseReadinessReport) is not { } report)
         {
             return null;

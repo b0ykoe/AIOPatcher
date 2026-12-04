@@ -456,15 +456,33 @@ public sealed class ServerUpdateModule : IAgentModule
 /// <summary>
 /// release.check: Bereitschaft für das nächste Distro-Release prüfen (Debian/Ubuntu). Reiner Lese-Auftrag – er
 /// aktualisiert keine Paketlisten, ändert keine Quellen und upgradet nichts; er sammelt nur Befunde für das Dashboard.
+/// release.upgrade: das Upgrade dann wirklich ausführen – nur mit policy.json "allowReleaseUpgrade", und der Agent
+/// prüft unmittelbar davor noch einmal selbst (siehe <see cref="DistroUpgrade"/>).
 /// </summary>
 public sealed class ReleaseModule : IAgentModule
 {
     public string Id => AgentModules.Release;
     public bool Available => OperatingSystem.IsLinux() && ReleaseReadinessCheck.Available;
-    public IReadOnlyList<string> Actions { get; } = [ModuleActions.Check];
+    public IReadOnlyList<string> Actions { get; } = [ModuleActions.Check, ModuleActions.Upgrade];
 
     public async Task<TaskOutcome> ExecuteAsync(AgentTask task, TaskContext context, CancellationToken ct)
     {
+        if (task.Action == ModuleActions.Upgrade)
+        {
+            if (!OperatingSystem.IsLinux())
+            {
+                return TaskOutcome.Rejected("Release upgrades only exist on Linux hosts.");
+            }
+
+            if (PullJsonContext.FromElement(task.Payload, PullJsonContext.Default.ReleaseUpgradeRequest) is not { } upgrade)
+            {
+                return TaskOutcome.Rejected("Release upgrade task without parameters.");
+            }
+
+            var (outcome, summary) = await DistroUpgrade.RunAsync(upgrade, context.Policy, context.Log, ct);
+            return new TaskOutcome(outcome, summary);
+        }
+
         // Kanal vom Server; ältere Server schicken keinen: dann nur stabile Releases.
         var channel = PullJsonContext.FromElement(task.Payload, PullJsonContext.Default.ReleaseCheckRequest)?.Channel;
         var report = await ReleaseReadinessCheck.CollectAsync(context.Log, ReleaseChannels.Normalize(channel) == ReleaseChannels.Prerelease, ct);

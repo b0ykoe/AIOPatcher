@@ -130,6 +130,12 @@ public static class ModuleActions
     /// <summary>release.check: Bereitschaft für das nächste Distro-Release prüfen (nur lesen).</summary>
     public const string Check = "check";
 
+    /// <summary>
+    /// release.upgrade: das Distributions-Upgrade wirklich ausführen (siehe <see cref="ReleaseUpgradeRequest"/>).
+    /// Braucht policy.json "allowReleaseUpgrade"; der Host prüft vorher selbst noch einmal, ob es gefahrlos geht.
+    /// </summary>
+    public const string Upgrade = "upgrade";
+
     /// <summary>updates.package: ein Update-Paket installieren, das der Server vorhält (siehe <see cref="UpdatePackageRequest"/>).</summary>
     public const string Package = "package";
 
@@ -235,7 +241,8 @@ public sealed record AgentPolicyReport(
     bool? AllowComposeEdit = null,
     string? ComposeRoot = null,
     IReadOnlyList<string>? DisabledModules = null,
-    bool? AllowUpdateFixes = null);
+    bool? AllowUpdateFixes = null,
+    bool? AllowReleaseUpgrade = null);
 
 /// <param name="BrokenSources">Paketquellen, die beim letzten apt-get update nicht ladbar waren (null = Agent prüft das nicht).</param>
 public sealed record UpdateScanResult(IReadOnlyList<AvailableUpdate> Updates, IReadOnlyList<BrokenAptSource>? BrokenSources = null);
@@ -351,6 +358,7 @@ public sealed record RenewAnswer(string CertificateSigningRequestPem);
 [JsonSerializable(typeof(HostMetrics))]
 [JsonSerializable(typeof(ReleaseReadinessReport))]
 [JsonSerializable(typeof(ReleaseCheckRequest))]
+[JsonSerializable(typeof(ReleaseUpgradeRequest))]
 [JsonSerializable(typeof(FirewallStatus))]
 [JsonSerializable(typeof(RemoteAccessList))]
 [JsonSerializable(typeof(UserList))]

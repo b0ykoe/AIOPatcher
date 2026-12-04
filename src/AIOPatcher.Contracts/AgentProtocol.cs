@@ -69,6 +69,13 @@ public enum JobType
     /// Läuft als updates.repair; braucht policy.json allowUpdateFixes.
     /// </summary>
     UpdateRepair,
+
+    /// <summary>
+    /// Distributions-Upgrade auf das nächste Release (Debian/Ubuntu; Payload = <see cref="ReleaseUpgradeRequest"/>).
+    /// Läuft als release.upgrade; braucht den Funktionsschalter, policy.json allowReleaseUpgrade und einen Snapshot,
+    /// den der Server vorher anlegt.
+    /// </summary>
+    ReleaseUpgrade,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PatchScope>))]

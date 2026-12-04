@@ -147,6 +147,8 @@ export interface AgentPolicyReport {
   allowComposeEdit?: boolean | null;
   /** Windows: Pakete von Hand installieren und Komponentenspeicher reparieren */
   allowUpdateFixes?: boolean | null;
+  /** Linux: Distributions-Upgrade auf das nächste Release ausführen lassen */
+  allowReleaseUpgrade?: boolean | null;
   /** Basisordner für bearbeitbare Compose-Dateien und neue Stacks */
   composeRoot?: string | null;
   disabledModules: string[] | null;
@@ -451,8 +453,13 @@ export interface ReleaseReadiness {
   targetIsPrerelease?: boolean;
 }
 
-/** Warum eine Schnellaktion im OS-Inventar nicht geht; null = sie geht. */
-export type QuickActionReason = "featureOff" | "noMapping" | "unsupported";
+/**
+ * Warum eine Schnellaktion im OS-Inventar nicht geht; null = sie geht. Die ersten drei gelten für Snapshot und
+ * Backup, die übrigen nur für das Release-Upgrade.
+ */
+export type QuickActionReason =
+  | "featureOff" | "noMapping" | "unsupported"
+  | "snapshotOff" | "agent" | "policy" | "notReady" | "blockers" | "method" | "busy";
 
 /** Schnellaktion je Host (Snapshot, Backup prüfen): geht sie, und wenn nicht, warum nicht. */
 export interface QuickAction {
@@ -488,6 +495,15 @@ export interface OsInventoryRow {
   findings: ReadinessFinding[];
   snapshot: QuickAction;
   backup: QuickAction;
+  /** Release-Upgrade ausführen: nur mit Schalter, Freigabe des Hosts, ohne Blocker und mit Snapshot-Weg. */
+  upgrade: QuickAction;
+}
+
+/** Antwort auf „Upgrade starten": der Snapshot stand vor dem Job. */
+export interface UpgradeStarted {
+  jobId: string;
+  snapshot: string;
+  target: string;
 }
 
 export interface OsInventory {
@@ -747,7 +763,7 @@ export interface EnrollmentToken {
 
 export type JobType =
   | "Scan" | "Patch" | "Reboot" | "AppUpdate" | "SystemChange" | "ContainerUpdate" | "ServerUpdate" | "ContainerManage"
-  | "UpdatePackage" | "UpdateRepair";
+  | "UpdatePackage" | "UpdateRepair" | "ReleaseUpgrade";
 export type PatchScope = "Security" | "All";
 /** SucceededWithErrors: Patch-Job, bei dem einzelne Updates gescheitert sind (Gruende am Job). */
 export type JobStatus = "Queued" | "Running" | "Succeeded" | "SucceededWithErrors" | "Failed" | "Rejected" | "Cancelled";
@@ -808,6 +824,8 @@ export function describeJob(job: Pick<Job, "type" | "scope" | "allowReboot">): s
       return t("jobType.updatePackage");
     case "UpdateRepair":
       return t("jobType.updateRepair");
+    case "ReleaseUpgrade":
+      return t("jobType.releaseUpgrade");
     case "Patch":
       return `${job.scope === "Security" ? t("jobType.security") : t("jobType.all")}${job.allowReboot ? t("jobType.plusReboot") : ""}`;
   }

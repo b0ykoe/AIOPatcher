@@ -9,6 +9,17 @@ Written for users, not as a list of commits.
 ## [Unreleased]
 
 ### Added
+- **Run the release upgrade from the dashboard (Debian/Ubuntu), with a snapshot first:** the distro upgrade was
+  read-only until now - AIOPatcher told you a host was ready and left the upgrade to you. The new **Run release
+  upgrades** switch (Settings → Features & security, off by default, rated high risk) turns it into a button in the
+  OS inventory. It is deliberately hard to fire by accident: AIOPatcher takes a snapshot of the host's VM and waits
+  for it, and only then does the job exist - if the snapshot fails, nothing happens. Every host has to be ready with
+  no blockers, has to allow it in its own `policy.json`
+  (`sudo aiopatcher-agent policy set allowReleaseUpgrade true`), and is ticked off separately in the dialog, even
+  when you upgrade several at once. Right before it starts, the agent checks the host again and stops at any blocker,
+  at a changed target release, or when a package source outside Debian's own still points at the old release; on
+  Debian it rewrites only the distribution's own sources, with a backup of every file. Nothing is rebooted
+  afterwards - that stays your call, and the host shows "Reboot required" until you do. Only admins see the button.
 - **New "OS inventory" tab under Inventory:** which operating system, which version and which kernel each host runs
   was only visible host by host. The new tab lists every host of the selected site with its operating system,
   release codename, running kernel, the result of the last release check (Ready, blockers, never checked), the next
