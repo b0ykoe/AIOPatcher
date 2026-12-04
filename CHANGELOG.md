@@ -9,6 +9,9 @@ Written for users, not as a list of commits.
 ## [Unreleased]
 
 ### Improved
+- **Approving a run takes one click:** a run waiting for approval could only be released on the run page, and the
+  start page offered the button only when exactly one run was waiting. "Needs attention" now always has **Approve**
+  next to "Show run", and a plan whose run is waiting shows the same button on its card under Patch plans.
 - **Failed jobs can be ticked off:** "Needs attention" counted every failed job of the last 7 days, so a handful of
   jobs that you had already looked at kept the start page red for a week. Next to "Show jobs" there is now "Mark as
   seen", and a failed job itself has the same button; the job list shows a small "seen" badge and the job page can

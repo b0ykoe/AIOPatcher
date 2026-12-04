@@ -70,6 +70,23 @@ export function PlansPage() {
       },
     });
 
+  // Freigabe direkt von der Plan-Karte: Der Lauf wartet, bis jemand zustimmt.
+  const approve = (run: RunSummary) =>
+    confirmAction({
+      title: t("plans.approveTitle", { plan: run.runbookName, wave: run.currentWaveName ?? "" }),
+      message: t("plans.approveText"),
+      confirmLabel: t("plans.approve"),
+      onConfirm: async () => {
+        try {
+          await api.post(`/api/runbook-runs/${run.id}/approve`);
+          notifySuccess(t("run.approved"));
+          void load();
+        } catch (e) {
+          notifyError(e);
+        }
+      },
+    });
+
   return (
     <>
       <PageHeader
@@ -153,8 +170,15 @@ export function PlansPage() {
                   </Text>
 
                   <Group mt="sm" gap="xs">
+                    {/* Wartet der Lauf auf eine Freigabe, steht sie hier - sonst sucht man sie auf der Lauf-Seite. */}
+                    {active?.status === "WaitingApproval" && can.operate && (
+                      <Button size="compact-xs" variant="light" color="violet" leftSection={<IconShieldCheck size={12} />} onClick={() => approve(active)}>
+                        {t("plans.approve")}
+                      </Button>
+                    )}
                     {active ? (
-                      <Button component={Link} to={`/runs/${active.id}`} size="compact-xs" variant="light" color="cyan" leftSection={<span className="dot dot-live" />}>{t("runbooks.openActive")}</Button>
+                      <Button component={Link} to={`/runs/${active.id}`} size="compact-xs" variant={active.status === "WaitingApproval" ? "subtle" : "light"} color="cyan"
+                        leftSection={<span className="dot dot-live" />}>{t("runbooks.openActive")}</Button>
                     ) : can.operate && (
                       <Button size="compact-xs" variant="light" leftSection={<IconPlayerPlay size={12} />} onClick={() => start(plan, members)} disabled={members === 0}>{t("plans.runNow")}</Button>
                     )}

@@ -152,9 +152,19 @@ export function OverviewPage() {
     todos.push({
       key: "approval", color: "violet", icon: <IconShieldCheck size={14} />, title: t("simple.approvalTitle", { count: waitingRuns.length }),
       text: `${runNames(waitingRuns)}. ${t("simple.approvalText")}`,
-      action: waitingRuns.length === 1 && can.operate
-        ? <Button size="compact-xs" variant="light" color="violet" onClick={() => approve(waitingRuns[0])}>{t("simple.approveNow")}</Button>
-        : <Button size="compact-xs" component={Link} to={waitingRuns.length === 1 ? `/runs/${waitingRuns[0].id}` : "/auto-patch"} variant="light" color="violet">{t("simple.showRun")}</Button>,
+      // Freigeben geht direkt von hier, auch wenn mehrere warten (dann der naechste in der Reihe).
+      action: (
+        <Group gap={6} wrap="nowrap">
+          {can.operate && (
+            <Button size="compact-xs" variant="light" color="violet" leftSection={<IconShieldCheck size={12} />} onClick={() => approve(waitingRuns[0])}>
+              {waitingRuns.length === 1 ? t("simple.approveNow") : t("simple.approveFirst", { plan: waitingRuns[0].runbookName })}
+            </Button>
+          )}
+          <Button size="compact-xs" component={Link} to={waitingRuns.length === 1 ? `/runs/${waitingRuns[0].id}` : "/auto-patch"} variant="subtle" color="violet">
+            {t("simple.showRun")}
+          </Button>
+        </Group>
+      ),
     });
   }
   if (pausedRuns.length > 0) {
