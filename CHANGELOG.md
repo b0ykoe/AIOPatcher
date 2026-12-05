@@ -8,6 +8,12 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Improved
+
+- **The switch that is missing is named:** with "Run release upgrades" turned off, the upgrade button was simply
+  gone while the row still read "Ready", and nothing said why. **Inventory → OS inventory** now names the switch and
+  links to **Settings → Features & security** — but only while a host is actually waiting for it.
+
 ### Fixed
 
 - **"Dry run" on Ubuntu, Proxmox and Windows hosts:** the greyed-out button read as if AIOPatcher could not upgrade

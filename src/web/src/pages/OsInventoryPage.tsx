@@ -25,6 +25,13 @@ const severityColor: Record<ReadinessSeverity, string> = {
 
 const resultColor = { Ok: "teal", Warning: "yellow", Failed: "red" } as const;
 
+/**
+ * Hosts, bei denen nur noch der Schalter „Release-Upgrade ausführen" fehlt: Ein Release steht an, nichts blockiert,
+ * und diesen Weg führt AIOPatcher selbst aus – dieselbe Bedingung wie UpgradeAction auf dem Server.
+ */
+const waitsForTheSwitch = (r: OsInventoryRow) =>
+  r.upgradeAvailable && r.blockers === 0 && (r.method === "apt" || r.method === "do-release-upgrade");
+
 interface QuickResult {
   status: "Ok" | "Warning" | "Failed";
   message: string;
@@ -167,6 +174,11 @@ export function OsInventoryPage() {
       ) : (
         <Stack gap="md">
           {!data.releaseChecks && <FeatureOffHint feature="ReleaseReadiness" />}
+
+          {/* Ist der Upgrade-Schalter aus, verschwindet der Knopf ersatzlos – an der Zeile steht dann „Bereit" und
+              sonst nichts. Also sagt die Seite, woran es liegt, aber nur wenn wirklich ein Host darauf wartet. */}
+          {can.admin && !isOn("ReleaseUpgrades") && data.hosts.some(waitsForTheSwitch)
+            && <FeatureOffHint feature="ReleaseUpgrades" />}
 
           {/* Support-Ende hängt nicht an der Release-Prüfung: Die Daten stehen auch ohne Schalter und ohne Agent da. */}
           <SupportAlert unsupported={s!.unsupported} ending={s!.supportEnding} />
