@@ -8,39 +8,14 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-05
+
+Everything around the distribution release this time: why you would upgrade at all (support dates, now for Windows
+too), what the upgrade would do before you start it, who runs it (the server, host after host), what is left
+afterwards, and the way back.
+
 ### Added
 
-- **Windows is in the release check: the feature update, and how long the release is supported:** until now
-  **Inventory → OS inventory** had nothing to say about a Windows host — no next release, no date, empty columns. Now
-  the agent reads which release is installed (product, 24H2/23H2, build) and asks Windows Update for exactly what the
-  patch run deliberately leaves alone: the feature update. If one is offered, it shows up as the next release, marked
-  *Offered*. AIOPatcher does not run it, and that stays deliberate: a feature update reboots the host several times by
-  itself and can roll itself back, which does not fit a job that promises not to reboot — so the button stays off
-  with that as its reason, and you start it on the host. What the check does tell you is what would stand in the way:
-  a pending reboot, too little room on the system drive, and the most common question of all — why nothing is offered
-  (a policy pinning the release, one forbidding OS upgrades, or a WSUS that has not approved it). Windows Server says
-  *Only from installation media*, because Windows Update does not offer in-place upgrades there. **The support dates
-  cover Windows too**, and the edition decides: Enterprise and Education are serviced twelve months longer than Home
-  and Pro, so the same 24H2 can be dead on one host and fine on the next — AIOPatcher reads the edition and uses the
-  right date. For Windows Server the end of extended support counts, since security updates run until then. ESU is
-  not counted as support (it costs and has to be booked), and LTSC/LTSB get no date at all rather than a wrong one:
-  they report the same release as ordinary Windows but run years longer. Hosts whose agent is too old to report the
-  module stay out of the check instead of showing empty columns.
-- **Release upgrades now run from a queue on the server, with a time of your choosing:** picking several hosts used
-  to mean the browser worked through them — it took a snapshot of each one while you waited (the request could sit
-  there for minutes), created every job right away so all hosts upgraded *at the same time*, and if you closed the
-  tab the rest of the list never happened. Now ticking the hosts puts them in a **queue**: the server takes each
-  snapshot, waits for it, runs the upgrade and waits for the result **before the next host begins**, so there is
-  never more than one release upgrade in flight. The dialog asks when the queue should start — right away or at a
-  set time — and for how long new hosts may be started ("within the next 4 hours"), which is the point: you can
-  queue the upgrades at your desk and let them run at night. Close the page or shut your computer down, it keeps
-  going. **Inventory → OS inventory** shows the queue above the list with what is running, what is waiting and what
-  each host ended with, and waiting hosts can be taken out again. If a host fails, the rest of its batch stays put
-  so you can look first, and you get one notification per batch instead of one per host. Before each host the server
-  checks everything again — switch, blockers, agent, local policy, snapshot path and the target release you
-  confirmed — and skips that one with a reason if something changed in the meantime. A patch freeze holds the queue
-  instead of discarding it, and the snapshot may now take up to an hour (it used to be five minutes, because an
-  HTTP request cannot wait longer than that).
 - **How long a release still gets security updates:** AIOPatcher told you which release came next, but never the
   reason to go there — whether the current one is still supported. **Inventory → OS inventory** and the **Distro
   upgrade** report now show that per host, and the start page lists the hosts that have run out, so a host on a dead
@@ -50,11 +25,25 @@ Written for users, not as a list of commits.
   architectures covered); **No updates** means nobody fixes holes on this host any more, and only a release upgrade
   brings it back. Hosts without support are sorted to the top of both lists and the report's CSV has two new columns.
   Ubuntu's ESM is not counted as support: Ubuntu Pro has to be signed up for, so a host without it gets nothing after
-  the standard five years — the hint says so and names the date Pro would reach. The dates are a list in AIOPatcher,
-  not a lookup on the web, so this also works without internet access; Proxmox VE and Proxmox Backup Server are left
-  out on purpose, because they have their own schedule and the dates of the Debian base underneath would be
-  misleading. Nothing of this needs the *Upgrade readiness* switch or a release check: the dates come from the system
+  the standard five years — the hint says so and names the date Pro would reach. The dates are a list inside
+  AIOPatcher, not a lookup on the web, so this works without internet access; Proxmox VE and Proxmox Backup Server
+  are left out on purpose, because they follow their own schedule and the dates of the Debian base underneath would
+  be misleading. None of this needs the *Upgrade readiness* switch or a release check: the dates come from the system
   the host reports anyway.
+- **Windows is in the release check: the feature update, and the support dates:** until now **Inventory → OS
+  inventory** had nothing to say about a Windows host — no next release, no date, empty columns. Now the agent reads
+  which release is installed (product, 24H2/23H2, build) and asks Windows Update for exactly what the patch run
+  deliberately leaves alone: the feature update. If one is offered, it shows up as the next release, marked
+  *Offered*. AIOPatcher does not run it, and that stays deliberate: a feature update reboots the host several times
+  by itself and can roll itself back, which does not fit a job that promises not to reboot — so the button stays off
+  with that as its reason, and you start it on the host. What the check does tell you is what would stand in the way:
+  a pending reboot, too little room on the system drive, and the most common question of all — why nothing is offered
+  (a policy pinning the release, one forbidding OS upgrades, or a WSUS that has not approved it). Windows Server says
+  *Only from installation media*, because Windows Update does not offer in-place upgrades there. For the support
+  dates the **edition** decides: Enterprise and Education are serviced twelve months longer than Home and Pro, so the
+  same 24H2 can be out of support on one host and fine on the next. For Windows Server the end of extended support
+  counts, because security updates run until then. ESU is not counted (it costs and has to be booked), and LTSC/LTSB
+  get no date at all rather than a wrong one — they report the same release as ordinary Windows but run years longer.
 - **Dry run before a release upgrade (Debian):** until now the only way to find out what the upgrade would do to a
   host was to run it. **Inventory → OS inventory** has a new **Dry run** column: it asks the host to compute the
   upgrade with the package sources of the new release and tells you how many packages would be upgraded, added or
@@ -65,8 +54,7 @@ Written for users, not as a list of commits.
   `/var/tmp`, lets apt read its lists and compute there, and removes the directory afterwards. The dry run needs
   neither the "Run release upgrades" switch nor a snapshot nor a release on the host itself — only "Upgrade
   readiness", so you can look before you decide anything. It is also in the upgrade dialog, right next to the
-  checkbox, and can still be started from there. Ubuntu has no dry run, because `do-release-upgrade` rewrites the
-  package sources itself.
+  checkbox. Ubuntu has no dry run, because `do-release-upgrade` rewrites the package sources itself.
 - **After a release upgrade: the job says what is left, and offers to do it:** AIOPatcher deliberately does not
   reboot after an upgrade and removes nothing by itself — but it also said nothing about what the upgrade had left
   on the host. A finished upgrade now ends with a look around (read-only) and names it in its summary, so it is in
@@ -91,6 +79,24 @@ Written for users, not as a list of commits.
   open jobs of that host (otherwise the rolled-back host would pick the same job up again, possibly the upgrade that
   just failed) and asks it for a fresh release check. Deleting and taking snapshots needs no new switch.
 
+### Improved
+
+- **Release upgrades now run from a queue on the server, at a time of your choosing:** picking several hosts used to
+  mean the browser worked through them — it took a snapshot of each one while you waited (the request could sit
+  there for minutes), created every job right away so all hosts upgraded *at the same time*, and if you closed the
+  tab the rest of the list never happened. Now ticking the hosts puts them in a **queue**: the server takes each
+  snapshot, waits for it, runs the upgrade and waits for the result **before the next host begins**, so there is
+  never more than one release upgrade in flight. The dialog asks when the queue should start — right away or at a
+  set time — and for how long new hosts may be started ("within the next 4 hours"), which is the point: you can
+  queue the upgrades at your desk and let them run at night. Close the page or shut your computer down, it keeps
+  going. **Inventory → OS inventory** shows the queue above the list with what is running, what is waiting and what
+  each host ended with, and waiting hosts can be taken out again. If a host fails, the rest of its batch stays put
+  so you can look first, and you get one notification per batch instead of one per host. Before each host the server
+  checks everything again — switch, blockers, agent, local policy, snapshot path and the target release you
+  confirmed — and skips that one with a reason if something changed in the meantime. A patch freeze holds the queue
+  instead of discarding it, and the snapshot may now take up to an hour (it used to be five minutes, because an
+  HTTP request cannot wait longer than that).
+
 ### Fixed
 
 - **A host with third-party package sources no longer looks ready for a release upgrade when it is not:** on Debian,
@@ -106,8 +112,9 @@ Written for users, not as a list of commits.
 
 ### Upgrade notes
 
-- **Agents update themselves**, and they need to: the dry run and the cleanup run on the host. Until a host has
-  updated, the dry run button stays greyed out with "cannot do the dry run yet" and cleaning up is refused.
+- **Agents update themselves**, and they need to: the dry run, the cleanup and the Windows release check all run on
+  the host. Until a host has updated, the dry run button stays greyed out with "cannot do the dry run yet", cleaning
+  up is refused, and Windows hosts stay out of the release check (no empty columns, they simply do not appear yet).
 - **Cleaning up needs a release on the host**, the same one as removing old kernels while patching:
   `sudo aiopatcher-agent policy set allowSystemChanges true`. Without it the host rejects the job.
 - **Rolling back stays off until you turn it on:** the new **Roll back to a snapshot** switch under *Settings →
@@ -116,7 +123,9 @@ Written for users, not as a list of commits.
   afterwards. Add them only if you want that way back:
   `pveum role modify AIOPatcher -privs "VM.Audit VM.Snapshot VM.Snapshot.Rollback VM.PowerMgmt Datastore.Audit Sys.Audit"`.
   Hetzner Cloud needs nothing extra. Listing, taking and deleting snapshots works as before.
-
+- **Release upgrades you start now go into the queue** instead of being set up while the dialog waits. Nothing to do
+  for it, but it looks different: the dialog closes right away, and the queue above the OS inventory shows where the
+  server is. Upgrades begin within about 15 seconds, or at the time you picked.
 
 ## [0.20.0] - 2026-12-04
 
