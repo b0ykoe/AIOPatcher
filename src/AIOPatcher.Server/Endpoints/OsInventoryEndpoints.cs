@@ -69,15 +69,20 @@ public static class OsInventoryEndpoints
     /// <param name="CanCheck">Agent kann release.check (Linux, Modul gemeldet und nicht abgeschaltet).</param>
     /// <param name="PreviewAction">Darf der Host einen Probelauf starten (und wenn nicht, warum nicht)?</param>
     /// <param name="Preview">Ergebnis des letzten Probelaufs; null = noch keiner gelaufen.</param>
+    /// <param name="Support">Sicherheitsunterstützung des laufenden Releases; null = kein Datum bekannt.</param>
     public sealed record OsInventoryRow(
         Guid HostId, string Host, string Site, OsFamily OsFamily, string Os, string? OsVersion, string? Kernel, string Status,
         string? Codename, string? VersionId, string? TargetName, string Method, bool UpgradeAvailable, int Blockers, int Warnings,
         DateTime? CheckedAt, bool TargetIsPrerelease, bool CanCheck,
         IReadOnlyList<ReportEndpoints.ReleaseFindingRow> Findings,
-        QuickActionDto Snapshot, QuickActionDto Backup, QuickActionDto Upgrade, QuickActionDto PreviewAction, PreviewDto? Preview);
+        QuickActionDto Snapshot, QuickActionDto Backup, QuickActionDto Upgrade, QuickActionDto PreviewAction, PreviewDto? Preview,
+        SupportStatus? Support);
 
     /// <param name="Linux">Hosts, für die es überhaupt eine Release-Prüfung gibt.</param>
-    public sealed record OsInventorySummary(int Hosts, int Linux, int Checked, int Unchecked, int UpgradeAvailable, int Ready, int Blocked);
+    /// <param name="Unsupported">Hosts auf einem Release, für das es keine Sicherheitsupdates mehr gibt.</param>
+    /// <param name="SupportEnding">Hosts, deren Unterstützung in weniger als einem halben Jahr endet.</param>
+    public sealed record OsInventorySummary(int Hosts, int Linux, int Checked, int Unchecked, int UpgradeAvailable, int Ready, int Blocked,
+        int Unsupported = 0, int SupportEnding = 0);
 
     /// <param name="ReleaseChecks">Schalter „Upgrade-Bereitschaft“ an; sonst bleiben die Release-Spalten leer.</param>
     public sealed record OsInventoryDto(DateTime GeneratedAt, Guid? SiteId, string? SiteName, bool ReleaseChecks, string Channel,
@@ -126,9 +131,12 @@ public static class OsInventoryEndpoints
 
     /// <summary>
     /// Ein Eintrag je Host (jedes Betriebssystem), mit dem letzten gespeicherten Ergebnis der Release-Prüfung. Oben
-    /// steht, was Arbeit macht: Blocker, dann bereit, dann neuestes Release, dann nie geprüft, dann ohne Prüfung.
+    /// steht, was Arbeit macht: ohne Sicherheitsunterstützung, dann Blocker, dann bereit, dann neuestes Release,
+    /// dann nie geprüft, dann ohne Prüfung.
     /// </summary>
-    public static async Task<OsInventoryDto> BuildAsync(AppDbContext db, AIOPatcherOptions options, FeatureFlags features, Guid? siteId, string channel, CancellationToken ct)
+    /// <param name="today">Stichtag für das Support-Ende; null = heute (setzen nur Tests, damit sie nicht mit der Zeit kippen).</param>
+    public static async Task<OsInventoryDto> BuildAsync(AppDbContext db, AIOPatcherOptions options, FeatureFlags features, Guid? siteId, string channel, CancellationToken ct,
+        DateOnly? today = null)
     {
         var now = DateTime.UtcNow;
         channel = ReleaseChannels.Normalize(channel);
@@ -160,13 +168,17 @@ public static class OsInventoryEndpoints
                 var snapshot = QuickAction(h, snapshots);
                 var backup = QuickAction(h, feature: true);
                 var upgrade = UpgradeAction(h, report, upgrades, snapshots, snapshot, busy.Contains(h.Id));
+
+                // Support-Ende hängt nicht an der Release-Prüfung: Es steht auch für Hosts da, die noch nie geprüft
+                // wurden (der Codename aus der Prüfung macht die Zuordnung nur genauer).
+                var support = DistroSupport.Status(h.OsName, report?.VersionId ?? h.OsVersion, report?.Codename ?? row?.Codename, today ?? DateOnly.FromDateTime(now));
                 return new OsInventoryRow(h.Id, h.Name, h.Site!.Name, h.OsFamily, h.OsName ?? h.OsFamily.ToString(), h.OsVersion, h.KernelVersion, status,
                     report?.Codename ?? row?.Codename, report?.VersionId ?? h.OsVersion, report?.TargetName ?? row?.TargetName,
                     report?.Method ?? row?.Method ?? ReleaseReadinessReport.Methods.None,
                     report?.UpgradeAvailable ?? row?.UpgradeAvailable ?? false, report?.Blockers ?? row?.Blockers ?? 0,
                     report?.Warnings ?? row?.Warnings ?? 0, row?.CheckedAt, report?.TargetIsPrerelease ?? false, canCheck,
                     report?.Findings.Select(x => new ReportEndpoints.ReleaseFindingRow(x.Code, x.Severity, x.Detail)).ToList() ?? [],
-                    snapshot, backup, upgrade, PreviewAction(h, report, releaseChecks), Preview(ReleaseServerModule.ParsePreview(row)));
+                    snapshot, backup, upgrade, PreviewAction(h, report, releaseChecks), Preview(ReleaseServerModule.ParsePreview(row)), support);
             })
             .OrderBy(Rank).ThenBy(r => r.Site).ThenBy(r => r.Host, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -179,10 +191,14 @@ public static class OsInventoryEndpoints
             linux.Count(r => r.CheckedAt is null),
             linux.Count(r => r.UpgradeAvailable),
             linux.Count(r => r.UpgradeAvailable && r.Blockers == 0),
-            linux.Count(r => r.UpgradeAvailable && r.Blockers > 0));
+            linux.Count(r => r.UpgradeAvailable && r.Blockers > 0),
+            rows.Count(r => r.Support?.State == SupportState.Ended),
+            rows.Count(r => r.Support?.State == SupportState.EndingSoon));
         return new OsInventoryDto(now, siteId, siteName, releaseChecks, channel, summary, rows);
 
-        static int Rank(OsInventoryRow r) => r.OsFamily != OsFamily.Linux ? 4
+        // Ohne Sicherheitsupdates ganz nach oben: das drängt mehr als ein Blocker auf dem Weg zum nächsten Release.
+        static int Rank(OsInventoryRow r) => r.Support?.State == SupportState.Ended ? -1
+            : r.OsFamily != OsFamily.Linux ? 4
             : r.CheckedAt is null ? 3
             : !r.UpgradeAvailable ? 2
             : r.Blockers > 0 ? 0

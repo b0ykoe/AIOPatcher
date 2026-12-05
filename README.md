@@ -883,6 +883,27 @@ how many packages would be upgraded, added or removed, how much there is to down
 space, which packages would go, and for every source that points at the old release whether the address already
 offers the new one. Ubuntu has no dry run: `do-release-upgrade` rewrites the sources itself.
 
+### How long a release gets security updates
+
+*Inventory → OS inventory* and the *Distro upgrade* report show for every Debian and Ubuntu host how long its release
+still gets security updates, and the start page lists the hosts that have run out. This is the reason to upgrade at
+all, so it depends on neither the *Upgrade readiness* switch nor an agent that can run the release check: the dates
+come from the system the host reports anyway. Hosts without support are sorted to the top of both lists, and the
+report's CSV carries the state and the date.
+
+A supported release shows its last day with security updates, and *Ends soon* appears half a year before it.
+*Debian LTS* means the regular three years are over and the LTS team has taken over — the same sources keep working,
+so there is nothing to do, but fewer packages and architectures are covered. *No updates* means nobody fixes holes on
+this host any more; only a release upgrade brings it back into support. Ubuntu's ESM does not count as support here:
+Ubuntu Pro has to be signed up for, so a host without it gets nothing after the standard five years — the hint says
+so and names the date Pro would reach.
+
+The dates are a list in the code (`DistroSupport` in `AIOPatcher.Contracts`), not a lookup on the web: the dashboard
+works without internet access, and a misread third-party service would be worse than a date somebody enters by hand.
+When a release appears or a distribution changes its schedule, that list is the one place to update. Proxmox VE and
+Proxmox Backup Server are left out on purpose — they follow their own schedule, and the dates of the Debian base
+underneath would be misleading.
+
 ### After the upgrade
 
 AIOPatcher deliberately does not reboot after a release upgrade and removes nothing on its own. So that neither is

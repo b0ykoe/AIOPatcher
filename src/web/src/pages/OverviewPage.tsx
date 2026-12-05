@@ -104,6 +104,9 @@ export function OverviewPage() {
   const kev = active.filter((h) => h.kevUpdates > 0);
   const security = active.filter((h) => h.securityUpdates > 0 && h.kevUpdates === 0);
   const reboot = active.filter((h) => h.rebootRequired);
+  // Release ohne Sicherheitsunterstützung: zählt wie eine offene Lücke, nur dass kein Patch sie schließt.
+  const unsupported = active.filter((h) => h.support?.state === "Ended");
+  const supportEnding = active.filter((h) => h.support?.state === "EndingSoon");
   const offline = active.filter((h) => h.status === "Offline");
   const unplanned = active.filter((h) => !h.planId && !h.planExcluded);
   const doublePatch = active.filter((h) => h.autoPatch.enabled && h.nativeAutoUpdatesEnabled);
@@ -215,6 +218,22 @@ export function OverviewPage() {
       action: can.operate && isOn("PatchJobs") && (
         <Button size="compact-xs" variant="light" color="pink" onClick={() => run(security.map((h) => h.id), "Patch", t("simple.securityTitle", { count: security.length }), names(security))}>
           {t("simple.installNow")}
+        </Button>
+      ),
+    });
+  }
+  // Nach den Lücken, vor dem Neustart: Ein Release ohne Updates ist kein Notfall von heute, aber es löst sich nie
+  // von selbst. „Endet bald“ nur, wenn nicht schon Hosts ganz ohne Unterstützung laufen – eine Zeile genügt.
+  if (unsupported.length > 0 || supportEnding.length > 0) {
+    const over = unsupported.length > 0;
+    const list = over ? unsupported : supportEnding;
+    todos.push({
+      key: "support", color: over ? "red" : "orange", icon: <IconShieldExclamation size={14} />,
+      title: over ? t("support.unsupportedTitle", { count: list.length }) : t("support.endingTitle", { count: list.length }),
+      text: `${names(list)}. ${over ? t("support.unsupportedText") : t("support.endingText")}`,
+      action: (
+        <Button size="compact-xs" variant="light" color={over ? "red" : "orange"} component={Link} to="/inventory?tab=os">
+          {t("support.showHosts")}
         </Button>
       ),
     });

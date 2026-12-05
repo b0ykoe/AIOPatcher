@@ -3,12 +3,13 @@ import { Link } from "react-router";
 import { Alert, Anchor, Badge, Button, Card, Group, Loader, SimpleGrid, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconArrowUpCircle, IconDownload, IconPrinter, IconRefresh, IconServer, IconVersions } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, formatDateTime, formatRelative, type ReadinessSeverity, type ReleaseChannel, type ReleaseMethod } from "../api";
+import { api, formatDateTime, formatRelative, type ReadinessSeverity, type ReleaseChannel, type ReleaseMethod, type Support } from "../api";
 import { useCan } from "../App";
 import { useSiteScope } from "../siteScope";
 import { FeatureOffHint } from "../features";
 import { EmptyState, errorText, notifyError, notifySuccess, PageHeader, StatCard } from "../components/ui";
 import { PrereleaseBadge } from "../components/ReleaseReadinessCard";
+import { SupportAlert, SupportBadge } from "../components/SupportBadge";
 
 const tabular = { fontVariantNumeric: "tabular-nums" } as const;
 
@@ -41,6 +42,8 @@ interface ReleaseRow {
   findings: Finding[];
   /** Ziel ist eine Vorabversion (nur im Kanal "prerelease") */
   targetIsPrerelease?: boolean;
+  /** Sicherheitsunterstützung des laufenden Releases; null = kein Datum bekannt */
+  support?: Support | null;
 }
 
 interface ReleaseReport {
@@ -48,7 +51,13 @@ interface ReleaseReport {
   siteName: string | null;
   /** Schalter „Upgrade-Bereitschaft“ an; sonst bleibt der Bericht leer. */
   enabled: boolean;
-  summary: { hosts: number; checked: number; unchecked: number; upgradeAvailable: number; ready: number; blocked: number; newest: number };
+  summary: {
+    hosts: number; checked: number; unchecked: number; upgradeAvailable: number; ready: number; blocked: number; newest: number;
+    /** Hosts auf einem Release ohne Sicherheitsunterstützung */
+    unsupported: number;
+    /** Hosts, deren Unterstützung in weniger als einem halben Jahr endet */
+    supportEnding: number;
+  };
   hosts: ReleaseRow[];
   /** Release-Kanal (Einstellungen → Allgemein) */
   channel?: ReleaseChannel;
@@ -61,8 +70,9 @@ interface BulkCheck {
 }
 
 /**
- * Bericht „Distro-Upgrade“: für jeden Linux-Host das nächste Release und was ihm im Weg steht, dazu ein Knopf, der
- * alle Hosts auf einmal prüfen lässt. Nur lesend – AIOPatcher führt kein Release-Upgrade aus.
+ * Bericht „Distro-Upgrade“: für jeden Linux-Host, wie lange sein Release noch Sicherheitsupdates bekommt, welches
+ * Release als nächstes käme und was ihm im Weg steht, dazu ein Knopf, der alle Hosts auf einmal prüfen lässt. Der
+ * Bericht selbst ist nur lesend; gestartet wird ein Upgrade im OS-Inventar.
  */
 export function ReleaseReportPage() {
   const { t } = useTranslation();
@@ -142,6 +152,9 @@ export function ReleaseReportPage() {
             AIOPatcher · {t("release.title")} · {report.siteName ?? t("hostsPage.allSites")} · {formatDateTime(report.generatedAt)}
           </Text>
 
+          {/* Steht bewusst über den Kennzahlen und wird mitgedruckt: Das ist der Grund, überhaupt zu upgraden. */}
+          <SupportAlert unsupported={s!.unsupported} ending={s!.supportEnding} />
+
           <SimpleGrid cols={{ base: 2, md: 4 }} spacing="md">
             <StatCard label={t("releaseReport.statUpgrade")} value={s!.upgradeAvailable} icon={<IconVersions size={20} />} color="blue"
               hint={t("releaseReport.statUpgradeHint", { count: s!.hosts })} />
@@ -179,8 +192,11 @@ export function ReleaseReportPage() {
                           <Text size="xs" c="dimmed">{r.site}</Text>
                         </Table.Td>
                         <Table.Td>
-                          <Text size="sm">{r.codename ?? r.versionId ?? "–"}</Text>
-                          <Text size="xs" c="dimmed">{r.os}</Text>
+                          <Stack gap={2} align="flex-start">
+                            <Text size="sm">{r.codename ?? r.versionId ?? "–"}</Text>
+                            <Text size="xs" c="dimmed">{r.os}</Text>
+                            <SupportBadge support={r.support} />
+                          </Stack>
                         </Table.Td>
                         <Table.Td>
                           <Group gap="xs" wrap="nowrap">

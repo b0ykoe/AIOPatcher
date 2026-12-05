@@ -110,7 +110,10 @@ public sealed class ReportTests : IDisposable
     [Fact]
     public async Task ReleaseReport_SortsBlockersFirst_AndCountsStates()
     {
+        L.Use("en"); // der Bericht nennt die Phase der Unterstützung im Klartext
         var now = DateTime.UtcNow;
+        // Fester Stichtag für das Support-Ende: Sonst würde die Reihenfolge kippen, sobald jammy aus der Unterstützung läuft.
+        var today = new DateOnly(2026, 12, 5);
         var site = new Site { Name = "Homelab" };
         ManagedHost Host(string name, OsFamily family = OsFamily.Linux) =>
             new() { Site = site, Name = name, Hostname = name, CertificateThumbprint = name, LastSeenAt = now, OsFamily = family };
@@ -129,7 +132,7 @@ public sealed class ReportTests : IDisposable
         await ReleaseServerModule.StoreAsync(_db, newest.Id, new ReleaseReadinessReport("debian", "forky", "14", null,
             ReleaseReadinessReport.Methods.Apt, false, [], now), CancellationToken.None);
 
-        var report = await ReportEndpoints.BuildReleaseAsync(_db, new AIOPatcherOptions(), new FeatureFlags(new AIOPatcherOptions()), null, ReleaseChannels.Stable, CancellationToken.None);
+        var report = await ReportEndpoints.BuildReleaseAsync(_db, new AIOPatcherOptions(), new FeatureFlags(new AIOPatcherOptions()), null, ReleaseChannels.Stable, CancellationToken.None, today);
 
         Assert.True(report.Enabled);
         Assert.Equal(4, report.Summary.Hosts); // der Windows-Host steht nicht im Bericht
@@ -142,9 +145,18 @@ public sealed class ReportTests : IDisposable
         Assert.Equal(1, report.Hosts[0].Blockers);
         Assert.Null(report.Hosts[3].CheckedAt);
 
+        // Support-Ende: bookworm wird von Debian LTS getragen, jammy läuft in weniger als einem halben Jahr aus.
+        Assert.Equal(0, report.Summary.Unsupported);
+        Assert.Equal(1, report.Summary.SupportEnding);
+        Assert.Equal(SupportState.Extended, report.Hosts[0].Support?.State);
+        Assert.Equal(SupportState.EndingSoon, report.Hosts[1].Support?.State);
+        Assert.Null(report.Hosts[2].Support); // forky: noch kein Zeitplan
+
         var csv = ReportEndpoints.ToCsv(report);
         Assert.Contains("heldPackages", csv);
         Assert.Contains("linux-image-amd64", csv);
+        Assert.Contains("2027-05-31", csv);
+        Assert.Contains("ends soon", csv);
     }
 
     /// <summary>Schalter aus: der Bericht bleibt leer, statt alte Stände zu zeigen.</summary>

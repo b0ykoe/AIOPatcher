@@ -226,17 +226,10 @@ public sealed record ReleaseReadinessReport(
 public static class DistroReleases
 {
     /// <summary>
-    /// Debian: Codename, VERSION_ID und ob das Release schon erschienen ist (false = noch testing) in Reihenfolge.
-    /// Erscheint ein neues Release: dort Released auf true setzen und den nächsten Codename mit false anhängen.
+    /// Debian-Releases in ihrer Reihenfolge: Die Liste steht bei den Support-Daten (<see cref="DistroSupport.Debian"/>),
+    /// damit es nur eine Stelle gibt, an der ein neues Release eingetragen wird.
     /// </summary>
-    public static readonly IReadOnlyList<(string Codename, string Version, bool Released)> Debian =
-    [
-        ("buster", "10", true),
-        ("bullseye", "11", true),
-        ("bookworm", "12", true),
-        ("trixie", "13", true),
-        ("forky", "14", false),
-    ];
+    public static IReadOnlyList<DistroRelease> Debian => DistroSupport.Debian;
 
     /// <summary>Ist das ein bekannter Debian-Codename, der noch nicht erschienen ist (testing)?</summary>
     public static bool IsDebianPrerelease(string? codename) =>

@@ -195,6 +195,8 @@ export interface HostSummary {
   usage: { at: string; cpu: number; memory: number; disk: number | null } | null;
   /** Weg der letzten Agent-Anfrage: "direct" (intern) oder "public" (über den Reverse Proxy) */
   channel?: "direct" | "public" | null;
+  /** Sicherheitsunterstützung des laufenden Releases; null = kein Datum bekannt (Windows, andere Distribution) */
+  support?: Support | null;
 }
 
 export const splitTags = (tags: string | null | undefined) => (tags ? tags.split(",") : []);
@@ -454,6 +456,31 @@ export interface ReleaseReadiness {
 }
 
 /**
+ * Phase der Sicherheitsunterstützung eines Releases: läuft noch, endet bald (ein halbes Jahr), wird nur noch von
+ * Debian LTS getragen, oder ist vorbei.
+ */
+export type SupportState = "Supported" | "EndingSoon" | "Extended" | "Ended";
+
+/** Wie lange bekommt das laufende Release noch Sicherheitsupdates? Fehlt ganz, wenn kein Datum bekannt ist. */
+export interface Support {
+  state: SupportState;
+  /** Erkanntes Release, z. B. "Debian 12 (bookworm)" */
+  release: string;
+  /** Letzter Tag mit Sicherheitsupdates ohne weiteres Zutun ("JJJJ-MM-TT") */
+  end: string;
+  /** Tage bis end; negativ = so lange schon vorbei */
+  days: number;
+  /** Ende der regulären Unterstützung (bei Debian liegt danach noch LTS) */
+  securityEnd: string | null;
+  /** Ende der Verlängerung; null = keine bekannt */
+  extendedEnd: string | null;
+  /** Name der Verlängerung ("Debian LTS", "Ubuntu Pro (ESM)"); null = keine bekannt */
+  extension: string | null;
+  /** Die Verlängerung muss jemand anmelden und bezahlen: sie trägt nicht von allein */
+  extensionIsPaid: boolean;
+}
+
+/**
  * Warum eine Schnellaktion im OS-Inventar nicht geht; null = sie geht. Die ersten drei gelten für Snapshot und
  * Backup, die übrigen nur für das Release-Upgrade.
  */
@@ -501,6 +528,8 @@ export interface OsInventoryRow {
   previewAction: QuickAction;
   /** Ergebnis des letzten Probelaufs; null = noch keiner gelaufen. */
   preview: ReleasePreview | null;
+  /** Sicherheitsunterstützung des laufenden Releases; null = kein Datum bekannt (andere Distribution, Proxmox). */
+  support: Support | null;
 }
 
 /** Eine Paketquelle im Probelauf: Welche Suite bräuchte sie, und bietet die Adresse das neue Release schon an? */
@@ -582,7 +611,13 @@ export interface OsInventory {
   /** Schalter „Upgrade-Bereitschaft“ an; sonst bleiben die Release-Spalten leer. */
   releaseChecks: boolean;
   channel: ReleaseChannel;
-  summary: { hosts: number; linux: number; checked: number; unchecked: number; upgradeAvailable: number; ready: number; blocked: number };
+  summary: {
+    hosts: number; linux: number; checked: number; unchecked: number; upgradeAvailable: number; ready: number; blocked: number;
+    /** Hosts auf einem Release ohne Sicherheitsunterstützung */
+    unsupported: number;
+    /** Hosts, deren Unterstützung in weniger als einem halben Jahr endet */
+    supportEnding: number;
+  };
   hosts: OsInventoryRow[];
 }
 
@@ -917,6 +952,15 @@ export function formatRelative(iso: string | null): string {
 
 export function formatDateTime(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString(locale()) : "–";
+}
+
+/**
+ * Reines Datum ("JJJJ-MM-TT") ohne Uhrzeit und ohne Zeitzone: selbst zusammengesetzt, weil new Date("2026-08-31")
+ * UTC-Mitternacht meint und westlich von Greenwich den Vortag anzeigen würde.
+ */
+export function formatDay(day: string | null): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(day ?? "");
+  return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).toLocaleDateString(locale()) : "–";
 }
 
 /** .NET TimeSpan ("d.hh:mm:ss.fffffff" bzw. "hh:mm:ss") → "3 T 4 Std." */

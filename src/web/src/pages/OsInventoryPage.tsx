@@ -9,6 +9,7 @@ import { useSiteScope } from "../siteScope";
 import { FeatureOffHint, useFeatures } from "../features";
 import { EmptyState, errorText, notifyError, notifySuccess, PageHeader, StatCard } from "../components/ui";
 import { PrereleaseBadge } from "../components/ReleaseReadinessCard";
+import { SupportAlert, SupportBadge } from "../components/SupportBadge";
 import { PreviewCell } from "../components/ReleasePreviewCell";
 import { ReleaseUpgradeModal } from "../components/ReleaseUpgradeModal";
 import { SnapshotsModal } from "../components/SnapshotsModal";
@@ -35,8 +36,9 @@ interface BulkCheck {
 }
 
 /**
- * Inventar → OS-Inventar: für jeden Host das Betriebssystem, der laufende Kernel und der letzte Stand der
- * Release-Prüfung, dazu je Zeile Snapshot und Backup-Prüfung. Nur lesend – AIOPatcher upgradet keine Releases.
+ * Inventar → OS-Inventar: für jeden Host das Betriebssystem, der laufende Kernel, wie lange das Release noch
+ * Sicherheitsupdates bekommt und der letzte Stand der Release-Prüfung. Je Zeile Snapshot, Backup-Prüfung, Probelauf
+ * und – nur mit Schalter, Freigabe und Snapshot – das Release-Upgrade selbst.
  */
 export function OsInventoryPage() {
   const { t } = useTranslation();
@@ -165,6 +167,9 @@ export function OsInventoryPage() {
         <Stack gap="md">
           {!data.releaseChecks && <FeatureOffHint feature="ReleaseReadiness" />}
 
+          {/* Support-Ende hängt nicht an der Release-Prüfung: Die Daten stehen auch ohne Schalter und ohne Agent da. */}
+          <SupportAlert unsupported={s!.unsupported} ending={s!.supportEnding} />
+
           <SimpleGrid cols={{ base: 2, md: 4 }} spacing="md">
             <StatCard label={t("osInventory.statHosts")} value={s!.hosts} icon={<IconDeviceDesktop size={20} />} color="violet"
               hint={t("osInventory.statHostsHint", { linux: s!.linux, windows: s!.hosts - s!.linux })} />
@@ -204,8 +209,11 @@ export function OsInventoryPage() {
                           <Text size="xs" c="dimmed">{r.site}</Text>
                         </Table.Td>
                         <Table.Td>
-                          <Text size="sm">{r.os}</Text>
-                          <Text size="xs" c="dimmed">{[r.codename, r.versionId ?? r.osVersion].filter(Boolean).join(" · ") || "–"}</Text>
+                          <Stack gap={2} align="flex-start">
+                            <Text size="sm">{r.os}</Text>
+                            <Text size="xs" c="dimmed">{[r.codename, r.versionId ?? r.osVersion].filter(Boolean).join(" · ") || "–"}</Text>
+                            <SupportBadge support={r.support} />
+                          </Stack>
                         </Table.Td>
                         <Table.Td>
                           <Text size="xs" ff="monospace">{r.kernel ?? "–"}</Text>

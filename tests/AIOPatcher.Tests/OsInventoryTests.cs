@@ -18,6 +18,7 @@ namespace AIOPatcher.Tests;
 public sealed class OsInventoryTests : IDisposable
 {
     private static readonly DateTime Now = new(2026, 12, 4, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly DateOnly Today = DateOnly.FromDateTime(Now);
 
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
     private readonly AppDbContext _db;
@@ -52,10 +53,11 @@ public sealed class OsInventoryTests : IDisposable
         ], ModuleJson.Default.ListModuleInfo),
     };
 
+    /// <summary>Immer mit festem Stichtag: Sonst würde die Reihenfolge kippen, sobald ein Release aus der Unterstützung läuft.</summary>
     private Task<OsInventoryEndpoints.OsInventoryDto> BuildAsync(AIOPatcherOptions? options = null)
     {
         options ??= new AIOPatcherOptions();
-        return OsInventoryEndpoints.BuildAsync(_db, options, new FeatureFlags(options), null, ReleaseChannels.Stable, CancellationToken.None);
+        return OsInventoryEndpoints.BuildAsync(_db, options, new FeatureFlags(options), null, ReleaseChannels.Stable, CancellationToken.None, Today);
     }
 
     /// <summary>Jedes Betriebssystem steht in der Liste; Arbeit zuerst, Windows (ohne Release-Pfad) zuletzt.</summary>
@@ -202,7 +204,7 @@ public sealed class OsInventoryTests : IDisposable
         var options = new AIOPatcherOptions();
         var features = new FeatureFlags(options);
         await features.SetAsync(_db, Feature.ReleaseUpgrades, true, "admin:test", CancellationToken.None);
-        var rows = (await OsInventoryEndpoints.BuildAsync(_db, options, features, null, ReleaseChannels.Stable, CancellationToken.None))
+        var rows = (await OsInventoryEndpoints.BuildAsync(_db, options, features, null, ReleaseChannels.Stable, CancellationToken.None, Today))
             .Hosts.ToDictionary(h => h.Host);
 
         Assert.True(rows["ready"].Upgrade.Available);
@@ -286,6 +288,40 @@ public sealed class OsInventoryTests : IDisposable
     private Task StoreAsync(ManagedHost host, string target, params ReadinessFinding[] findings) =>
         ReleaseServerModule.StoreAsync(_db, host.Id, new ReleaseReadinessReport("debian", "bookworm", "12", target,
             ReleaseReadinessReport.Methods.Apt, true, findings, Now), CancellationToken.None);
+
+    /// <summary>
+    /// Support-Ende je Zeile: Es steht auch ohne Release-Prüfung da (aus dem gemeldeten System), zählt in der
+    /// Zusammenfassung mit, und ein Release ohne Sicherheitsupdates steht ganz oben – über jedem Blocker.
+    /// </summary>
+    [Fact]
+    public async Task Inventory_ShowsSupportEnd_AndPutsUnsupportedHostsFirst()
+    {
+        var blocked = Host("aa-blocked");
+        var old = Host("zz-old", releaseModule: false);
+        old.OsName = "Debian GNU/Linux 11 (bullseye)";
+        old.OsVersion = "11";
+        var windows = Host("win01", OsFamily.Windows, releaseModule: false);
+        _db.Hosts.AddRange(blocked, old, windows);
+        await _db.SaveChangesAsync();
+        await StoreAsync(blocked, "trixie", new ReadinessFinding(ReadinessCodes.HeldPackages, ReadinessSeverity.Blocker, "linux-image-amd64"));
+
+        var inventory = await BuildAsync();
+
+        // Der nie geprüfte bullseye-Host steht vor dem Host mit Blocker: Für ihn gibt es gar keine Updates mehr.
+        Assert.Equal(new[] { "zz-old", "aa-blocked", "win01" }, inventory.Hosts.Select(h => h.Host).ToArray());
+        Assert.Equal(1, inventory.Summary.Unsupported);
+        Assert.Equal(0, inventory.Summary.SupportEnding);
+
+        var ended = inventory.Hosts[0].Support;
+        Assert.Equal(SupportState.Ended, ended?.State);
+        Assert.Equal("Debian 11 (bullseye)", ended?.Release);
+        Assert.Null(inventory.Hosts[0].CheckedAt); // ohne Release-Prüfung, trotzdem bewertet
+
+        // bookworm: reguläre Unterstützung vorbei, Debian LTS trägt weiter – das ist kein Grund zur Eile.
+        Assert.Equal(SupportState.Extended, inventory.Hosts[1].Support?.State);
+        Assert.Equal("Debian LTS", inventory.Hosts[1].Support?.Extension);
+        Assert.Null(inventory.Hosts[2].Support); // Windows: hier kein Datum
+    }
 
     /// <summary>Snapshot-Namen tragen das Präfix, an dem das Aufräumen alte AIOPatcher-Snapshots erkennt.</summary>
     [Fact]

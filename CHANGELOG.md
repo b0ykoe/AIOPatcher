@@ -10,6 +10,20 @@ Written for users, not as a list of commits.
 
 ### Added
 
+- **How long a release still gets security updates:** AIOPatcher told you which release came next, but never the
+  reason to go there — whether the current one is still supported. **Inventory → OS inventory** and the **Distro
+  upgrade** report now show that per host, and the start page lists the hosts that have run out, so a host on a dead
+  release stops being something you have to remember. A supported release shows its last day with security updates;
+  **Ends soon** appears half a year before that; **Debian LTS** means the regular three years are over and the LTS
+  team has taken over, which needs no action from you (the same sources keep working, with fewer packages and
+  architectures covered); **No updates** means nobody fixes holes on this host any more, and only a release upgrade
+  brings it back. Hosts without support are sorted to the top of both lists and the report's CSV has two new columns.
+  Ubuntu's ESM is not counted as support: Ubuntu Pro has to be signed up for, so a host without it gets nothing after
+  the standard five years — the hint says so and names the date Pro would reach. The dates are a list in AIOPatcher,
+  not a lookup on the web, so this also works without internet access; Proxmox VE and Proxmox Backup Server are left
+  out on purpose, because they have their own schedule and the dates of the Debian base underneath would be
+  misleading. Nothing of this needs the *Upgrade readiness* switch or a release check: the dates come from the system
+  the host reports anyway.
 - **Dry run before a release upgrade (Debian):** until now the only way to find out what the upgrade would do to a
   host was to run it. **Inventory → OS inventory** has a new **Dry run** column: it asks the host to compute the
   upgrade with the package sources of the new release and tells you how many packages would be upgraded, added or

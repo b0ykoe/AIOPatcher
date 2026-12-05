@@ -54,7 +54,8 @@ public static class HostEndpoints
         string? AgentUpdate = null,
         HostMappingDto? Mapping = null,
         AgentPolicyReport? Policy = null,
-        bool PlanExcluded = false);
+        bool PlanExcluded = false,
+        SupportStatus? Support = null);
 
     /// <summary>Zuordnung zu einer Proxmox-VM bzw. einem Hetzner-Server, für Listen ("pve · VM 131").</summary>
     public sealed record HostMappingDto(Guid IntegrationId, string IntegrationName, IntegrationType Type, string ExternalId, bool Manual);
@@ -331,11 +332,15 @@ public static class HostEndpoints
         var blockedAgents = await db.Hosts.AsNoTracking().Where(h => ids.Contains(h.Id) && h.AgentUpdateBlockedVersion == latestAgent)
             .Select(h => h.Id).ToListAsync(ct);
         var now = DateTime.UtcNow;
+        var today = DateOnly.FromDateTime(now);
 
         return summaries.Select(s =>
         {
             // Weg des Agents: direkt (intern) oder über den Reverse Proxy
             s = s with { Channel = channels.GetValueOrDefault(s.Id), Mapping = mappings.GetValueOrDefault(s.Id), Policy = policies.GetValueOrDefault(s.Id), PlanExcluded = excluded.Contains(s.Id) };
+
+            // Sicherheitsunterstützung des Releases: aus den gemeldeten Systemdaten, ohne Abfrage und ohne Schalter.
+            s = s with { Support = DistroSupport.Status(s.OsName, s.OsVersion, null, today) };
             if (s.AgentVersion is { } v && !v.EndsWith("-lite", StringComparison.Ordinal) && AgentDownloads.IsNewer(latestAgent, v))
             {
                 s = s with { AgentUpdate = blockedAgents.Contains(s.Id) ? AgentUpdateStatus.Failed : "outdated" };

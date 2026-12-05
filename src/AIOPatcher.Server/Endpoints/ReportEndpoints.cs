@@ -28,14 +28,18 @@ public static class ReportEndpoints
 
     /// <summary>Eine Zeile des Distro-Upgrade-Berichts: wo der Host steht und was dem nächsten Release im Weg ist.</summary>
     /// <param name="TargetIsPrerelease">Das nächste Release ist eine Vorabversion (nur im Kanal "prerelease").</param>
+    /// <param name="Support">Sicherheitsunterstützung des laufenden Releases; null = kein Datum bekannt.</param>
     public sealed record ReleaseRow(
         Guid HostId, string Host, string Site, string Os, string Status,
         string? Codename, string? VersionId, string? TargetName, string Method,
         bool UpgradeAvailable, int Blockers, int Warnings, DateTime? CheckedAt,
-        IReadOnlyList<ReleaseFindingRow> Findings, bool TargetIsPrerelease = false);
+        IReadOnlyList<ReleaseFindingRow> Findings, bool TargetIsPrerelease = false, SupportStatus? Support = null);
 
     /// <param name="Checked">Hosts mit einem Ergebnis; davon sind <paramref name="Newest"/> schon auf dem neuesten Release.</param>
-    public sealed record ReleaseSummary(int Hosts, int Checked, int Unchecked, int UpgradeAvailable, int Ready, int Blocked, int Newest);
+    /// <param name="Unsupported">Hosts auf einem Release, für das es keine Sicherheitsupdates mehr gibt.</param>
+    /// <param name="SupportEnding">Hosts, deren Unterstützung in weniger als einem halben Jahr endet.</param>
+    public sealed record ReleaseSummary(int Hosts, int Checked, int Unchecked, int UpgradeAvailable, int Ready, int Blocked, int Newest,
+        int Unsupported = 0, int SupportEnding = 0);
 
     /// <param name="Enabled">Schalter „Upgrade-Bereitschaft“ an; sonst bleibt der Bericht leer.</param>
     /// <param name="Channel">Release-Kanal ("stable" oder "prerelease"), Einstellungen → Allgemein.</param>
@@ -117,10 +121,13 @@ public static class ReportEndpoints
 
     /// <summary>
     /// Bereitschaft aller Linux-Hosts für das nächste Distro-Release: der jeweils letzte Stand des Agents, es wird
-    /// nichts neu angefragt. Oben steht, was Arbeit macht (Blocker, dann bereit, dann neuestes Release, dann nie geprüft).
+    /// nichts neu angefragt. Oben steht, was Arbeit macht (ohne Sicherheitsunterstützung, dann Blocker, dann bereit, dann
+    /// neuestes Release, dann nie geprüft).
     /// </summary>
     /// <param name="channel">Release-Kanal: im Kanal "stable" zählen gespeicherte Vorabversionen nicht als nächstes Release.</param>
-    public static async Task<ReleaseReport> BuildReleaseAsync(AppDbContext db, AIOPatcherOptions options, FeatureFlags features, Guid? siteId, string channel, CancellationToken ct)
+    /// <param name="today">Stichtag für das Support-Ende; null = heute (setzen nur Tests, damit sie nicht mit der Zeit kippen).</param>
+    public static async Task<ReleaseReport> BuildReleaseAsync(AppDbContext db, AIOPatcherOptions options, FeatureFlags features, Guid? siteId, string channel, CancellationToken ct,
+        DateOnly? today = null)
     {
         var now = DateTime.UtcNow;
         channel = ReleaseChannels.Normalize(channel);
@@ -137,25 +144,27 @@ public static class ReportEndpoints
             .ToListAsync(ct);
         var stored = await db.ReleaseReadiness.AsNoTracking().ToDictionaryAsync(r => r.HostId, ct);
 
+        var day = today ?? DateOnly.FromDateTime(now);
         var rows = hosts
             .Select(h =>
             {
                 var row = stored.GetValueOrDefault(h.Id);
                 var report = ReleaseServerModule.Parse(row, channel);
                 var status = h.LastSeenAt is null ? "Pending" : h.LastSeenAt >= onlineSince ? "Online" : "Offline";
+                var support = DistroSupport.Status(h.OsName, report?.VersionId ?? h.OsVersion, report?.Codename ?? row?.Codename, day);
                 if (report is null)
                 {
                     // Noch nie geprüft (oder gespeicherter Bericht nicht lesbar): nur die Spalten
                     return new ReleaseRow(h.Id, h.Name, h.Site, h.OsName ?? nameof(OsFamily.Linux), status,
                         row?.Codename, h.OsVersion, row?.TargetName, row?.Method ?? ReleaseReadinessReport.Methods.None,
-                        row?.UpgradeAvailable ?? false, row?.Blockers ?? 0, row?.Warnings ?? 0, row?.CheckedAt, []);
+                        row?.UpgradeAvailable ?? false, row?.Blockers ?? 0, row?.Warnings ?? 0, row?.CheckedAt, [], Support: support);
                 }
 
                 // Aus dem Bericht selbst, nicht aus den Spalten: er ist schon auf den aktuellen Kanal zugeschnitten
                 return new ReleaseRow(h.Id, h.Name, h.Site, h.OsName ?? nameof(OsFamily.Linux), status,
                     report.Codename ?? row?.Codename, report.VersionId ?? h.OsVersion, report.TargetName, report.Method,
                     report.UpgradeAvailable, report.Blockers, report.Warnings, row?.CheckedAt,
-                    report.Findings.Select(x => new ReleaseFindingRow(x.Code, x.Severity, x.Detail)).ToList(), report.TargetIsPrerelease);
+                    report.Findings.Select(x => new ReleaseFindingRow(x.Code, x.Severity, x.Detail)).ToList(), report.TargetIsPrerelease, support);
             })
             .OrderBy(Rank).ThenBy(r => r.Site).ThenBy(r => r.Host, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -167,25 +176,40 @@ public static class ReportEndpoints
             rows.Count(r => r.UpgradeAvailable),
             rows.Count(r => r.UpgradeAvailable && r.Blockers == 0),
             rows.Count(r => r.UpgradeAvailable && r.Blockers > 0),
-            rows.Count(r => r.CheckedAt is not null && !r.UpgradeAvailable));
+            rows.Count(r => r.CheckedAt is not null && !r.UpgradeAvailable),
+            rows.Count(r => r.Support?.State == SupportState.Ended),
+            rows.Count(r => r.Support?.State == SupportState.EndingSoon));
         return new ReleaseReport(now, siteId, siteName, true, summary, rows, channel);
 
-        static int Rank(ReleaseRow r) => r.CheckedAt is null ? 3 : !r.UpgradeAvailable ? 2 : r.Blockers > 0 ? 0 : 1;
+        // Ohne Sicherheitsupdates ganz nach oben: das drängt mehr als ein Blocker auf dem Weg zum nächsten Release.
+        static int Rank(ReleaseRow r) => r.Support?.State == SupportState.Ended ? -1
+            : r.CheckedAt is null ? 3 : !r.UpgradeAvailable ? 2 : r.Blockers > 0 ? 0 : 1;
     }
+
+    /// <summary>Ein Wort für die CSV-Spalte: In welcher Phase steht die Sicherheitsunterstützung des Releases?</summary>
+    private static string SupportText(SupportStatus? support) => support?.State switch
+    {
+        SupportState.Supported => L.T("unterstützt", "supported"),
+        SupportState.EndingSoon => L.T("endet bald", "ends soon"),
+        SupportState.Extended => support?.Extension ?? L.T("verlängert", "extended"),
+        SupportState.Ended => L.T("keine Updates mehr", "no more updates"),
+        _ => "",
+    };
 
     public static string ToCsv(ReleaseReport report)
     {
         var sep = Csv.Separator;
         var sb = new StringBuilder();
         string[] header = L.IsGerman
-            ? ["Host", "Site", "System", "Status", "Aktuelles Release", "Nächstes Release", "Weg", "Blocker", "Hinweise", "Geprüft (UTC)", "Befunde"]
-            : ["Host", "Site", "System", "Status", "Current release", "Next release", "Method", "Blockers", "Notes", "Checked (UTC)", "Findings"];
+            ? ["Host", "Site", "System", "Status", "Aktuelles Release", "Unterstützung", "Unterstützt bis", "Nächstes Release", "Weg", "Blocker", "Hinweise", "Geprüft (UTC)", "Befunde"]
+            : ["Host", "Site", "System", "Status", "Current release", "Support", "Supported until", "Next release", "Method", "Blockers", "Notes", "Checked (UTC)", "Findings"];
         sb.AppendLine(Csv.Row(header, sep));
         foreach (var r in report.Hosts)
         {
             string[] values =
             [
                 r.Host, r.Site, r.Os, r.Status, r.Codename ?? r.VersionId ?? "",
+                SupportText(r.Support), r.Support?.End.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "",
                 r.TargetName is null ? "" : r.TargetIsPrerelease ? $"{r.TargetName} ({(L.IsGerman ? "Vorabversion" : "pre-release")})" : r.TargetName, r.Method,
                 Csv.Num(r.Blockers), Csv.Num(r.Warnings), r.CheckedAt?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "",
                 string.Join(" | ", r.Findings.Select(x => x.Detail is null ? $"{x.Severity}: {x.Code}" : $"{x.Severity}: {x.Code} ({x.Detail})")),
