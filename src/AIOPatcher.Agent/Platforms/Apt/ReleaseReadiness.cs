@@ -20,7 +20,13 @@ public static class ReleaseReadiness
     /// <summary>Fremd-Paketquelle, deren Suite auf das laufende Release zeigt.</summary>
     /// <param name="Source">"URI Suite", z. B. "https://download.docker.com/linux/debian bookworm".</param>
     /// <param name="File">Datei unter /etc/apt, in der sie steht.</param>
-    public sealed record ForeignSource(string Source, string? File);
+    /// <param name="Blocks">
+    /// Die Suite ist das Release selbst ("bookworm") oder eine seiner Varianten ("bookworm-updates"). AIOPatcher
+    /// stellt nur die Quellen der Distribution um, und der Upgrade bricht ab, solange eine solche Quelle übrig ist
+    /// (siehe <see cref="DistroUpgrade"/>). Eine Suite, die den Codename nur enthält ("bookworm2024"), bleibt ein
+    /// Hinweis.
+    /// </param>
+    public sealed record ForeignSource(string Source, string? File, bool Blocks = false);
 
     /// <param name="TargetName">Nächstes Release laut Host (Debian: Codename, Ubuntu: Ausgabe von do-release-upgrade -c).</param>
     /// <param name="PendingUpdates">Offene Updates im laufenden Release (erst voll patchen, dann upgraden).</param>
@@ -175,9 +181,19 @@ public static class ReleaseReadiness
         // --- Nacharbeit, die ein Mensch entscheiden muss --------------------------------------------
         if (input.ForeignSources is { Count: > 0 } foreign)
         {
-            Add(ReadinessCodes.ThirdPartySources, ReadinessSeverity.Warning,
-                $"{foreign.Count} third-party package source(s) point at \"{input.Codename}\": {Join(foreign.Select(f => f.Source).ToList())}. " +
-                "Point them at the new release before upgrading, or the upgrade holds their packages back.");
+            // Auf dem Debian-Weg ist das kein Hinweis, sondern das Ende: AIOPatcher stellt nur die Quellen der
+            // Distribution um und bricht ab, solange eine andere auf das alte Release zeigt. Das muss hier stehen,
+            // sonst gilt der Host als bereit, der Server legt einen Snapshot an und der Auftrag wird abgelehnt.
+            var blocking = method == ReleaseReadinessReport.Methods.Apt && target is not null
+                ? foreign.Where(f => f.Blocks).ToList()
+                : [];
+            Add(ReadinessCodes.ThirdPartySources, blocking.Count > 0 ? ReadinessSeverity.Blocker : ReadinessSeverity.Warning,
+                blocking.Count > 0
+                    ? $"{blocking.Count} third-party package source(s) still point at \"{input.Codename}\": {Join(blocking.Select(f => f.Source).ToList())}. " +
+                      $"AIOPatcher switches only Debian's own sources, so the upgrade would stop before it changes anything. " +
+                      $"Point them at {target} or disable them; the dry run says which of them already offer {target}."
+                    : $"{foreign.Count} third-party package source(s) point at \"{input.Codename}\": {Join(foreign.Select(f => f.Source).ToList())}. " +
+                      "Point them at the new release before upgrading, or the upgrade holds their packages back.");
         }
 
         if (input.RiskyPackages is { Count: > 0 } risky)
@@ -314,10 +330,18 @@ public static class ReleaseReadiness
             .Where(e => !AptSources.IsProtected(e.Entry.Uri)
                         && e.Entry.Suite.Contains(codename, StringComparison.OrdinalIgnoreCase))
             .GroupBy(e => e.Entry.Source, StringComparer.OrdinalIgnoreCase)
-            .Select(g => new ForeignSource(g.Key, g.First().File))
+            .Select(g => new ForeignSource(g.Key, g.First().File, g.Any(e => PointsAtRelease(e.Entry.Suite, codename))))
             .OrderBy(f => f.Source, StringComparer.Ordinal)
             .ToList();
     }
+
+    /// <summary>
+    /// Zeigt diese Suite auf das Release selbst? Also "bookworm" oder eine seiner Varianten ("bookworm-updates",
+    /// "bookworm-pgdg"). Genau daran entscheidet der Upgrade, ob er abbricht, und genau danach stellt er Quellen um –
+    /// eine Wahrheit für beide Seiten.
+    /// </summary>
+    public static bool PointsAtRelease(string suite, string codename) =>
+        suite.Equals(codename, StringComparison.Ordinal) || suite.StartsWith(codename + "-", StringComparison.Ordinal);
 
     /// <summary>
     /// Pakete, deren Nutzdaten beim Release-Wechsel eine eigene Migration brauchen: Datenbanken (eigene Cluster je

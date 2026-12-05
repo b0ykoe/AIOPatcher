@@ -261,7 +261,7 @@ public static class DistroUpgrade
                 var text = File.ReadAllText(file);
                 var entries = file.EndsWith(".sources", StringComparison.Ordinal) ? AptSources.ParseSources(text) : AptSources.ParseList(text);
                 left.AddRange(entries
-                    .Where(e => e.Suite.Equals(codename, StringComparison.Ordinal) || e.Suite.StartsWith(codename + "-", StringComparison.Ordinal))
+                    .Where(e => ReleaseReadiness.PointsAtRelease(e.Suite, codename))
                     .Select(e => $"{file}: {e.Source}"));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

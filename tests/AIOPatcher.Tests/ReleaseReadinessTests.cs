@@ -199,11 +199,12 @@ public class ReleaseReadinessTests
     // --- Hinweise -------------------------------------------------------------------------------
 
     [Fact]
-    public void ThirdPartySourcesAndRiskyServices_AreNotes()
+    public void RiskyServicesAndSourcesBesideTheRelease_AreNotes()
     {
         var report = ReleaseReadiness.Evaluate(Debian(i => i with
         {
-            ForeignSources = [new ReleaseReadiness.ForeignSource("https://download.docker.com/linux/debian bookworm", "/etc/apt/sources.list.d/docker.list")],
+            // Suite, die den Codename nur im Namen trägt: die stellt niemand um, sie zeigt nicht auf das Release
+            ForeignSources = [new ReleaseReadiness.ForeignSource("https://pkg.example.com debian-bookworm", "/etc/apt/sources.list.d/example.list")],
             RiskyPackages = ["postgresql-15"],
         }), Now);
 
@@ -213,6 +214,40 @@ public class ReleaseReadinessTests
         Assert.Equal(2, report.Warnings);
         Assert.Contains("ready", ReleaseReadiness.Summarize(report));
         Assert.Contains("2 note(s)", ReleaseReadiness.Summarize(report));
+    }
+
+    [Fact]
+    public void ThirdPartySourceOnTheOldRelease_BlocksTheDebianUpgrade()
+    {
+        // Der Auftrag auf dem Host bricht genau daran ab. Also muss es der Check sagen, nicht erst der Job – sonst
+        // gilt der Host als bereit und der Server legt für nichts einen Snapshot an.
+        var report = ReleaseReadiness.Evaluate(Debian(i => i with
+        {
+            ForeignSources =
+            [
+                new ReleaseReadiness.ForeignSource("https://download.docker.com/linux/debian bookworm", "/etc/apt/sources.list.d/docker.list", Blocks: true),
+                new ReleaseReadiness.ForeignSource("https://pkg.example.com debian-bookworm", "/etc/apt/sources.list.d/example.list"),
+            ],
+        }), Now);
+
+        Assert.True(Has(report, ReadinessCodes.ThirdPartySources, ReadinessSeverity.Blocker));
+        Assert.Equal(1, report.Blockers);
+        var detail = report.Findings.Single(f => f.Code == ReadinessCodes.ThirdPartySources).Detail!;
+        Assert.Contains("download.docker.com", detail);
+        Assert.DoesNotContain("pkg.example.com", detail); // nur die, die wirklich im Weg steht
+        Assert.Contains("trixie", detail);
+    }
+
+    [Fact]
+    public void ThirdPartySourceOnUbuntu_StaysANote()
+    {
+        // Ubuntu geht über do-release-upgrade: das Werkzeug schaltet Fremdquellen selbst ab, AIOPatcher fasst keine an.
+        var report = ReleaseReadiness.Evaluate(new ReleaseReadiness.Inputs(
+            DistroId: "ubuntu", Codename: "jammy", VersionId: "22.04", TargetName: "24.04.3 LTS",
+            ForeignSources: [new ReleaseReadiness.ForeignSource("https://download.docker.com/linux/ubuntu jammy", "/etc/apt/sources.list.d/docker.list", Blocks: true)]), Now);
+
+        Assert.True(Has(report, ReadinessCodes.ThirdPartySources, ReadinessSeverity.Warning));
+        Assert.Equal(0, report.Blockers);
     }
 
     [Fact]
@@ -306,14 +341,24 @@ public class ReleaseReadinessTests
             ("/etc/apt/sources.list.d/pgdg.sources", new AptSources.Entry("https://apt.postgresql.org/pub/repos/apt", "bookworm-pgdg")),
             // Fremdquelle ohne Release-Bezug: die muss niemand umstellen
             ("/etc/apt/sources.list.d/other.list", new AptSources.Entry("https://example.org/repo", "stable")),
+            // Suite mit dem Codename im Namen: zeigt nicht auf das Release, blockiert das Upgrade also nicht
+            ("/etc/apt/sources.list.d/example.list", new AptSources.Entry("https://pkg.example.com", "debian-bookworm")),
         };
 
         var foreign = ReleaseReadiness.ForeignSourcesFor(entries, "bookworm");
 
         Assert.Equal(
-            ["https://apt.postgresql.org/pub/repos/apt bookworm-pgdg", "https://download.docker.com/linux/debian bookworm"],
+            ["https://apt.postgresql.org/pub/repos/apt bookworm-pgdg", "https://download.docker.com/linux/debian bookworm", "https://pkg.example.com debian-bookworm"],
             foreign.Select(f => f.Source));
         Assert.Equal("/etc/apt/sources.list.d/docker.list", foreign.Single(f => f.Source.Contains("docker")).File);
+
+        // Blockierend sind nur die, an denen der Upgrade abbricht ("bookworm", "bookworm-pgdg")
+        Assert.Equal(
+            ["https://apt.postgresql.org/pub/repos/apt bookworm-pgdg", "https://download.docker.com/linux/debian bookworm"],
+            foreign.Where(f => f.Blocks).Select(f => f.Source));
+        Assert.True(ReleaseReadiness.PointsAtRelease("bookworm-updates", "bookworm"));
+        Assert.False(ReleaseReadiness.PointsAtRelease("debian-bookworm", "bookworm"));
+        Assert.False(ReleaseReadiness.PointsAtRelease("stable", "bookworm"));
     }
 
     [Fact]

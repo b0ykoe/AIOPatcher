@@ -8,6 +8,16 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A host with third-party package sources no longer looks ready for a release upgrade when it is not:** on Debian,
+  AIOPatcher switches only the distribution's own package sources, and the upgrade stops before it changes anything
+  while another source still points at the old release. The release check listed those sources as a note, though —
+  so the host showed up as **Ready**, the button was live, a snapshot was taken, and only then did the host reject
+  the job. A third-party source that points at the running release (`bookworm`, `bookworm-updates`) is now a
+  blocker, and it names the sources that are in the way: the button stays greyed out until they point at the new
+  release or are disabled. On Ubuntu it stays a note — `do-release-upgrade` turns those sources off by itself.
+
 
 ## [0.20.0] - 2026-12-04
 
