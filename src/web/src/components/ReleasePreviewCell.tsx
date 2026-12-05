@@ -23,10 +23,18 @@ export function PreviewCell({ row, waiting, disabled, onStart }: {
   const preview = row.preview;
   const action = row.previewAction;
 
+  // Beim Weg des Hosts den Weg benennen: „Ubuntu lässt sich nicht durchrechnen" liest sich sonst wie „Ubuntu lässt
+  // sich nicht upgraden", und genau das stimmt nicht – do-release-upgrade kennt nur keinen Probelauf.
+  const methodText = () =>
+    row.method === "do-release-upgrade" ? t("osInventory.previewReason_ubuntu")
+      : row.method === "proxmox" ? t("osInventory.previewReason_proxmox")
+        : row.method === "windows" ? t("osInventory.previewReason_windows")
+          : t("osInventory.previewReason_method");
+
   // Nur diese vier Gründe kann der Probelauf haben (siehe PreviewAction auf dem Server).
   const reasonText = (reason: QuickActionReason | null) =>
     reason === "featureOff" ? t("osInventory.previewReason_featureOff")
-      : reason === "method" ? t("osInventory.previewReason_method")
+      : reason === "method" ? methodText()
         : reason === "agent" ? t("osInventory.previewReason_agent")
           : t("osInventory.previewReason_notReady");
 
@@ -42,6 +50,16 @@ export function PreviewCell({ row, waiting, disabled, onStart }: {
   // Ohne nächstes Release gibt es nichts durchzurechnen: dann auch keinen grauen Knopf, der Fragen aufwirft.
   if (!preview && !action.available && action.reason === "notReady") {
     return <Text size="xs" c="dimmed">–</Text>;
+  }
+
+  // Auf diesem Weg wird es auch später keinen Probelauf geben. Ein Knopf, der nie angeht, sieht aus wie ein
+  // Defekt – der Strich sagt dasselbe, und warum es so ist, steht im Tooltip.
+  if (!preview && !action.available && action.reason === "method") {
+    return (
+      <Tooltip label={methodText()} multiline w={320}>
+        <Text size="xs" c="dimmed">–</Text>
+      </Tooltip>
+    );
   }
 
   const button = (

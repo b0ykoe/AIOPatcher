@@ -8,6 +8,13 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Fixed
+
+- **"Dry run" on Ubuntu, Proxmox and Windows hosts:** the greyed-out button read as if AIOPatcher could not upgrade
+  those hosts at all. It can — Ubuntu goes through `do-release-upgrade` as before. Only the dry run is missing,
+  because that path computes nothing up front. Those hosts now show a dash in **Inventory → OS inventory**, and the
+  tooltip names the reason for that host instead of listing every case.
+
 ## [0.21.0] - 2026-12-05
 
 Everything around the distribution release this time: why you would upgrade at all (support dates, now for Windows
