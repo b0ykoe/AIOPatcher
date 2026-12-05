@@ -81,8 +81,9 @@ public static class OsInventoryEndpoints
     /// <param name="Linux">Hosts, für die es überhaupt eine Release-Prüfung gibt.</param>
     /// <param name="Unsupported">Hosts auf einem Release, für das es keine Sicherheitsupdates mehr gibt.</param>
     /// <param name="SupportEnding">Hosts, deren Unterstützung in weniger als einem halben Jahr endet.</param>
+    /// <param name="Checkable">Hosts mit einem Release-Pfad (Linux und Windows, deren Agent die Prüfung kann).</param>
     public sealed record OsInventorySummary(int Hosts, int Linux, int Checked, int Unchecked, int UpgradeAvailable, int Ready, int Blocked,
-        int Unsupported = 0, int SupportEnding = 0);
+        int Unsupported = 0, int SupportEnding = 0, int Checkable = 0);
 
     /// <param name="ReleaseChecks">Schalter „Upgrade-Bereitschaft“ an; sonst bleiben die Release-Spalten leer.</param>
     /// <param name="Queue">Upgrade-Schlange: was läuft, was wartet, und die Stapel der letzten Tage.</param>
@@ -203,22 +204,26 @@ public static class OsInventoryEndpoints
             .OrderBy(Rank).ThenBy(r => r.Site).ThenBy(r => r.Host, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var linux = rows.Where(r => r.OsFamily == OsFamily.Linux).ToList();
+        // Gezählt wird über die Hosts mit einem Release-Pfad – seit es die Windows-Prüfung gibt, sind das nicht mehr
+        // nur die Linux-Hosts. „Linux" bleibt daneben die Zahl der Linux-Hosts (für den Hinweis an der Kachel).
+        var checkable = rows.Where(r => r.CanCheck || r.CheckedAt is not null).ToList();
         var summary = new OsInventorySummary(
             rows.Count,
-            linux.Count,
-            linux.Count(r => r.CheckedAt is not null),
-            linux.Count(r => r.CheckedAt is null),
-            linux.Count(r => r.UpgradeAvailable),
-            linux.Count(r => r.UpgradeAvailable && r.Blockers == 0),
-            linux.Count(r => r.UpgradeAvailable && r.Blockers > 0),
+            rows.Count(r => r.OsFamily == OsFamily.Linux),
+            checkable.Count(r => r.CheckedAt is not null),
+            checkable.Count(r => r.CheckedAt is null),
+            checkable.Count(r => r.UpgradeAvailable),
+            checkable.Count(r => r.UpgradeAvailable && r.Blockers == 0),
+            checkable.Count(r => r.UpgradeAvailable && r.Blockers > 0),
             rows.Count(r => r.Support?.State == SupportState.Ended),
-            rows.Count(r => r.Support?.State == SupportState.EndingSoon));
+            rows.Count(r => r.Support?.State == SupportState.EndingSoon),
+            checkable.Count);
         return new OsInventoryDto(now, siteId, siteName, releaseChecks, channel, summary, rows, await QueueAsync(db, siteId, now, ct));
 
         // Ohne Sicherheitsupdates ganz nach oben: das drängt mehr als ein Blocker auf dem Weg zum nächsten Release.
+        // Hosts ohne Release-Pfad (Windows mit altem Agent, fremde Distribution) nach unten.
         static int Rank(OsInventoryRow r) => r.Support?.State == SupportState.Ended ? -1
-            : r.OsFamily != OsFamily.Linux ? 4
+            : !r.CanCheck && r.CheckedAt is null ? 4
             : r.CheckedAt is null ? 3
             : !r.UpgradeAvailable ? 2
             : r.Blockers > 0 ? 0
@@ -257,13 +262,13 @@ public static class OsInventoryEndpoints
             return new QuickActionDto(false, QuickActionReasons.FeatureOff, null, null);
         }
 
-        if (host.OsFamily != OsFamily.Linux || report is not { UpgradeAvailable: true, TargetName: not null })
+        if (report is not { UpgradeAvailable: true, TargetName: not null })
         {
             return new QuickActionDto(false, QuickActionReasons.NotReady, null, null);
         }
 
-        // Nur der Debian-Weg lässt sich durchrechnen; do-release-upgrade kennt keinen Probelauf.
-        if (report.Method != ReleaseReadinessReport.Methods.Apt)
+        // Nur der Debian-Weg lässt sich durchrechnen; do-release-upgrade kennt keinen Probelauf, Windows auch nicht.
+        if (host.OsFamily != OsFamily.Linux || report.Method != ReleaseReadinessReport.Methods.Apt)
         {
             return new QuickActionDto(false, QuickActionReasons.Method, null, null);
         }
@@ -317,12 +322,15 @@ public static class OsInventoryEndpoints
             return No(QuickActionReasons.FeatureOff);
         }
 
-        if (host.OsFamily != OsFamily.Linux || report is not { UpgradeAvailable: true, TargetName: not null })
+        if (report is not { UpgradeAvailable: true, TargetName: not null })
         {
             return No(QuickActionReasons.NotReady);
         }
 
-        if (report.Method is not (ReleaseReadinessReport.Methods.Apt or ReleaseReadinessReport.Methods.DoReleaseUpgrade))
+        // Steht ein Release an, das AIOPatcher nicht selbst wechselt (Windows, Proxmox), ist der Weg der Grund –
+        // nicht der Zustand des Hosts. Sonst stünde am Windows-Host „kein nächstes Release“, obwohl eines ansteht.
+        if (host.OsFamily != OsFamily.Linux
+            || report.Method is not (ReleaseReadinessReport.Methods.Apt or ReleaseReadinessReport.Methods.DoReleaseUpgrade))
         {
             return No(QuickActionReasons.Method);
         }
@@ -362,8 +370,8 @@ public static class OsInventoryEndpoints
         QuickActionReasons.FeatureOff => FeatureFlags.DisabledMessage(Feature.ReleaseUpgrades),
         QuickActionReasons.NotReady => L.T("Für diesen Host steht kein nächstes Release an (oder er wurde noch nie geprüft).",
             "There is no next release for this host (or it has never been checked)."),
-        QuickActionReasons.Method => L.T("Für diesen Weg führt AIOPatcher kein Release-Upgrade aus (z. B. Proxmox: eigener Pfad).",
-            "AIOPatcher does not run a release upgrade for this path (Proxmox, for example, has its own)."),
+        QuickActionReasons.Method => L.T("Für diesen Weg führt AIOPatcher kein Release-Upgrade aus: Proxmox hat seinen eigenen Pfad, und ein Windows-Feature-Update startet den Host mehrmals selbst neu – das bleibt Handarbeit.",
+            "AIOPatcher does not run a release upgrade for this path: Proxmox has its own, and a Windows feature update reboots the host several times by itself - that stays manual."),
         QuickActionReasons.Blockers => L.T("Es stehen noch Blocker im Weg; sie müssen erst weg.", "Blockers are still in the way; they have to go first."),
         QuickActionReasons.Agent => L.T("Der Agent auf diesem Host kann das noch nicht; er aktualisiert sich gleich selbst.",
             "The agent on this host cannot do this yet; it will update itself shortly."),
@@ -427,8 +435,8 @@ public static class OsInventoryEndpoints
     private static string PreviewProblem(string reason) => reason switch
     {
         QuickActionReasons.FeatureOff => FeatureFlags.DisabledMessage(Feature.ReleaseReadiness),
-        QuickActionReasons.Method => L.T("Diesen Weg kann AIOPatcher nicht durchrechnen: Ubuntu geht über do-release-upgrade (das stellt die Quellen selbst um), Proxmox hat seinen eigenen Pfad.",
-            "AIOPatcher cannot compute this path: Ubuntu goes through do-release-upgrade (which rewrites the sources itself), and Proxmox has its own."),
+        QuickActionReasons.Method => L.T("Diesen Weg kann AIOPatcher nicht durchrechnen: Ubuntu geht über do-release-upgrade (das stellt die Quellen selbst um), Proxmox hat seinen eigenen Pfad, und bei Windows rechnet Windows Update selbst.",
+            "AIOPatcher cannot compute this path: Ubuntu goes through do-release-upgrade (which rewrites the sources itself), Proxmox has its own, and on Windows that is up to Windows Update."),
         QuickActionReasons.Agent => L.T("Der Agent auf diesem Host kann den Probelauf noch nicht; er aktualisiert sich gleich selbst.",
             "The agent on this host cannot do the dry run yet; it will update itself shortly."),
         _ => L.T("Für diesen Host steht kein nächstes Release an (oder er wurde noch nie geprüft).",

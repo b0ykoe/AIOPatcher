@@ -70,6 +70,15 @@ public static class ReadinessCodes
 
     /// <summary>Das nächste Release ist eine Vorabversion (Debian testing, Ubuntu-Entwicklungsversion), kein stabiles Release.</summary>
     public const string Prerelease = "prerelease";
+
+    /// <summary>
+    /// Windows: Das Feature-Update ist nicht im Angebot, weil eine Richtlinie das Release festhält oder OS-Upgrades
+    /// verbietet – oder weil die Updates von einem WSUS kommen, der es erst freigeben muss.
+    /// </summary>
+    public const string FeatureUpdateBlocked = "featureUpdateBlocked";
+
+    /// <summary>Windows Server: Ein Release-Wechsel geht nur mit Installationsmedium (setup.exe), nicht über Windows Update.</summary>
+    public const string MediaRequired = "mediaRequired";
 }
 
 /// <summary>
@@ -215,6 +224,13 @@ public sealed record ReleaseReadinessReport(
         public const string DoReleaseUpgrade = "do-release-upgrade";
         public const string Apt = "apt";
         public const string Proxmox = "proxmox";
+
+        /// <summary>
+        /// Windows: Das Feature-Update steht bei Windows Update bereit. AIOPatcher zeigt es nur an – ausgeführt wird
+        /// es dort, denn ein Feature-Update startet den Host während des Vorgangs mehrmals selbst neu.
+        /// </summary>
+        public const string Windows = "windows";
+
         public const string None = "none";
     }
 }

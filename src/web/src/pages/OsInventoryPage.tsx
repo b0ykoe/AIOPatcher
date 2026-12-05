@@ -178,7 +178,7 @@ export function OsInventoryPage() {
             <StatCard label={t("osInventory.statHosts")} value={s!.hosts} icon={<IconDeviceDesktop size={20} />} color="violet"
               hint={t("osInventory.statHostsHint", { linux: s!.linux, windows: s!.hosts - s!.linux })} />
             <StatCard label={t("releaseReport.statUpgrade")} value={s!.upgradeAvailable} icon={<IconVersions size={20} />} color="blue"
-              hint={t("releaseReport.statUpgradeHint", { count: s!.linux })} />
+              hint={t("releaseReport.statUpgradeHint", { count: s!.checkable })} />
             <StatCard label={t("releaseReport.statReady")} value={s!.ready} icon={<IconArrowUpCircle size={20} />} color="teal"
               hint={t("releaseReport.statReadyHint")} />
             <StatCard label={t("releaseReport.statBlocked")} value={s!.blocked} icon={<IconAlertTriangle size={20} />} color="red"
@@ -330,6 +330,8 @@ function ReleaseStatus({ row, enabled }: { row: OsInventoryRow; enabled: boolean
   if (!row.checkedAt) return <Badge size="sm" variant="outline" color="gray">{t("releaseReport.statusUnchecked")}</Badge>;
   if (!row.upgradeAvailable) return <Badge size="sm" color="gray">{t("release.newest")}</Badge>;
   if (row.blockers > 0) return <Badge size="sm" color="red">{t("releaseReport.statusBlocked", { count: row.blockers })}</Badge>;
+  // „Bereit" heißt: AIOPatcher kann es starten. Bei Windows und Proxmox nicht – da steht nur, dass es ansteht.
+  if (row.method === "windows" || row.method === "proxmox") return <Badge size="sm" color="blue">{t("releaseReport.statusOffered")}</Badge>;
   return <Badge size="sm" color="teal">{t("releaseReport.statusReady")}</Badge>;
 }
 

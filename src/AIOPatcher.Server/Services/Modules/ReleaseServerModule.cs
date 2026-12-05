@@ -88,9 +88,12 @@ public sealed class ReleaseServerModule : ServerModule
         return null;
     }
 
-    /// <summary>Kann der Agent dieses Hosts release.check (Linux, Modul gemeldet und nicht abgeschaltet)?</summary>
+    /// <summary>
+    /// Kann der Agent dieses Hosts release.check? Auf Linux der Distro-Check, auf Windows der Blick auf das nächste
+    /// Feature-Update. Entscheidend ist, was der Agent als Modul meldet – ältere Windows-Agents melden es nicht.
+    /// </summary>
     public static bool CanCheck(ManagedHost host) =>
-        host.OsFamily == OsFamily.Linux && ModuleJson.Usable(host, AgentModules.Release) && ModuleJson.Supports(host, AgentModules.Release, ModuleActions.Check);
+        ModuleJson.Usable(host, AgentModules.Release) && ModuleJson.Supports(host, AgentModules.Release, ModuleActions.Check);
 
     /// <summary>Kann der Agent dieses Hosts den Probelauf (release.preview)? Ältere Agents kennen ihn noch nicht.</summary>
     public static bool CanPreview(ManagedHost host) =>

@@ -902,13 +902,40 @@ how many packages would be upgraded, added or removed, how much there is to down
 space, which packages would go, and for every source that points at the old release whether the address already
 offers the new one. Ubuntu has no dry run: `do-release-upgrade` rewrites the sources itself.
 
+### Windows: the feature update
+
+Windows hosts are in the release check too, and the question there is a different one. The agent reads what release
+is installed (product, 24H2/23H2, build) and asks Windows Update for exactly what the patch run deliberately leaves
+alone: updates of the *Upgrades* category — the feature update. If one is offered, it is the next release in
+*Inventory → OS inventory* and in the report, marked *Offered*.
+
+AIOPatcher does not run it, and that is a decision, not a gap: a Windows feature update reboots the host several
+times by itself, takes an hour or more, and can roll itself back — none of which fits a job that promises not to
+reboot. So the button stays off with the reason "AIOPatcher does not run an upgrade for this path", and you start it
+on the host (Server: from installation media, `setup.exe`; Windows Update does not offer in-place upgrades there,
+which the check says as *Only from installation media*).
+
+What it does tell you is what would stand in the way: a pending reboot (setup refuses to start at all), too little
+room on the system drive (about 25 GB), and — the most common question — why nothing is offered: a policy that pins
+the release (`TargetReleaseVersion`), one that forbids OS upgrades (`DisableOSUpgrade`), or a WSUS that has not
+approved the feature update. Old Windows agents do not report the module, so those hosts simply stay out of the
+check instead of showing empty columns.
+
 ### How long a release gets security updates
 
-*Inventory → OS inventory* and the *Distro upgrade* report show for every Debian and Ubuntu host how long its release
-still gets security updates, and the start page lists the hosts that have run out. This is the reason to upgrade at
-all, so it depends on neither the *Upgrade readiness* switch nor an agent that can run the release check: the dates
-come from the system the host reports anyway. Hosts without support are sorted to the top of both lists, and the
-report's CSV carries the state and the date.
+*Inventory → OS inventory* and the *Distro upgrade* report show for every Debian, Ubuntu and Windows host how long
+its release still gets security updates, and the start page lists the hosts that have run out. This is the reason to
+upgrade at all, so it depends on neither the *Upgrade readiness* switch nor an agent that can run the release check:
+the dates come from the system the host reports anyway. Hosts without support are sorted to the top of both lists,
+and the report's CSV carries the state and the date.
+
+On Windows the **edition** decides: Enterprise and Education are serviced twelve months longer than Home and Pro, so
+the same 24H2 can be out of support on one host and fine on the next — AIOPatcher reads the edition from the product
+name and uses the right date. For Windows Server what counts is the end of extended support, because security
+updates run until then. ESU (Extended Security Updates) is not counted: it costs, it has to be booked, and without
+it the host gets nothing — which is exactly what the badge then says. LTSC and LTSB are left out on purpose: they
+report the same release as ordinary Windows (LTSC 2021 reports 21H2) but run years longer, and a date that warns
+years too early is worse than none.
 
 A supported release shows its last day with security updates, and *Ends soon* appears half a year before it.
 *Debian LTS* means the regular three years are over and the LTS team has taken over — the same sources keep working,
@@ -969,8 +996,9 @@ src/AIOPatcher.Agent/bin/Debug/net10.0/aiopatcher-agent enroll --server https://
 src/AIOPatcher.Agent/bin/Debug/net10.0/aiopatcher-agent run --state-dir ./agent-dev
 ```
 
-`aiopatcher-agent scan` shows, without a server, what the agent would report. For quick tests, start the server with
-`AIOPatcher__AgentCheckinIntervalSeconds=10` (default: 60).
+`aiopatcher-agent scan` shows, without a server, what the agent would report, and `aiopatcher-agent release` the
+same for the release check (on Windows: which feature update Windows Update offers). Both only read. For quick tests,
+start the server with `AIOPatcher__AgentCheckinIntervalSeconds=10` (default: 60).
 
 Releases: `dotnet publish src/AIOPatcher.Agent -c Release -r linux-x64` (or `linux-arm64`, `win-x64`) produces a single
 file each that needs no installed .NET runtime. Native AOT only with `-p:AgentNativeAot=true` (then only runs on the glibc of the build machine or newer).

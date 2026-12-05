@@ -20,24 +20,34 @@ public enum SupportState
 }
 
 /// <summary>
-/// Ein Release einer Distribution mit seiner Lebensdauer.
+/// Ein Release eines Betriebssystems mit seiner Lebensdauer.
 /// </summary>
-/// <param name="Distro">os-release ID: <see cref="DistroSupport.DebianId"/> oder <see cref="DistroSupport.UbuntuId"/>.</param>
-/// <param name="Version">VERSION_ID, z. B. "12", "22.04".</param>
-/// <param name="Codename">VERSION_CODENAME, z. B. "bookworm", "jammy".</param>
+/// <param name="Distro">
+/// os-release ID bzw. <see cref="DistroSupport.WindowsId"/>: <see cref="DistroSupport.DebianId"/>,
+/// <see cref="DistroSupport.UbuntuId"/> oder <see cref="DistroSupport.WindowsId"/>.
+/// </param>
+/// <param name="Version">VERSION_ID, z. B. "12", "22.04"; bei Windows das Produkt ("Windows 11", "Windows Server 2022").</param>
+/// <param name="Codename">VERSION_CODENAME, z. B. "bookworm", "jammy"; bei Windows die Release-Bezeichnung ("24H2"), bei Server leer.</param>
 /// <param name="Released">Schon erschienen; false = Vorabversion (Debian testing), dann gibt es noch keine Daten.</param>
 /// <param name="SecurityEnd">Ende der regulären Sicherheitsunterstützung; null = noch kein Zeitplan.</param>
 /// <param name="ExtendedEnd">Ende der Verlängerung (Debian LTS bzw. Ubuntu Pro); null = keine bekannt.</param>
+/// <param name="BusinessEnd">
+/// Nur Windows-Clients: Enterprise und Education werden länger versorgt als Home und Pro. null = für alle Ausgaben
+/// dasselbe Datum. <see cref="DistroSupport.Find"/> setzt daraus das passende <paramref name="SecurityEnd"/>.
+/// </param>
 public sealed record DistroRelease(
     string Distro,
     string Version,
     string Codename,
     bool Released,
     DateOnly? SecurityEnd = null,
-    DateOnly? ExtendedEnd = null)
+    DateOnly? ExtendedEnd = null,
+    DateOnly? BusinessEnd = null)
 {
-    /// <summary>Name für Anzeige und Bericht, z. B. "Debian 12 (bookworm)".</summary>
-    public string Name => $"{(Distro == DistroSupport.UbuntuId ? "Ubuntu" : "Debian")} {Version} ({Codename})";
+    /// <summary>Name für Anzeige und Bericht, z. B. "Debian 12 (bookworm)" oder "Windows 11 24H2".</summary>
+    public string Name => Distro == DistroSupport.WindowsId
+        ? string.IsNullOrEmpty(Codename) ? Version : $"{Version} {Codename}"
+        : $"{(Distro == DistroSupport.UbuntuId ? "Ubuntu" : "Debian")} {Version} ({Codename})";
 
     /// <summary>Die Verlängerung kostet und muss angemeldet werden (Ubuntu Pro); Debian LTS nicht.</summary>
     public bool ExtensionIsPaid => Distro == DistroSupport.UbuntuId;
@@ -70,22 +80,23 @@ public sealed record SupportStatus(
     bool ExtensionIsPaid);
 
 /// <summary>
-/// Lebensdauer der Releases von Debian und Ubuntu, als gepflegte Liste.
+/// Lebensdauer der Releases von Debian, Ubuntu und Windows, als gepflegte Liste.
 /// <para>
 /// Bewusst kein Abruf im Netz: Das Dashboard läuft auch ohne Internet, und ein falsch gelesener Fremddienst wäre
 /// schlimmer als ein Datum, das jemand von Hand nachträgt. Erscheint ein Release oder ändert eine Distribution ihren
 /// Zeitplan, wird es hier angepasst – sonst nirgends.
 /// </para>
 /// <para>
-/// Quellen sind die Zeitpläne der Distributionen selbst (debian.org/releases, wiki.debian.org/LTS,
-/// ubuntu.com/about/release-cycle). Wo nur ein Monat veröffentlicht ist (Ubuntu), steht hier der letzte Tag dieses
-/// Monats; die Anzeige ist damit höchstens um Tage zu früh, nie zu spät.
+/// Quellen sind die Zeitpläne der Hersteller selbst (debian.org/releases, wiki.debian.org/LTS,
+/// ubuntu.com/about/release-cycle, learn.microsoft.com/lifecycle). Wo nur ein Monat veröffentlicht ist (Ubuntu),
+/// steht hier der letzte Tag dieses Monats; die Anzeige ist damit höchstens um Tage zu früh, nie zu spät.
 /// </para>
 /// </summary>
 public static class DistroSupport
 {
     public const string DebianId = "debian";
     public const string UbuntuId = "ubuntu";
+    public const string WindowsId = "windows";
 
     /// <summary>
     /// Ab wann „läuft bald ab“ gilt: ein halbes Jahr. So lange braucht es, ein Upgrade zu planen, durchzurechnen und
@@ -131,6 +142,38 @@ public static class DistroSupport
     ];
 
     /// <summary>
+    /// Windows. Maßgeblich ist, bis wann es Sicherheitsupdates gibt – bei Server also das Ende der verlängerten
+    /// Unterstützung (bis dahin kommen Updates, das Ende der „Mainstream“-Phase davor ändert daran nichts), bei
+    /// Clients das Ende der Wartung des jeweiligen Releases.
+    /// <para>
+    /// Clients: Enterprise und Education bekommen zwölf Monate länger als Home und Pro – das ist kein Detail,
+    /// sondern der Unterschied zwischen „läuft noch ein Jahr“ und „ist vorbei“. Deshalb beide Daten.
+    /// </para>
+    /// <para>
+    /// ESU (Extended Security Updates) steht hier bewusst nicht: Es kostet, muss gebucht werden und hat je nach
+    /// Produkt und Kundenart verschiedene Stufen. Ohne Buchung bekommt der Host nichts mehr – genau das sagt die
+    /// Anzeige dann auch.
+    /// </para>
+    /// </summary>
+    public static readonly IReadOnlyList<DistroRelease> Windows =
+    [
+        new(WindowsId, "Windows Server 2012 R2", "", true, new DateOnly(2023, 10, 10)),
+        new(WindowsId, "Windows Server 2016", "", true, new DateOnly(2027, 1, 12)),
+        new(WindowsId, "Windows Server 2019", "", true, new DateOnly(2029, 1, 9)),
+        new(WindowsId, "Windows Server 2022", "", true, new DateOnly(2031, 10, 14)),
+        new(WindowsId, "Windows Server 2025", "", true, new DateOnly(2034, 11, 14)),
+        new(WindowsId, "Windows 10", "21H2", true, new DateOnly(2023, 6, 13), BusinessEnd: new DateOnly(2024, 6, 11)),
+        new(WindowsId, "Windows 10", "22H2", true, new DateOnly(2025, 10, 14)), // letztes Windows-10-Release, alle Ausgaben
+        new(WindowsId, "Windows 11", "21H2", true, new DateOnly(2023, 10, 10), BusinessEnd: new DateOnly(2024, 10, 8)),
+        new(WindowsId, "Windows 11", "22H2", true, new DateOnly(2024, 10, 8), BusinessEnd: new DateOnly(2025, 10, 14)),
+        new(WindowsId, "Windows 11", "23H2", true, new DateOnly(2025, 11, 11), BusinessEnd: new DateOnly(2026, 11, 10)),
+        new(WindowsId, "Windows 11", "24H2", true, new DateOnly(2026, 10, 13), BusinessEnd: new DateOnly(2027, 10, 12)),
+        new(WindowsId, "Windows 11", "25H2", true, new DateOnly(2027, 10, 12), BusinessEnd: new DateOnly(2028, 10, 10)),
+        // 26H2: Microsoft hat den Tag noch nicht genannt; hier der Rhythmus (24 bzw. 36 Monate, zweiter Dienstag).
+        new(WindowsId, "Windows 11", "26H2", true, new DateOnly(2028, 10, 10), BusinessEnd: new DateOnly(2029, 10, 9)),
+    ];
+
+    /// <summary>
     /// Welches Release läuft hier? Erst der gemeldete Codename (den kennt die Release-Prüfung genau), dann die
     /// Version, zuletzt der Codename im Klartext des Systemnamens ("Debian GNU/Linux 12 (bookworm)").
     /// <para>
@@ -139,15 +182,20 @@ public static class DistroSupport
     /// und die Daten des Debian-Unterbaus wären dort irreführend.
     /// </para>
     /// </summary>
-    /// <param name="osName">Was der Agent als System meldet (PRETTY_NAME bzw. "Proxmox VE").</param>
-    /// <param name="version">VERSION_ID, z. B. "12", "22.04".</param>
-    /// <param name="codename">VERSION_CODENAME, wenn bekannt (aus der Release-Prüfung).</param>
+    /// <param name="osName">Was der Agent als System meldet (PRETTY_NAME, "Proxmox VE" bzw. der Windows-Produktname).</param>
+    /// <param name="version">VERSION_ID, z. B. "12", "22.04"; bei Windows "24H2 (Build 26100.2314)".</param>
+    /// <param name="codename">VERSION_CODENAME bzw. Windows-Release, wenn bekannt (aus der Release-Prüfung).</param>
     public static DistroRelease? Find(string? osName, string? version, string? codename = null)
     {
-        var text = $"{osName} {version}";
+        var text = $"{osName} {version} {codename}";
         if (Mentions(text, "proxmox"))
         {
             return null;
+        }
+
+        if (Mentions(text, WindowsId))
+        {
+            return FindWindows(text, osName ?? "");
         }
 
         var releases = Mentions(text, UbuntuId) ? Ubuntu : Mentions(text, DebianId) ? Debian : null;
@@ -161,6 +209,38 @@ public static class DistroSupport
                ?? ByVersion(releases, version)
                ?? releases.FirstOrDefault(r => Mentions(text, r.Codename));
     }
+
+    /// <summary>
+    /// Windows: Server am Produktnamen ("Windows Server 2022"), Clients am Produkt plus Release-Bezeichnung
+    /// ("Windows 11" + "24H2"). Bei Enterprise und Education zählt das längere Datum.
+    /// <para>
+    /// LTSC/LTSB bleibt außen vor: Diese Ausgaben melden dieselbe Release-Bezeichnung wie das normale Windows
+    /// (LTSC 2021 meldet 21H2), laufen aber viel länger. Lieber kein Datum als ein Datum, das Jahre zu früh warnt.
+    /// </para>
+    /// </summary>
+    private static DistroRelease? FindWindows(string text, string osName)
+    {
+        if (Mentions(text, "LTSC") || Mentions(text, "LTSB"))
+        {
+            return null;
+        }
+
+        var found = Mentions(osName, "server")
+            ? Windows.FirstOrDefault(r => r.Version.StartsWith("Windows Server", StringComparison.Ordinal) && Contains(osName, r.Version))
+            : Windows.FirstOrDefault(r => !r.Version.StartsWith("Windows Server", StringComparison.Ordinal)
+                                          && Contains(osName, r.Version) && Mentions(text, r.Codename));
+        if (found is null)
+        {
+            return null;
+        }
+
+        // Enterprise und Education werden länger versorgt; Home und Pro nicht.
+        return found.BusinessEnd is { } longer && (Mentions(osName, "enterprise") || Mentions(osName, "education"))
+            ? found with { SecurityEnd = longer }
+            : found;
+    }
+
+    private static bool Contains(string text, string value) => text.Contains(value, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Bewertung für Anzeige und Bericht; null = kein Datum bekannt (unbekanntes Release oder noch kein Zeitplan),
@@ -211,6 +291,11 @@ public static class DistroSupport
     /// </summary>
     private static bool Mentions(string text, string word)
     {
+        if (string.IsNullOrEmpty(word))
+        {
+            return false; // ein leerer Suchbegriff passt sonst irgendwo
+        }
+
         var index = text.IndexOf(word, StringComparison.OrdinalIgnoreCase);
         while (index >= 0)
         {

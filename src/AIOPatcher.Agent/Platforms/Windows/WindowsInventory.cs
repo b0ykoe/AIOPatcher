@@ -79,7 +79,8 @@ public sealed class WindowsInventory : IPlatformInventory
         return programs.Values.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private static bool IsRebootPending()
+    /// <summary>Steht ein Neustart aus? Auch der Release-Check liest das (ein Feature-Update startet sonst gar nicht).</summary>
+    public static bool IsRebootPending()
     {
         if (KeyExists(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending")
             || KeyExists(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"))

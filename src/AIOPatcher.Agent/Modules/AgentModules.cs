@@ -7,6 +7,7 @@ using AIOPatcher.Agent.Maintenance;
 using AIOPatcher.Agent.Platforms.Apt;
 using AIOPatcher.Agent.Platforms.Docker;
 using AIOPatcher.Agent.Platforms.Monitoring;
+using AIOPatcher.Agent.Platforms.Windows;
 using AIOPatcher.Contracts;
 
 namespace AIOPatcher.Agent.Modules;
@@ -458,21 +459,40 @@ public sealed class ServerUpdateModule : IAgentModule
 }
 
 /// <summary>
-/// release.check: Bereitschaft für das nächste Distro-Release prüfen (Debian/Ubuntu). Reiner Lese-Auftrag – er
+/// release.check: Bereitschaft für das nächste Release prüfen (Debian/Ubuntu und Windows). Reiner Lese-Auftrag – er
 /// aktualisiert keine Paketlisten, ändert keine Quellen und upgradet nichts; er sammelt nur Befunde für das Dashboard.
-/// release.upgrade: das Upgrade dann wirklich ausführen – nur mit policy.json "allowReleaseUpgrade", und der Agent
-/// prüft unmittelbar davor noch einmal selbst (siehe <see cref="DistroUpgrade"/>).
+/// release.upgrade: das Upgrade dann wirklich ausführen – nur Linux, nur mit policy.json "allowReleaseUpgrade", und
+/// der Agent prüft unmittelbar davor noch einmal selbst (siehe <see cref="DistroUpgrade"/>).
 /// release.preview: der Probelauf davor (siehe <see cref="ReleasePreview"/>) – rechnet in einem eigenen Verzeichnis
 /// durch, was passieren würde, und braucht deshalb keine lokale Freigabe.
+/// <para>
+/// Auf Windows gibt es nur die Prüfung: Ein Feature-Update startet den Host während des Vorgangs mehrmals selbst
+/// neu. Das Dashboard zeigt es an, gestartet wird es auf dem Host (bzw. bei Server mit Installationsmedium).
+/// </para>
 /// </summary>
 public sealed class ReleaseModule : IAgentModule
 {
     public string Id => AgentModules.Release;
-    public bool Available => OperatingSystem.IsLinux() && ReleaseReadinessCheck.Available;
-    public IReadOnlyList<string> Actions { get; } = [ModuleActions.Check, ModuleActions.Upgrade, ModuleActions.Preview];
+
+    public bool Available => OperatingSystem.IsWindows() || (OperatingSystem.IsLinux() && ReleaseReadinessCheck.Available);
+
+    public IReadOnlyList<string> Actions { get; } = OperatingSystem.IsWindows()
+        ? [ModuleActions.Check]
+        : [ModuleActions.Check, ModuleActions.Upgrade, ModuleActions.Preview];
 
     public async Task<TaskOutcome> ExecuteAsync(AgentTask task, TaskContext context, CancellationToken ct)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            if (task.Action != ModuleActions.Check)
+            {
+                return TaskOutcome.Rejected("On Windows AIOPatcher only checks the release; feature updates are started on the host.");
+            }
+
+            var (windows, summary) = await WindowsRelease.CollectAsync(context.Log, ct);
+            return Json.Ok(summary, windows, PullJsonContext.Default.ReleaseReadinessReport);
+        }
+
         if (task.Action == ModuleActions.Preview)
         {
             if (!OperatingSystem.IsLinux())

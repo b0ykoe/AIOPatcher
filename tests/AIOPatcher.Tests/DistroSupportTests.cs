@@ -44,7 +44,7 @@ public sealed class DistroSupportTests
     [InlineData("CentOS Stream 9", "9")]
     [InlineData("Linux Mint 22", "22")]
     [InlineData("Alpine Linux v3.20", "3.20.3")]
-    [InlineData("Microsoft Windows Server 2022", "10.0.20348")]
+    [InlineData("macOS 15.1", "15.1")]
     [InlineData("Linux", "")]
     public void Find_StaysSilentWhenTheDistroIsNotKnown(string osName, string version)
     {
@@ -108,6 +108,54 @@ public sealed class DistroSupportTests
     {
         Assert.Null(DistroSupport.Status("Debian GNU/Linux 14 (forky)", "14", "forky", Today));
         Assert.Null(DistroSupport.Evaluate(null, Today));
+    }
+
+    // --- Windows -----------------------------------------------------------------------------------
+
+    [Fact]
+    public void Windows_ServerIsFoundByItsProductName()
+    {
+        var status = DistroSupport.Status("Windows Server 2022 Standard", "21H2 (Build 20348.2849)", "21H2", Today);
+        Assert.Equal(SupportState.Supported, status?.State);
+        Assert.Equal("Windows Server 2022", status?.Release);
+        Assert.Equal(new DateOnly(2031, 10, 14), status?.End);
+
+        // Server 2016 läuft im Januar aus: genau der Fall, für den die Anzeige da ist.
+        Assert.Equal(SupportState.EndingSoon, DistroSupport.Status("Windows Server 2016 Datacenter", "1607", null, Today)?.State);
+        Assert.Equal(SupportState.Ended, DistroSupport.Status("Windows Server 2012 R2 Standard", "6.3", null, Today)?.State);
+    }
+
+    [Fact]
+    public void Windows_ClientsDependOnTheEdition()
+    {
+        // Dasselbe Release, zwei Antworten – und das ist keine Spitzfindigkeit, sondern ein Jahr Unterschied.
+        var pro = DistroSupport.Status("Windows 11 Pro", "24H2 (Build 26100.2314)", "24H2", Today);
+        Assert.Equal(SupportState.Ended, pro?.State);
+        Assert.Equal("Windows 11 24H2", pro?.Release);
+
+        var enterprise = DistroSupport.Status("Windows 11 Enterprise", "24H2 (Build 26100.2314)", "24H2", Today);
+        Assert.Equal(SupportState.Supported, enterprise?.State);
+        Assert.Equal(new DateOnly(2027, 10, 12), enterprise?.End);
+
+        // Education wird wie Enterprise versorgt, Home wie Pro.
+        Assert.Equal(SupportState.Supported, DistroSupport.Status("Windows 11 Education", "24H2", "24H2", Today)?.State);
+        Assert.Equal(SupportState.Ended, DistroSupport.Status("Windows 11 Home", "24H2", "24H2", Today)?.State);
+
+        // Windows 10 22H2: für alle Ausgaben dasselbe Datum, und es ist vorbei.
+        Assert.Equal(new DateOnly(2025, 10, 14), DistroSupport.Status("Windows 10 Enterprise", "22H2", "22H2", Today)?.End);
+    }
+
+    [Theory]
+    // LTSC meldet dieselbe Bezeichnung wie das normale Windows, läuft aber viel länger: lieber kein Datum.
+    [InlineData("Windows 10 Enterprise LTSC 2021", "21H2")]
+    [InlineData("Windows 10 Enterprise LTSB", "1607")]
+    // Unbekannte Release-Bezeichnung bzw. unbekanntes Produkt: nicht raten.
+    [InlineData("Windows 11 Pro", "20H1")]
+    [InlineData("Windows Server 2012 Standard", "6.2")]
+    [InlineData("Windows 7 Professional", "6.1")]
+    public void Windows_StaysSilentWhenItWouldHaveToGuess(string osName, string version)
+    {
+        Assert.Null(DistroSupport.Status(osName, version, null, Today));
     }
 
     [Fact]

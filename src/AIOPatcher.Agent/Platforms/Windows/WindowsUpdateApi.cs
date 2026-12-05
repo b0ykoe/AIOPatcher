@@ -54,6 +54,23 @@ public static class WindowsUpdateApi
     public static IReadOnlyList<WindowsUpdateInfo> Describe(object updateCollection) =>
         Relevant(updateCollection).Select(x => x.Info).ToList();
 
+    /// <summary>
+    /// Angebotene Feature-/OS-Upgrades (Kategorie "Upgrades"): Die lässt der Patch-Lauf bewusst liegen – hier sind
+    /// sie das Ergebnis. Auch optional angebotene zählen ("Upgrade auf Windows 11" erscheint als BrowseOnly), denn
+    /// angeboten ist angeboten.
+    /// </summary>
+    public static Task<IReadOnlyList<WindowsUpdateInfo>> SearchUpgradesAsync() =>
+        RunOnStaThread(() =>
+        {
+            var session = CreateComObject("Microsoft.Update.Session");
+            var result = Search(session);
+            return DescribeUpgrades((object)result.Updates);
+        }).WaitAsync(SearchTimeout);
+
+    /// <summary>Wie <see cref="SearchUpgradesAsync"/>, nur auf einer schon geholten Sammlung (und für Tests).</summary>
+    public static IReadOnlyList<WindowsUpdateInfo> DescribeUpgrades(object updateCollection) =>
+        All(updateCollection).Where(x => x.Categories.Contains(Upgrades)).Select(x => x.Info).ToList();
+
     public static Task<WindowsInstallResult> InstallAsync(PatchScope scope, IReadOnlyList<string> holds, Action<string> log) =>
         RunOnStaThread(() => Install(scope, holds, log)).WaitAsync(InstallTimeout);
 
@@ -178,18 +195,25 @@ public static class WindowsUpdateApi
     }
 
     /// <summary>Filtert Updates, die AIOPatcher verwaltet: keine Defender-Signaturen, keine OS-Upgrades, keine Treiber, keine optionalen Vorschauen.</summary>
-    private static IEnumerable<(dynamic Update, WindowsUpdateInfo Info)> Relevant(object updateCollection)
+    private static IEnumerable<(dynamic Update, WindowsUpdateInfo Info)> Relevant(object updateCollection) =>
+        All(updateCollection)
+            .Where(x => !x.BrowseOnly // optional (z. B. Vorschau-Updates)
+                        && !x.Categories.Contains(DefinitionUpdates)
+                        && !x.Categories.Contains(Upgrades)
+                        && !x.Categories.Contains(Drivers))
+            .Select(x => (x.Update, x.Info));
+
+    /// <summary>
+    /// Jedes Update der Sammlung einmal beschrieben, ungefiltert: Kategorien kleingeschrieben (die Namen sind
+    /// übersetzt, die IDs nicht) und <c>BrowseOnly</c> dabei, damit jeder Aufrufer selbst filtert.
+    /// </summary>
+    private static IEnumerable<(dynamic Update, WindowsUpdateInfo Info, List<string> Categories, bool BrowseOnly)> All(object updateCollection)
     {
         dynamic updates = updateCollection; // statisch typisierter Parameter, damit LINQ auf dem Ergebnis funktioniert
         var count = (int)updates.Count;
         for (var i = 0; i < count; i++)
         {
             var update = updates[i];
-            if ((bool)update.BrowseOnly)
-            {
-                continue; // optional (z. B. Vorschau-Updates)
-            }
-
             var categoryIds = new List<string>();
             var categoryNames = new List<string>();
             var categories = update.Categories;
@@ -197,11 +221,6 @@ public static class WindowsUpdateApi
             {
                 categoryIds.Add(((string)categories[c].CategoryID).ToLowerInvariant());
                 categoryNames.Add((string)categories[c].Name);
-            }
-
-            if (categoryIds.Contains(DefinitionUpdates) || categoryIds.Contains(Upgrades) || categoryIds.Contains(Drivers))
-            {
-                continue;
             }
 
             var severity = update.MsrcSeverity as string;
@@ -214,7 +233,7 @@ public static class WindowsUpdateApi
                 KbArticle: kb,
                 IsSecurity: categoryIds.Contains(SecurityUpdates) || !string.IsNullOrEmpty(severity),
                 Classification: string.Join(", ", categoryNames.Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().Take(3)),
-                Severity: string.IsNullOrEmpty(severity) ? null : severity));
+                Severity: string.IsNullOrEmpty(severity) ? null : severity), categoryIds, (bool)update.BrowseOnly);
         }
     }
 

@@ -437,8 +437,8 @@ export interface ReadinessFinding {
   detail: string | null;
 }
 
-/** Weg zum nächsten Release: Ubuntu-Werkzeug, apt (Debian), Proxmox (eigener Pfad) oder keiner bekannt. */
-export type ReleaseMethod = "do-release-upgrade" | "apt" | "proxmox" | "none";
+/** Weg zum nächsten Release: Ubuntu-Werkzeug, apt (Debian), Proxmox bzw. Windows Update (beide eigener Pfad) oder keiner bekannt. */
+export type ReleaseMethod = "do-release-upgrade" | "apt" | "proxmox" | "windows" | "none";
 
 /** Ergebnis von release.check: nur gelesen, AIOPatcher upgradet selbst nichts. */
 export interface ReleaseReadiness {
@@ -646,6 +646,8 @@ export interface OsInventory {
     unsupported: number;
     /** Hosts, deren Unterstützung in weniger als einem halben Jahr endet */
     supportEnding: number;
+    /** Hosts mit einem Release-Pfad (Linux und Windows, deren Agent die Prüfung kann) */
+    checkable: number;
   };
   hosts: OsInventoryRow[];
   /** Upgrade-Schlange: was läuft, was wartet, und die Stapel der letzten Tage */

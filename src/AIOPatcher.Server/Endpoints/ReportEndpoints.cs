@@ -138,11 +138,16 @@ public static class ReportEndpoints
         }
 
         var onlineSince = now - options.OfflineAfter;
-        var hosts = await db.Hosts.AsNoTracking()
-            .Where(h => !h.IsRevoked && h.OsFamily == OsFamily.Linux && (siteId == null || h.SiteId == siteId))
-            .Select(h => new { h.Id, h.Name, Site = h.Site!.Name, h.OsName, h.OsVersion, h.LastSeenAt })
-            .ToListAsync(ct);
         var stored = await db.ReleaseReadiness.AsNoTracking().ToDictionaryAsync(r => r.HostId, ct);
+
+        // Jeder Host mit einem Release-Pfad: Linux immer, Windows, sobald sein Agent die Prüfung meldet (oder sie
+        // schon einmal gelaufen ist). Windows-Hosts mit altem Agent bleiben draußen, statt leere Zeilen zu füllen.
+        var hosts = (await db.Hosts.AsNoTracking().Include(h => h.Site)
+                .Where(h => !h.IsRevoked && (siteId == null || h.SiteId == siteId))
+                .ToListAsync(ct))
+            .Where(h => h.OsFamily == OsFamily.Linux || ReleaseServerModule.CanCheck(h) || stored.ContainsKey(h.Id))
+            .Select(h => new { h.Id, h.Name, Site = h.Site!.Name, h.OsName, h.OsVersion, h.LastSeenAt, h.OsFamily })
+            .ToList();
 
         var day = today ?? DateOnly.FromDateTime(now);
         var rows = hosts
@@ -155,13 +160,13 @@ public static class ReportEndpoints
                 if (report is null)
                 {
                     // Noch nie geprüft (oder gespeicherter Bericht nicht lesbar): nur die Spalten
-                    return new ReleaseRow(h.Id, h.Name, h.Site, h.OsName ?? nameof(OsFamily.Linux), status,
+                    return new ReleaseRow(h.Id, h.Name, h.Site, h.OsName ?? h.OsFamily.ToString(), status,
                         row?.Codename, h.OsVersion, row?.TargetName, row?.Method ?? ReleaseReadinessReport.Methods.None,
                         row?.UpgradeAvailable ?? false, row?.Blockers ?? 0, row?.Warnings ?? 0, row?.CheckedAt, [], Support: support);
                 }
 
                 // Aus dem Bericht selbst, nicht aus den Spalten: er ist schon auf den aktuellen Kanal zugeschnitten
-                return new ReleaseRow(h.Id, h.Name, h.Site, h.OsName ?? nameof(OsFamily.Linux), status,
+                return new ReleaseRow(h.Id, h.Name, h.Site, h.OsName ?? h.OsFamily.ToString(), status,
                     report.Codename ?? row?.Codename, report.VersionId ?? h.OsVersion, report.TargetName, report.Method,
                     report.UpgradeAvailable, report.Blockers, report.Warnings, row?.CheckedAt,
                     report.Findings.Select(x => new ReleaseFindingRow(x.Code, x.Severity, x.Detail)).ToList(), report.TargetIsPrerelease, support);

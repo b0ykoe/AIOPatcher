@@ -320,7 +320,45 @@ public sealed class OsInventoryTests : IDisposable
         // bookworm: reguläre Unterstützung vorbei, Debian LTS trägt weiter – das ist kein Grund zur Eile.
         Assert.Equal(SupportState.Extended, inventory.Hosts[1].Support?.State);
         Assert.Equal("Debian LTS", inventory.Hosts[1].Support?.Extension);
-        Assert.Null(inventory.Hosts[2].Support); // Windows: hier kein Datum
+        // Windows ist genauso dabei: Server 2022 läuft noch bis 2031.
+        Assert.Equal(SupportState.Supported, inventory.Hosts[2].Support?.State);
+    }
+
+    /// <summary>
+    /// Windows gehört in die Release-Prüfung: Der Agent meldet das Feature-Update, das Windows Update anbietet.
+    /// Ausgeführt wird es nicht – der Knopf bleibt aus, und zwar mit dem Grund „dieser Weg nicht“.
+    /// </summary>
+    [Fact]
+    public async Task Inventory_ChecksWindowsHosts_ButDoesNotUpgradeThem()
+    {
+        var windows = Host("win01", OsFamily.Windows, canUpgrade: false);
+        windows.OsName = "Windows Server 2022 Standard";
+        windows.OsVersion = "21H2 (Build 20348.2849)";
+        _db.Hosts.Add(windows);
+        await _db.SaveChangesAsync();
+        await ReleaseServerModule.StoreAsync(_db, windows.Id, new ReleaseReadinessReport(DistroSupport.WindowsId, "21H2", "20348.2849",
+            "Windows Server 2025", ReleaseReadinessReport.Methods.Windows, true,
+            [new ReadinessFinding(ReadinessCodes.MediaRequired, ReadinessSeverity.Info)], Now), CancellationToken.None);
+
+        var options = new AIOPatcherOptions();
+        var features = new FeatureFlags(options);
+        await features.SetAsync(_db, Feature.ReleaseUpgrades, true, "admin:test", CancellationToken.None);
+        var row = Assert.Single((await OsInventoryEndpoints.BuildAsync(_db, options, features, null, ReleaseChannels.Stable, CancellationToken.None, Today)).Hosts);
+
+        Assert.True(row.CanCheck); // Agent meldet release.check
+        Assert.Equal("Windows Server 2025", row.TargetName);
+        Assert.Equal(ReleaseReadinessReport.Methods.Windows, row.Method);
+        Assert.True(row.UpgradeAvailable);
+        Assert.Single(row.Findings);
+
+        // Kein Upgrade und kein Probelauf über AIOPatcher, und der Grund ist der Weg – nicht der Host.
+        Assert.False(row.Upgrade.Available);
+        Assert.Equal(OsInventoryEndpoints.QuickActionReasons.Method, row.Upgrade.Reason);
+        Assert.False(row.PreviewAction.Available);
+
+        // Support-Ende kommt aus dem Katalog, ganz ohne Agent-Befund.
+        Assert.Equal(SupportState.Supported, row.Support?.State);
+        Assert.Equal("Windows Server 2022", row.Support?.Release);
     }
 
     /// <summary>Snapshot-Namen tragen das Präfix, an dem das Aufräumen alte AIOPatcher-Snapshots erkennt.</summary>

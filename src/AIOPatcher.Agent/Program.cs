@@ -65,6 +65,30 @@ switch (commandLine.Command)
         return 0;
     }
 
+    case "release":
+    {
+        // Diagnose: zeigt, was das Modul "release" auf einen Prüfauftrag antworten würde (ohne Server).
+        // Reines Lesen – auf Windows fragt es Windows Update nach angebotenen Feature-Updates, mehr nicht.
+        if (OperatingSystem.IsWindows())
+        {
+            var (windows, summary) = await WindowsRelease.CollectAsync(Console.WriteLine, cts.Token);
+            Console.WriteLine(summary);
+            Console.WriteLine(JsonSerializer.Serialize(windows, PullJsonContext.Default.ReleaseReadinessReport));
+            return 0;
+        }
+
+        if (!OperatingSystem.IsLinux())
+        {
+            await Console.Error.WriteLineAsync("The release check exists for Linux and Windows hosts.");
+            return 2;
+        }
+
+        var report = await ReleaseReadinessCheck.CollectAsync(Console.WriteLine, commandLine.Has("prerelease"), cts.Token);
+        Console.WriteLine(ReleaseReadiness.Summarize(report));
+        Console.WriteLine(JsonSerializer.Serialize(report, PullJsonContext.Default.ReleaseReadinessReport));
+        return 0;
+    }
+
     case "run":
     {
         var stateDir = commandLine.Get("state-dir") ?? AgentState.DefaultDirectory;
@@ -135,7 +159,7 @@ switch (commandLine.Command)
     }
 
     default:
-        await Console.Error.WriteLineAsync("Commands: run (default), enroll, selftest, scan, version");
+        await Console.Error.WriteLineAsync("Commands: run (default), enroll, selftest, scan, release, version");
         return 2;
 }
 

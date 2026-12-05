@@ -250,5 +250,7 @@ function StatusBadge({ row }: { row: ReleaseRow }) {
   if (!row.checkedAt) return <Badge size="sm" variant="outline" color="gray">{t("releaseReport.statusUnchecked")}</Badge>;
   if (!row.upgradeAvailable) return <Badge size="sm" color="gray">{t("release.newest")}</Badge>;
   if (row.blockers > 0) return <Badge size="sm" color="red">{t("releaseReport.statusBlocked", { count: row.blockers })}</Badge>;
+  // „Bereit" heißt: AIOPatcher kann es starten. Bei Windows und Proxmox nicht – da steht nur, dass es ansteht.
+  if (row.method === "windows" || row.method === "proxmox") return <Badge size="sm" color="blue">{t("releaseReport.statusOffered")}</Badge>;
   return <Badge size="sm" color="teal">{t("releaseReport.statusReady")}</Badge>;
 }

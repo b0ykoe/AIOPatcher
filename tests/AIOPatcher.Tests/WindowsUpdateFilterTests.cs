@@ -86,4 +86,23 @@ public class WindowsUpdateFilterTests
     {
         Assert.Empty(WindowsUpdateApi.Describe(new FakeCollection<FakeUpdate>()));
     }
+
+    /// <summary>
+    /// Der Release-Check braucht genau das, was der Patch-Lauf liegen lässt: die Feature-Updates. Auch die optional
+    /// angebotenen („Upgrade auf Windows 11" kommt als BrowseOnly), denn angeboten ist angeboten.
+    /// </summary>
+    [Fact]
+    public void DescribeUpgrades_KeepsOnlyFeatureUpdates_OptionalIncluded()
+    {
+        var collection = new FakeCollection<FakeUpdate>(
+            new FakeUpdate { Title = "2026-11 Kumulatives Update", MsrcSeverity = "Critical", Categories = new(Security) },
+            new FakeUpdate { Title = "Windows 11, Version 24H2", Categories = new(Upgrade) },
+            new FakeUpdate { Title = "Upgrade auf Windows 11", BrowseOnly = true, Categories = new(Upgrade) },
+            new FakeUpdate { Title = "NVIDIA Treiber", Categories = new(Driver) });
+
+        var result = WindowsUpdateApi.DescribeUpgrades(collection);
+
+        Assert.Equal(["Windows 11, Version 24H2", "Upgrade auf Windows 11"], result.Select(u => u.Title));
+        Assert.Empty(WindowsUpdateApi.DescribeUpgrades(new FakeCollection<FakeUpdate>()));
+    }
 }

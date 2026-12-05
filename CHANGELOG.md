@@ -10,6 +10,22 @@ Written for users, not as a list of commits.
 
 ### Added
 
+- **Windows is in the release check: the feature update, and how long the release is supported:** until now
+  **Inventory → OS inventory** had nothing to say about a Windows host — no next release, no date, empty columns. Now
+  the agent reads which release is installed (product, 24H2/23H2, build) and asks Windows Update for exactly what the
+  patch run deliberately leaves alone: the feature update. If one is offered, it shows up as the next release, marked
+  *Offered*. AIOPatcher does not run it, and that stays deliberate: a feature update reboots the host several times by
+  itself and can roll itself back, which does not fit a job that promises not to reboot — so the button stays off
+  with that as its reason, and you start it on the host. What the check does tell you is what would stand in the way:
+  a pending reboot, too little room on the system drive, and the most common question of all — why nothing is offered
+  (a policy pinning the release, one forbidding OS upgrades, or a WSUS that has not approved it). Windows Server says
+  *Only from installation media*, because Windows Update does not offer in-place upgrades there. **The support dates
+  cover Windows too**, and the edition decides: Enterprise and Education are serviced twelve months longer than Home
+  and Pro, so the same 24H2 can be dead on one host and fine on the next — AIOPatcher reads the edition and uses the
+  right date. For Windows Server the end of extended support counts, since security updates run until then. ESU is
+  not counted as support (it costs and has to be booked), and LTSC/LTSB get no date at all rather than a wrong one:
+  they report the same release as ordinary Windows but run years longer. Hosts whose agent is too old to report the
+  module stay out of the check instead of showing empty columns.
 - **Release upgrades now run from a queue on the server, with a time of your choosing:** picking several hosts used
   to mean the browser worked through them — it took a snapshot of each one while you waited (the request could sit
   there for minutes), created every job right away so all hosts upgraded *at the same time*, and if you closed the
