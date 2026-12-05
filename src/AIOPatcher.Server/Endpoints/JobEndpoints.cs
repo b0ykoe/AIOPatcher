@@ -2,6 +2,7 @@ using System.Security.Claims;
 using AIOPatcher.Contracts;
 using AIOPatcher.Server.Data;
 using AIOPatcher.Server.Services;
+using AIOPatcher.Server.Services.Modules;
 using Microsoft.EntityFrameworkCore;
 
 namespace AIOPatcher.Server.Endpoints;
@@ -58,9 +59,32 @@ public static class JobEndpoints
     private static IResult? CheckFeature(JobType type, FeatureFlags features) => type switch
     {
         JobType.Patch when !features.IsOn(Feature.PatchJobs) => Results.Problem(FeatureFlags.DisabledMessage(Feature.PatchJobs), statusCode: StatusCodes.Status403Forbidden),
+        // Aufräumen entfernt Pakete: derselbe Schalter wie beim Patchen.
+        JobType.Cleanup when !features.IsOn(Feature.PatchJobs) => Results.Problem(FeatureFlags.DisabledMessage(Feature.PatchJobs), statusCode: StatusCodes.Status403Forbidden),
         JobType.Reboot when !features.IsOn(Feature.Reboots) => Results.Problem(FeatureFlags.DisabledMessage(Feature.Reboots), statusCode: StatusCodes.Status403Forbidden),
         _ => null,
     };
+
+    /// <summary>Aufräumen gibt es nur auf apt-Hosts, deren Agent die Aktion meldet; sonst bliebe der Auftrag liegen.</summary>
+    private static async Task<IResult?> CheckCleanupAsync(JobType type, Guid hostId, AppDbContext db, CancellationToken ct)
+    {
+        if (type != JobType.Cleanup)
+        {
+            return null;
+        }
+
+        var host = await db.Hosts.AsNoTracking().SingleOrDefaultAsync(h => h.Id == hostId, ct);
+        if (host is null || host.IsRevoked)
+        {
+            return Results.NotFound();
+        }
+
+        return ModuleJson.Supports(host, AgentModules.Updates, ModuleActions.Cleanup)
+            ? null
+            : Results.Problem(L.T("Dieser Host kann nicht aufräumen: Es gibt es nur mit apt (Debian, Ubuntu), und der Agent muss die Aktion kennen – er aktualisiert sich gleich selbst.",
+                "This host cannot clean up: it only exists with apt (Debian, Ubuntu), and the agent has to know the action - it will update itself shortly."),
+                statusCode: StatusCodes.Status409Conflict);
+    }
 
     private static async Task<IResult> CreateJob(Guid hostId, CreateJobRequest request, ClaimsPrincipal user, AppDbContext db, AuditLog audit, FeatureFlags features, CancellationToken ct)
     {
@@ -69,9 +93,14 @@ public static class JobEndpoints
             return disabled;
         }
 
-        if (request.Type is not (JobType.Scan or JobType.Patch or JobType.Reboot))
+        if (request.Type is not (JobType.Scan or JobType.Patch or JobType.Reboot or JobType.Cleanup))
         {
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["type"] = [L.T("Programm-Updates über /app-updates starten.", "Start program updates via /app-updates.")] });
+        }
+
+        if (await CheckCleanupAsync(request.Type, hostId, db, ct) is { } cannotClean)
+        {
+            return cannotClean;
         }
 
         var plan = await JobPlanner.PlanAsync(db, [hostId], request.Type, request.Scope, request.AllowReboot, $"admin:{user.Identity!.Name}", ct, request.RemoveOldKernels);

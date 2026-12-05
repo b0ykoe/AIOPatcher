@@ -415,6 +415,7 @@ public static class AgentEndpoints
             Feature? blocked = candidate.Type switch
             {
                 JobType.Patch when !features.IsOn(Feature.PatchJobs) => Feature.PatchJobs,
+                JobType.Cleanup when !features.IsOn(Feature.PatchJobs) => Feature.PatchJobs,
                 JobType.Reboot when !features.IsOn(Feature.Reboots) => Feature.Reboots,
                 JobType.AppUpdate when !features.IsOn(Feature.AppUpdates) => Feature.AppUpdates,
                 JobType.ContainerUpdate when !features.IsOn(Feature.AppUpdates) => Feature.AppUpdates,

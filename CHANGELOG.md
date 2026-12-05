@@ -22,6 +22,17 @@ Written for users, not as a list of commits.
   readiness", so you can look before you decide anything. It is also in the upgrade dialog, right next to the
   checkbox, and can still be started from there. Ubuntu has no dry run, because `do-release-upgrade` rewrites the
   package sources itself.
+- **After a release upgrade: the job says what is left, and offers to do it:** AIOPatcher deliberately does not
+  reboot after an upgrade and removes nothing by itself — but it also said nothing about what the upgrade had left
+  on the host. A finished upgrade now ends with a look around (read-only) and names it in its summary, so it is in
+  the notification too: packages left half-configured, services that did not survive the switch, new configuration
+  files sitting next to yours (`*.dpkg-dist` and friends) and the packages the old release leaves behind, with the
+  space they take. The job page of a successful upgrade has the two steps as buttons: **Reboot now** and **Clean
+  up** — in that order, because the old kernel is still the running one until you reboot. Cleaning up removes the
+  leftover packages (`apt --purge autoremove`) and the old kernels; it runs as a job with a log, needs
+  `allowSystemChanges` on the host, and the agent reads the simulation first: if anything but leftovers would go —
+  the running kernel, a kernel meta-package, bootloader, SSH, systemd, sudo or the agent itself — it stops and
+  changes nothing.
 - **The way back: snapshots from the dashboard, with roll back and cleanup:** AIOPatcher took a snapshot before
   every release upgrade and then left you alone with it — rolling back meant opening Proxmox or the Hetzner console,
   and no snapshot was ever cleaned up again. **Inventory → OS inventory** now has a snapshot button per host (the
@@ -44,11 +55,16 @@ Written for users, not as a list of commits.
   the job. A third-party source that points at the running release (`bookworm`, `bookworm-updates`) is now a
   blocker, and it names the sources that are in the way: the button stays greyed out until they point at the new
   release or are disabled. On Ubuntu it stays a note — `do-release-upgrade` turns those sources off by itself.
+- **Sizes in the agent's texts are no longer written in the host's language:** a host with a German locale wrote
+  "1,8 GB" into otherwise English job summaries ("Removed 12 old kernel(s), 1,8 GB freed", the release check's disk
+  findings). Sizes now always use a dot, whatever language the host runs in.
 
 ### Upgrade notes
 
-- **Agents update themselves**, and they need to: the dry run runs on the host. Until a host has updated, its
-  button stays greyed out with "cannot do the dry run yet".
+- **Agents update themselves**, and they need to: the dry run and the cleanup run on the host. Until a host has
+  updated, the dry run button stays greyed out with "cannot do the dry run yet" and cleaning up is refused.
+- **Cleaning up needs a release on the host**, the same one as removing old kernels while patching:
+  `sudo aiopatcher-agent policy set allowSystemChanges true`. Without it the host rejects the job.
 - **Rolling back stays off until you turn it on:** the new **Roll back to a snapshot** switch under *Settings →
   Features & security* is off, rated high risk and for admins only. On Proxmox VE the integration's user needs two
   more privileges for it — `VM.Snapshot.Rollback` to roll back and `VM.PowerMgmt` so the machine starts again

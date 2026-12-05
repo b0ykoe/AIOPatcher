@@ -262,6 +262,8 @@ public static class PullEndpoints
                 return (AgentModules.ServerUpdate, ModuleActions.Update, null);
             case JobType.UpdateRepair:
                 return (AgentModules.Updates, ModuleActions.Repair, null);
+            case JobType.Cleanup:
+                return (AgentModules.Updates, ModuleActions.Cleanup, null);
             case JobType.UpdatePackage:
                 return (AgentModules.Updates, ModuleActions.Package,
                     PullJsonContext.ToElement(UpdateFixEndpoints.PackageOf(job) ?? new UpdatePackageRequest("", "", "", 0), PullJsonContext.Default.UpdatePackageRequest));

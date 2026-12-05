@@ -35,6 +35,7 @@ public sealed class JobExecutor(
                 JobType.Scan => await ScanAsync(log, ct),
                 JobType.Patch => await PatchAsync(job, policy, log, ct),
                 JobType.Reboot => Reboot(policy, log),
+                JobType.Cleanup => await CleanupAsync(policy, log, ct),
                 JobType.AppUpdate => await AppUpdateAsync(job, policy, log, ct),
                 JobType.SystemChange => await SystemChangeAsync(job, policy, log, ct),
                 _ => new JobExecutionResult(JobOutcome.Rejected, $"Unknown job type {job.Type}."),
@@ -60,6 +61,10 @@ public sealed class JobExecutor(
             new JobExecutionResult(JobOutcome.Rejected, "Local policy does not allow program updates (needs allowPatch: All)."),
         JobType.Reboot when !policy.AllowReboot =>
             new JobExecutionResult(JobOutcome.Rejected, "Local policy forbids reboots."),
+        // Aufräumen entfernt Pakete, also derselbe Schalter wie für alte Kernel beim Patchen.
+        JobType.Cleanup when !policy.AllowSystemChanges =>
+            new JobExecutionResult(JobOutcome.Rejected,
+                "Local policy forbids removing leftover packages. To allow it on this host: aiopatcher-agent policy set allowSystemChanges true"),
         JobType.SystemChange when NativeAutoUpdates.IsChange(job.Change) && !policy.AllowAutoUpdateChanges =>
             new JobExecutionResult(JobOutcome.Rejected,
                 "Local policy forbids changing the system's automatic updates (allowAutoUpdateChanges: false)."),
@@ -274,5 +279,21 @@ public sealed class JobExecutor(
         }
 
         return new JobExecutionResult(JobOutcome.Succeeded, "Reboot requested.", RebootRequested: true);
+    }
+
+    /// <summary>
+    /// Nacharbeit nach einem Release-Upgrade: übrig gebliebene Pakete und alte Kernel entfernen. Der Patcher prüft
+    /// vorher selbst, dass nur Überbleibsel dabei sind, und tut im Zweifel nichts.
+    /// </summary>
+    private async Task<JobExecutionResult> CleanupAsync(AgentPolicy policy, Action<string> log, CancellationToken ct)
+    {
+        if (CheckPolicy(new AgentJob(Guid.Empty, JobType.Cleanup, PatchScope.Security, false), policy) is { } rejected)
+        {
+            log($"[agent] Rejected: {rejected.Summary}");
+            return rejected;
+        }
+
+        var outcome = await patcher.CleanupAsync(log, ct);
+        return new JobExecutionResult(outcome.Success ? JobOutcome.Succeeded : JobOutcome.Failed, outcome.Summary);
     }
 }

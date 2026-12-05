@@ -608,7 +608,7 @@ Every function is a **module** with fixed actions. The agent rejects any other t
 | Module | Actions |
 |---|---|
 | `system` | `describe`: OS, IPs, reboot required, modules, result of the last self-update |
-| `updates` | `scan`, `install`, `reboot` (apt or Windows Update), `change` (own automatic updates on/off), `changelog` (release notes of pending apt updates, read-only) |
+| `updates` | `scan`, `install`, `reboot` (apt or Windows Update), `change` (own automatic updates on/off), `changelog` (release notes of pending apt updates, read-only), `cleanup` (apt: remove what the old release left behind and the old kernels; needs `allowSystemChanges`) |
 | `software` | `inventory`, `appupdate` (winget) |
 | `docker` | `inventory` (all containers with status), `packages` (package list of an image for the CVE check), `appupdate` (move a Compose container to a new image or rebuild it), `recipe` (run an app's own update script, see [update recipes](#container-update-recipes-mailcow--co)) |
 | `services` | `list`: running autostart services and containers (before/after reboot comparison) |
@@ -882,6 +882,21 @@ source, no package and no service on the host is touched, and the directory is r
 how many packages would be upgraded, added or removed, how much there is to download, what it would cost in disk
 space, which packages would go, and for every source that points at the old release whether the address already
 offers the new one. Ubuntu has no dry run: `do-release-upgrade` rewrites the sources itself.
+
+### After the upgrade
+
+AIOPatcher deliberately does not reboot after a release upgrade and removes nothing on its own. So that neither is
+guesswork, the upgrade job ends with a look at what it left behind — read-only: half-configured packages
+(`dpkg --audit`), services that did not survive the switch, new configuration files sitting next to yours
+(`*.dpkg-dist` and friends), and the packages the old release leaves behind (`apt-get -s --purge autoremove`). The
+findings are in the job's summary, so they are in the notification as well, and in full in the log.
+
+The job page of a successful upgrade then offers the two steps themselves: **Reboot now**, and **Clean up**, which
+removes the leftover packages (`apt --purge autoremove`) and the old kernels. Reboot first, then clean up —
+otherwise the old kernel is still the running one and stays behind. The cleanup runs as a job of its own, needs
+`allowSystemChanges` on the host, and the agent checks the simulation before it removes anything: if anything but
+leftovers were affected — the running kernel, a kernel meta-package, bootloader, SSH, systemd, sudo or the agent
+itself — it stops and changes nothing.
 
 ### The way back: snapshots
 

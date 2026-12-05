@@ -21,4 +21,11 @@ public interface IPatchPlatform
 
     /// <summary>Neustart sofort erzwingen, wenn der eingeplante nicht stattfand (abgebrochen oder blockiert).</summary>
     Task<bool> ForceRebootNowAsync(Action<string> log, CancellationToken ct) => RequestRebootAsync(log, ct);
+
+    /// <summary>
+    /// Nacharbeit nach einem Release-Upgrade: übrig gebliebene Pakete entfernen (apt --purge autoremove) und alte
+    /// Kernel wegräumen. Gibt es nur dort, wo apt läuft; sonst eine Ablehnung mit Begründung.
+    /// </summary>
+    Task<PatchOutcome> CleanupAsync(Action<string> log, CancellationToken ct) =>
+        Task.FromResult(new PatchOutcome(false, "Cleaning up leftover packages only exists on hosts with apt (Debian, Ubuntu)."));
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Alert, Button, Card, Loader, SimpleGrid, Stack, Text } from "@mantine/core";
-import { IconCheck, IconClockPause, IconInfoCircle, IconRefresh, IconX } from "@tabler/icons-react";
+import { Alert, Button, Card, Group, Loader, SimpleGrid, Stack, Text } from "@mantine/core";
+import { IconCheck, IconClockPause, IconInfoCircle, IconPower, IconRefresh, IconTrash, IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, describeJob, describeRequester, formatDateTime, isActiveJob, type Job, type JobDetail, type JobLogLine } from "../api";
 import { useCan } from "../App";
@@ -84,6 +84,34 @@ export function JobPage() {
     }
   };
 
+  // Nach einem Release-Upgrade sind zwei Schritte offen, die AIOPatcher bewusst nicht selbst tut.
+  const queue = (type: "Reboot" | "Cleanup") => async () => {
+    try {
+      const next = await api.post<Job>(`/api/hosts/${job.hostId}/jobs`, { type });
+      notifySuccess(t("hostDetail.jobQueued"), t("hostDetail.jobQueuedText"));
+      navigate(`/jobs/${next.id}`);
+    } catch (e) {
+      notifyError(e, t("hostDetail.jobFailed"));
+    }
+  };
+
+  const reboot = () =>
+    confirmAction({
+      title: t("jobPage.afterRebootTitle", { host: job.hostName }),
+      message: t("jobPage.afterRebootText"),
+      confirmLabel: t("jobPage.afterReboot"),
+      danger: true,
+      onConfirm: queue("Reboot"),
+    });
+
+  const cleanup = () =>
+    confirmAction({
+      title: t("jobPage.afterCleanupTitle", { host: job.hostName }),
+      message: t("jobPage.afterCleanupText"),
+      confirmLabel: t("jobPage.afterCleanup"),
+      onConfirm: queue("Cleanup"),
+    });
+
   // Noch einmal mit denselben Einstellungen: nach einem Fehlschlag der häufigste nächste Schritt.
   const repeatable = job.type === "Patch" || job.type === "Reboot" || job.type === "Scan";
   const featureOn = job.type === "Patch" ? isOn("PatchJobs") : job.type === "Reboot" ? isOn("Reboots") : true;
@@ -150,6 +178,24 @@ export function JobPage() {
             {/* "Mit Fehlern erledigt" und "Abgelehnt" bleiben orange: erledigt, aber nicht vollstaendig. */}
             {job.summary}
           </Alert>
+        )}
+
+        {/* Nach einem geglückten Release-Upgrade: die zwei Schritte, die AIOPatcher absichtlich nicht selbst tut. */}
+        {job.type === "ReleaseUpgrade" && job.status === "Succeeded" && can.operate && (
+          <Card>
+            <Text fw={700}>{t("jobPage.afterTitle")}</Text>
+            <Text size="sm" c="dimmed" mt={4}>{t("jobPage.afterText")}</Text>
+            <Group gap="sm" mt="md">
+              <Button variant="light" color="red" leftSection={<IconPower size={16} />} disabled={!isOn("Reboots")}
+                onClick={reboot}>
+                {t("jobPage.afterReboot")}
+              </Button>
+              <Button variant="light" leftSection={<IconTrash size={16} />} disabled={!isOn("PatchJobs")}
+                onClick={cleanup}>
+                {t("jobPage.afterCleanup")}
+              </Button>
+            </Group>
+          </Card>
         )}
 
         <SimpleGrid cols={{ base: 2, md: 4 }}>

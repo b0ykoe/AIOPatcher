@@ -832,7 +832,7 @@ export interface EnrollmentToken {
 
 export type JobType =
   | "Scan" | "Patch" | "Reboot" | "AppUpdate" | "SystemChange" | "ContainerUpdate" | "ServerUpdate" | "ContainerManage"
-  | "UpdatePackage" | "UpdateRepair" | "ReleaseUpgrade";
+  | "UpdatePackage" | "UpdateRepair" | "ReleaseUpgrade" | "Cleanup";
 export type PatchScope = "Security" | "All";
 /** SucceededWithErrors: Patch-Job, bei dem einzelne Updates gescheitert sind (Gruende am Job). */
 export type JobStatus = "Queued" | "Running" | "Succeeded" | "SucceededWithErrors" | "Failed" | "Rejected" | "Cancelled";
@@ -895,6 +895,8 @@ export function describeJob(job: Pick<Job, "type" | "scope" | "allowReboot">): s
       return t("jobType.updateRepair");
     case "ReleaseUpgrade":
       return t("jobType.releaseUpgrade");
+    case "Cleanup":
+      return t("jobType.cleanup");
     case "Patch":
       return `${job.scope === "Security" ? t("jobType.security") : t("jobType.all")}${job.allowReboot ? t("jobType.plusReboot") : ""}`;
   }

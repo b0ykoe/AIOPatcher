@@ -63,6 +63,9 @@ public sealed class UpdatesModule(JobExecutor executor, AgentState state) : IAge
         if (AptChangelog.Supported)
         {
             actions.Add(ModuleActions.Changelog);
+
+            // Aufräumen (autoremove, alte Kernel) gibt es nur, wo apt läuft.
+            actions.Add(ModuleActions.Cleanup);
         }
 
         if (OperatingSystem.IsWindows())
@@ -109,6 +112,7 @@ public sealed class UpdatesModule(JobExecutor executor, AgentState state) : IAge
         {
             ModuleActions.Scan => new AgentJob(task.TaskId, JobType.Scan, PatchScope.Security, false),
             ModuleActions.Reboot => new AgentJob(task.TaskId, JobType.Reboot, PatchScope.Security, true),
+            ModuleActions.Cleanup => new AgentJob(task.TaskId, JobType.Cleanup, PatchScope.Security, false),
             _ => PullJsonContext.FromElement(task.Payload, PullJsonContext.Default.InstallRequest) is { } install
                 ? new AgentJob(task.TaskId, JobType.Patch, install.Scope, install.AllowReboot, install.Holds, FixBrokenSources: install.FixBrokenSources, RemoveOldKernels: install.RemoveOldKernels)
                 : null,

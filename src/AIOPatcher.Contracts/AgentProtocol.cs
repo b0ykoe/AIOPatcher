@@ -76,6 +76,13 @@ public enum JobType
     /// den der Server vorher anlegt.
     /// </summary>
     ReleaseUpgrade,
+
+    /// <summary>
+    /// Aufräumen nach einem Release-Upgrade: übrig gebliebene Pakete (apt --purge autoremove) und alte Kernel
+    /// entfernen. Läuft als updates.cleanup; braucht policy.json allowSystemChanges, und der Agent bricht ab, sobald
+    /// etwas dabei wäre, das bleiben muss.
+    /// </summary>
+    Cleanup,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PatchScope>))]

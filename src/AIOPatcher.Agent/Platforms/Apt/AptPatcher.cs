@@ -203,6 +203,52 @@ public sealed partial class AptPatcher : IPatchPlatform
         }
     }
 
+    /// <summary>
+    /// Aufräumen nach einem Release-Upgrade: Erst das, was das alte Release zurückgelassen hat
+    /// (<c>apt-get --purge autoremove</c>), dann die alten Kernel. Vor dem Entfernen wird simuliert und abgebrochen,
+    /// sobald etwas dabei ist, das bleiben muss (siehe <see cref="AptCleanup"/>) – lieber nichts aufräumen als einen
+    /// Host, der nicht mehr hochkommt oder nicht mehr erreichbar ist.
+    /// </summary>
+    public async Task<PatchOutcome> CleanupAsync(Action<string> log, CancellationToken ct)
+    {
+        log("[agent] Cleaning up what the upgrade left behind.");
+        var simulation = await ProcessRunner.RunAsync("apt-get", ["-s", "-o", "Debug::NoLocking=1", "--purge", "autoremove"], UpdateTimeout, ct);
+        if (!simulation.Success)
+        {
+            return new PatchOutcome(false, $"apt-get -s --purge autoremove failed (exit {simulation.ExitCode}); nothing was removed.");
+        }
+
+        var changes = ReleasePreviewOutput.Parse(simulation.StandardOutput);
+        var removed = "";
+        if (changes.RemovedPackages.Count == 0)
+        {
+            log("[agent] No leftover packages: nothing to remove.");
+            removed = "No leftover packages.";
+        }
+        else if (AptCleanup.Problem(simulation.StandardOutput, AptKernelCleanup.AbiOfRelease(ReadRunningKernel())) is { } problem)
+        {
+            log($"[agent] Leftover packages not removed: {problem}");
+            return new PatchOutcome(false, $"Leftover packages not removed: {problem} Nothing was changed; \"apt --purge autoremove\" on the host shows the same list.");
+        }
+        else
+        {
+            var freed = changes.DiskBytes < 0 ? AptKernelCleanup.FormatSize(-changes.DiskBytes / 1024) : null;
+            log($"[agent] {changes.RemovedPackages.Count} package(s): {string.Join(", ", changes.RemovedPackages.Take(30))}" +
+                (changes.RemovedPackages.Count > 30 ? " …" : ""));
+            string[] args = [.. NonInteractive, "--purge", "autoremove"];
+            log($"$ apt-get {string.Join(' ', args)}");
+            var exit = await RunPrivilegedAsync("apt-get", args, UpgradeTimeout, log, ct);
+            if (exit != 0)
+            {
+                return new PatchOutcome(false, $"apt-get --purge autoremove exited with code {exit}. See the log; the old kernels were left alone.");
+            }
+
+            removed = $"Removed {changes.RemovedPackages.Count} leftover package(s){(freed is null ? "" : $", {freed} freed")}.";
+        }
+
+        return new PatchOutcome(true, removed + await RemoveOldKernelsAsync(log, ct));
+    }
+
     /// <summary>Laufender Kernel wie "uname -r" (dieselbe Quelle wie die Inventur).</summary>
     private static string? ReadRunningKernel() =>
         File.Exists("/proc/sys/kernel/osrelease") ? File.ReadLines("/proc/sys/kernel/osrelease").FirstOrDefault()?.Trim() : null;

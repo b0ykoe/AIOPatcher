@@ -148,8 +148,9 @@ public static partial class AptKernelCleanup
     }
 
     /// <summary>Platzangabe fürs Log: KiB aus dpkg als MB bzw. GB.</summary>
+    /// <summary>Größe für einen englischen Text: Dezimaltrenner immer ein Punkt, egal welche Sprache der Host hat.</summary>
     public static string FormatSize(long kilobytes) =>
         kilobytes >= 1024L * 1024
-            ? $"{kilobytes / 1024d / 1024d:0.0} GB"
-            : $"{Math.Max(kilobytes, 0) / 1024d:0} MB";
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{kilobytes / 1024d / 1024d:0.0} GB")
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Math.Max(kilobytes, 0) / 1024d:0} MB");
 }

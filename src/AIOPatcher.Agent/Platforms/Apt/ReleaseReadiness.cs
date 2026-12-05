@@ -367,7 +367,6 @@ public static class ReleaseReadiness
     private static string Join(IReadOnlyList<string> values, int max = 8) =>
         string.Join(", ", values.Take(max)) + (values.Count > max ? $" and {values.Count - max} more" : "");
 
-    private static string Size(long bytes) => bytes >= 1024L * 1024 * 1024
-        ? $"{bytes / 1024.0 / 1024 / 1024:0.#} GB"
-        : $"{bytes / 1024.0 / 1024:0} MB";
+    /// <summary>Größe für einen englischen Befund: Dezimaltrenner immer ein Punkt, egal welche Sprache der Host hat.</summary>
+    private static string Size(long bytes) => PostUpgradeReport.Size(bytes);
 }

@@ -107,9 +107,28 @@ public static class DistroUpgrade
         log($"$ do-release-upgrade {string.Join(' ', args)}");
         var exit = await RunAsync("do-release-upgrade", args, Long, log, ct);
         return exit == 0
-            ? (JobOutcome.Succeeded, $"Upgraded to {target}. A reboot is required; AIOPatcher does not reboot after a release upgrade.")
+            ? (JobOutcome.Succeeded, $"Upgraded to {target}. A reboot is required; AIOPatcher does not reboot after a release upgrade."
+                                     + await AfterwardsAsync(log, ct))
             : (JobOutcome.Failed, $"do-release-upgrade exited with code {exit}. The host may be half upgraded: check the log, " +
                                   "then finish it on the host or go back to the snapshot.");
+    }
+
+    /// <summary>
+    /// Der Nachlauf nach einem geglückten Upgrade (siehe <see cref="PostUpgradeCheck"/>): Er sagt in der
+    /// Zusammenfassung, was liegen geblieben ist. Scheitert er, ist das Upgrade trotzdem durch – der Auftrag darf
+    /// daran nicht hängen.
+    /// </summary>
+    private static async Task<string> AfterwardsAsync(Action<string> log, CancellationToken ct)
+    {
+        try
+        {
+            return (await PostUpgradeCheck.RunAsync(log, ct)).Summarize();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException or InvalidOperationException)
+        {
+            log($"[agent] The follow-up check could not be completed: {ex.Message}");
+            return "";
+        }
     }
 
     /// <summary>
@@ -171,9 +190,9 @@ public static class DistroUpgrade
             return full;
         }
 
-        log($"[agent] Upgrade to {target} finished. Old packages are not removed automatically: " +
-            "check \"apt --purge autoremove\" on the host yourself.");
-        return (JobOutcome.Succeeded, $"Upgraded from {codename} to {target}. A reboot is required; AIOPatcher does not reboot after a release upgrade.");
+        log($"[agent] Upgrade to {target} finished.");
+        return (JobOutcome.Succeeded, $"Upgraded from {codename} to {target}. A reboot is required; AIOPatcher does not reboot after a release upgrade."
+                                      + await AfterwardsAsync(log, ct));
     }
 
     /// <summary>Ein apt-get-Schritt des Upgrades; Rückgabe: null = gut gegangen, sonst das Ergebnis des Jobs.</summary>

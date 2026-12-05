@@ -147,6 +147,12 @@ public static class ModuleActions
 
     /// <summary>updates.repair: Komponentenspeicher von Windows prüfen und wiederherstellen (DISM, sfc).</summary>
     public const string Repair = "repair";
+
+    /// <summary>
+    /// updates.cleanup: nach einem Release-Upgrade aufräumen – übrig gebliebene Pakete (apt --purge autoremove) und
+    /// alte Kernel. Braucht policy.json "allowSystemChanges".
+    /// </summary>
+    public const string Cleanup = "cleanup";
 }
 
 /// <summary>
