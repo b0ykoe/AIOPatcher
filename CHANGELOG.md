@@ -8,6 +8,21 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+
+- **Dry run before a release upgrade (Debian):** until now the only way to find out what the upgrade would do to a
+  host was to run it. **Inventory → OS inventory** has a new **Dry run** column: it asks the host to compute the
+  upgrade with the package sources of the new release and tells you how many packages would be upgraded, added or
+  removed, which ones would go, how much there is to download and what it costs in disk space — plus, for every
+  source that still points at the old release, whether the address already offers the new one ("already offers
+  trixie — switching it over is enough" or "does not have trixie — disable it first"). That last part is the answer
+  to the most common blocker. Nothing on the host is touched: the agent copies the sources into a directory under
+  `/var/tmp`, lets apt read its lists and compute there, and removes the directory afterwards. The dry run needs
+  neither the "Run release upgrades" switch nor a snapshot nor a release on the host itself — only "Upgrade
+  readiness", so you can look before you decide anything. It is also in the upgrade dialog, right next to the
+  checkbox, and can still be started from there. Ubuntu has no dry run, because `do-release-upgrade` rewrites the
+  package sources itself.
+
 ### Fixed
 
 - **A host with third-party package sources no longer looks ready for a release upgrade when it is not:** on Debian,

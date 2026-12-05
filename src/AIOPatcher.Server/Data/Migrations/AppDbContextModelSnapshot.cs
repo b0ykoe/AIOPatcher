@@ -782,6 +782,12 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("PreviewAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PreviewJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("TargetName")
                         .HasMaxLength(60)
                         .HasColumnType("TEXT");
@@ -1360,6 +1366,9 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime?>("ReleaseCheckRequestedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ReleasePreviewRequestedAt")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ReportedModules")

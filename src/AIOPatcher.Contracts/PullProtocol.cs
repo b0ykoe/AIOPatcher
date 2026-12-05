@@ -136,6 +136,12 @@ public static class ModuleActions
     /// </summary>
     public const string Upgrade = "upgrade";
 
+    /// <summary>
+    /// release.preview: Probelauf des Distributions-Upgrades (siehe <see cref="ReleasePreviewReport"/>). Rechnet in
+    /// einem eigenen Verzeichnis durch, was passieren würde, und ändert am Host nichts – weder Quellen noch Pakete.
+    /// </summary>
+    public const string Preview = "preview";
+
     /// <summary>updates.package: ein Update-Paket installieren, das der Server vorhält (siehe <see cref="UpdatePackageRequest"/>).</summary>
     public const string Package = "package";
 
@@ -359,6 +365,7 @@ public sealed record RenewAnswer(string CertificateSigningRequestPem);
 [JsonSerializable(typeof(ReleaseReadinessReport))]
 [JsonSerializable(typeof(ReleaseCheckRequest))]
 [JsonSerializable(typeof(ReleaseUpgradeRequest))]
+[JsonSerializable(typeof(ReleasePreviewReport))]
 [JsonSerializable(typeof(FirewallStatus))]
 [JsonSerializable(typeof(RemoteAccessList))]
 [JsonSerializable(typeof(UserList))]

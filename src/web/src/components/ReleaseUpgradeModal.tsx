@@ -3,6 +3,7 @@ import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, Stack, Table, Tex
 import { IconAlertTriangle, IconArrowUpCircle, IconCheck, IconCircleX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, type OsInventoryRow, type UpgradeStarted } from "../api";
+import { PreviewCell } from "./ReleasePreviewCell";
 import { errorText } from "./ui";
 
 type Phase = "pending" | "running" | "done" | "failed";
@@ -17,8 +18,19 @@ interface Progress {
  * jeder Host wird einzeln abgehakt (nichts ist vorausgewählt), der Dialog sagt in Klartext was passiert, und der
  * Server legt je Host erst einen Snapshot an und wartet auf ihn, bevor überhaupt ein Job entsteht. Die Hosts laufen
  * einer nach dem anderen, damit jeder sein eigenes Ergebnis bekommt.
+ *
+ * Der Probelauf steht hier in einer eigenen Spalte: Er lässt sich an dieser Stelle noch starten, und sein Ergebnis
+ * kommt in den Dialog, solange er offen ist (die Zeilen kommen aus den laufenden Daten der Seite).
  */
-export function ReleaseUpgradeModal({ rows, onClose, onDone }: { rows: OsInventoryRow[] | null; onClose: () => void; onDone: () => void }) {
+export function ReleaseUpgradeModal({ rows, openKey, onClose, onDone, previewWaiting, onPreview }: {
+  rows: OsInventoryRow[] | null;
+  /** Wechselt, wenn der Dialog für andere Hosts geöffnet wird: dann beginnt er von vorn. */
+  openKey: string | null;
+  onClose: () => void;
+  onDone: () => void;
+  previewWaiting: (row: OsInventoryRow) => boolean;
+  onPreview: (row: OsInventoryRow) => void;
+}) {
   const { t } = useTranslation();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [progress, setProgress] = useState<Record<string, Progress>>({});
@@ -27,13 +39,13 @@ export function ReleaseUpgradeModal({ rows, onClose, onDone }: { rows: OsInvento
 
   // Bei jedem Öffnen von vorn: nichts vorausgewählt, keine alten Ergebnisse.
   useEffect(() => {
-    if (rows) {
+    if (openKey !== null) {
       setPicked(new Set());
       setProgress({});
       setRunning(false);
       setFinished(false);
     }
-  }, [rows]);
+  }, [openKey]);
 
   if (!rows) return null;
 
@@ -81,6 +93,7 @@ export function ReleaseUpgradeModal({ rows, onClose, onDone }: { rows: OsInvento
               <Table.Th w={40} />
               <Table.Th>{t("jobs.colHost")}</Table.Th>
               <Table.Th>{t("osInventory.upgradeColPath")}</Table.Th>
+              <Table.Th>{t("osInventory.colPreview")}</Table.Th>
               <Table.Th>{t("osInventory.upgradeColState")}</Table.Th>
             </Table.Tr>
           </Table.Thead>
@@ -105,6 +118,9 @@ export function ReleaseUpgradeModal({ rows, onClose, onDone }: { rows: OsInvento
                         r.warnings > 0 ? t("releaseReport.warnings", { count: r.warnings }) : null,
                       ].filter(Boolean).join(" · ")}
                     </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <PreviewCell row={r} waiting={previewWaiting(r)} disabled={running} onStart={() => onPreview(r)} />
                   </Table.Td>
                   <Table.Td>
                     {!state ? (

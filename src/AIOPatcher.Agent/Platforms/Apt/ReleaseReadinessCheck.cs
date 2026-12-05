@@ -190,7 +190,7 @@ public static class ReleaseReadinessCheck
     }
 
     /// <summary>Alle Quelleneinträge unter /etc/apt mit ihrer Datei (.list und .sources, dazu die Hauptdatei).</summary>
-    private static List<(string File, AptSources.Entry Entry)> ReadSourceEntries()
+    internal static List<(string File, AptSources.Entry Entry)> ReadSourceEntries()
     {
         var entries = new List<(string, AptSources.Entry)>();
         var files = new List<string>();
@@ -269,7 +269,7 @@ public static class ReleaseReadinessCheck
             ? TryRunAsync(file, args, timeout, ct)
             : TryRunAsync("sudo", ["-n", file, .. args], timeout, ct);
 
-    private static Dictionary<string, string> ReadOsRelease()
+    internal static Dictionary<string, string> ReadOsRelease()
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         var path = File.Exists("/etc/os-release") ? "/etc/os-release" : "/usr/lib/os-release";

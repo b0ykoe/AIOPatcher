@@ -616,7 +616,7 @@ Every function is a **module** with fixed actions. The agent rejects any other t
 | `users` | `list`, `change` |
 | `agent` | `update` (self-update), `renew` (client certificate) |
 | `monitoring` | `status` (installed Wazuh/Checkmk clients), `change` (install, point to a target, uninstall) |
-| `release` | `check`: how ready the host is for the next distribution release (read-only) · `upgrade`: run that release upgrade (Debian/Ubuntu; needs `allowReleaseUpgrade`, see [Local policy](#local-policy-on-the-host)) |
+| `release` | `check`: how ready the host is for the next distribution release (read-only) · `preview`: dry run of that upgrade — computes it with the sources of the new release in `/var/tmp` and touches nothing (Debian) · `upgrade`: run that release upgrade (Debian/Ubuntu; needs `allowReleaseUpgrade`, see [Local policy](#local-policy-on-the-host)) |
 | `serverupdate` | `update`: run `aiopatcher-update` on the host running the AIOPatcher server (only where the setup installed it) |
 
 Modules can be turned off **per host** in the dashboard (host → *Agent & modules*). The server then no longer assigns
@@ -872,6 +872,15 @@ without blockers, and a confirmation per host. Right before it starts, the agent
 stops at any blocker, at a changed target release, or when a package source outside Debian's own still points at the
 old release. Nothing is rebooted afterwards. The policy applies in addition to the switches in the dashboard: only
 what both allow is executed.
+
+The **dry run** (*Inventory → OS inventory*, column *Dry run*) needs none of that: it only needs the *Upgrade
+readiness* switch, because it changes nothing. On a Debian host the agent copies the package sources into
+`/var/tmp/aiopatcher-release-preview`, switches the distribution's own entries to the new release there, and lets apt
+read the lists and compute `full-upgrade` in that directory — with its own lists and its own cache, so no package
+source, no package and no service on the host is touched, and the directory is removed afterwards. The result says
+how many packages would be upgraded, added or removed, how much there is to download, what it would cost in disk
+space, which packages would go, and for every source that points at the old release whether the address already
+offers the new one. Ubuntu has no dry run: `do-release-upgrade` rewrites the sources itself.
 
 ## Agent (development)
 

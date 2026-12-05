@@ -497,6 +497,47 @@ export interface OsInventoryRow {
   backup: QuickAction;
   /** Release-Upgrade ausführen: nur mit Schalter, Freigabe des Hosts, ohne Blocker und mit Snapshot-Weg. */
   upgrade: QuickAction;
+  /** Probelauf anfordern: nur Debian, Agent muss es können – ändert nichts, braucht also keine Freigabe. */
+  previewAction: QuickAction;
+  /** Ergebnis des letzten Probelaufs; null = noch keiner gelaufen. */
+  preview: ReleasePreview | null;
+}
+
+/** Eine Paketquelle im Probelauf: Welche Suite bräuchte sie, und bietet die Adresse das neue Release schon an? */
+export interface ReleasePreviewSource {
+  source: string;
+  file: string | null;
+  targetSuite: string;
+  /** null = nicht geprüft (keine HTTP-Adresse, Netz weg) */
+  available: boolean | null;
+  /** Quelle der Distribution: die stellt der Upgrade selbst um */
+  own: boolean;
+}
+
+/**
+ * Probelauf des Release-Upgrades (nur Debian): was das Upgrade täte, gerechnet mit den Quellen des nächsten
+ * Releases. Der Host bleibt dabei unberührt.
+ */
+export interface ReleasePreview {
+  checkedAt: string;
+  targetName: string | null;
+  /** Der Probelauf ist durchgelaufen; sonst sagt problem, warum nicht. */
+  ran: boolean;
+  problem: string | null;
+  upgraded: number;
+  installed: number;
+  removed: number;
+  /** Pakete, die apt zurückhalten würde; -1 = nicht ermittelt */
+  keptBack: number;
+  downloadBytes: number;
+  /** Zusätzlicher Platzbedarf; negativ = es würde Platz frei */
+  diskBytes: number;
+  removedPackages: string[];
+  /** Fremdquellen, die auf dem alten Release stehen bleiben und den Upgrade aufhalten */
+  blocking: ReleasePreviewSource[];
+  /** Davon die, deren Adresse das neue Release schon anbietet */
+  blockingReady: number;
+  problems: string[];
 }
 
 /** Antwort auf „Upgrade starten": der Snapshot stand vor dem Job. */

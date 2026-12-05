@@ -101,6 +101,59 @@ public sealed record ReleaseCheckRequest(string? Channel = null);
 /// <param name="Channel">Release-Kanal, damit der Host dasselbe Ziel ermittelt wie der Server.</param>
 public sealed record ReleaseUpgradeRequest(string? TargetName, string Method, string? Channel = null);
 
+/// <summary>
+/// Eine Paketquelle im Probelauf: Welche Suite hätte sie nach dem Upgrade, und bietet die Adresse das neue Release
+/// überhaupt an? Aufgeführt werden die Quellen, die der Upgrade selbst umstellt (<see cref="Own"/>) und die
+/// Fremdquellen, die auf dem alten Release stehen bleiben und ihn damit verhindern.
+/// </summary>
+/// <param name="Source">"URI Suite", wie sie jetzt in der Datei steht.</param>
+/// <param name="File">Datei unter /etc/apt, in der sie steht.</param>
+/// <param name="TargetSuite">Suite, die sie nach dem Upgrade tragen müsste, z. B. "trixie-security".</param>
+/// <param name="Available">
+/// Antwortet die Adresse für <paramref name="TargetSuite"/> mit einer Release-Datei? null = nicht geprüft (keine
+/// HTTP-Adresse, Zeitüberschreitung).
+/// </param>
+/// <param name="Own">Quelle der Distribution: die stellt der Upgrade selbst um. Sonst: Handarbeit vorher.</param>
+public sealed record ReleasePreviewSource(string Source, string? File, string TargetSuite, bool? Available, bool Own);
+
+/// <summary>
+/// Ergebnis von release.preview: der Probelauf des Release-Upgrades (nur Debian). Er rechnet mit umgeschriebenen
+/// Quellen in einem eigenen Verzeichnis durch, was das Upgrade täte, und lässt den Host dabei unberührt – keine
+/// Quelle wird geändert, kein Paket installiert, nichts neu gestartet. Danach ist das Verzeichnis wieder weg.
+/// </summary>
+/// <param name="Ran">Der Probelauf ist durchgelaufen; sonst sagt <paramref name="Problem"/>, warum nicht.</param>
+/// <param name="Problem">Warum es keine Zahlen gibt (Ubuntu, kein Ziel, apt-get update gescheitert).</param>
+/// <param name="Upgraded">Pakete, die eine neue Version bekämen.</param>
+/// <param name="Installed">Pakete, die neu dazukämen.</param>
+/// <param name="Removed">Pakete, die entfallen würden (siehe <paramref name="RemovedPackages"/>).</param>
+/// <param name="KeptBack">Pakete, die apt zurückhalten würde: meist ein Zeichen für eine Quelle, die noch fehlt.</param>
+/// <param name="DownloadBytes">Was heruntergeladen würde; 0 = unbekannt.</param>
+/// <param name="DiskBytes">Was danach zusätzlich belegt wäre (negativ = es würde Platz frei); 0 = unbekannt.</param>
+/// <param name="Problems">Meldungen, die jemand lesen sollte: unerreichbare Quelle, Warnung von apt.</param>
+public sealed record ReleasePreviewReport(
+    string? Codename,
+    string? TargetName,
+    string Method,
+    bool Ran,
+    string? Problem,
+    int Upgraded,
+    int Installed,
+    int Removed,
+    int KeptBack,
+    long DownloadBytes,
+    long DiskBytes,
+    IReadOnlyList<string> RemovedPackages,
+    IReadOnlyList<ReleasePreviewSource> Sources,
+    IReadOnlyList<string> Problems,
+    DateTime CheckedAtUtc)
+{
+    /// <summary>Fremdquellen, die auf dem alten Release stehen bleiben: sie halten den Upgrade auf.</summary>
+    public IEnumerable<ReleasePreviewSource> Blocking => Sources.Where(s => !s.Own);
+
+    /// <summary>Davon die, deren Adresse das neue Release schon anbietet: ein Umstellen genügt.</summary>
+    public int BlockingReady => Blocking.Count(s => s.Available == true);
+}
+
 /// <param name="Code">Siehe <see cref="ReadinessCodes"/>.</param>
 /// <param name="Detail">Konkrete Werte in Englisch (Paketnamen, Pfade, Größen); null, wenn der Titel alles sagt.</param>
 public sealed record ReadinessFinding(string Code, ReadinessSeverity Severity, string? Detail = null);

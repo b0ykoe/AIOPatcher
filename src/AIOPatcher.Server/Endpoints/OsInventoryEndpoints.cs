@@ -56,14 +56,25 @@ public static class OsInventoryEndpoints
     /// <param name="Integration">Name der Verbindung, für den Tooltip ("pve · VM 131").</param>
     public sealed record QuickActionDto(bool Available, string? Reason, string? Integration, string? Machine);
 
+    /// <summary>Letzter Probelauf des Hosts, auf das Nötige gekürzt (siehe <see cref="ReleasePreviewReport"/>).</summary>
+    /// <param name="Blocking">Fremdquellen, die auf dem alten Release stehen bleiben und den Upgrade aufhalten.</param>
+    /// <param name="BlockingReady">Davon die, deren Adresse das neue Release schon anbietet: umstellen genügt.</param>
+    public sealed record PreviewDto(
+        DateTime CheckedAt, string? TargetName, bool Ran, string? Problem,
+        int Upgraded, int Installed, int Removed, int KeptBack, long DownloadBytes, long DiskBytes,
+        IReadOnlyList<string> RemovedPackages, IReadOnlyList<ReleasePreviewSource> Blocking, int BlockingReady,
+        IReadOnlyList<string> Problems);
+
     /// <param name="Kernel">Laufender Kernel, wie der Agent ihn gemeldet hat.</param>
     /// <param name="CanCheck">Agent kann release.check (Linux, Modul gemeldet und nicht abgeschaltet).</param>
+    /// <param name="PreviewAction">Darf der Host einen Probelauf starten (und wenn nicht, warum nicht)?</param>
+    /// <param name="Preview">Ergebnis des letzten Probelaufs; null = noch keiner gelaufen.</param>
     public sealed record OsInventoryRow(
         Guid HostId, string Host, string Site, OsFamily OsFamily, string Os, string? OsVersion, string? Kernel, string Status,
         string? Codename, string? VersionId, string? TargetName, string Method, bool UpgradeAvailable, int Blockers, int Warnings,
         DateTime? CheckedAt, bool TargetIsPrerelease, bool CanCheck,
         IReadOnlyList<ReportEndpoints.ReleaseFindingRow> Findings,
-        QuickActionDto Snapshot, QuickActionDto Backup, QuickActionDto Upgrade);
+        QuickActionDto Snapshot, QuickActionDto Backup, QuickActionDto Upgrade, QuickActionDto PreviewAction, PreviewDto? Preview);
 
     /// <param name="Linux">Hosts, für die es überhaupt eine Release-Prüfung gibt.</param>
     public sealed record OsInventorySummary(int Hosts, int Linux, int Checked, int Unchecked, int UpgradeAvailable, int Ready, int Blocked);
@@ -88,6 +99,9 @@ public static class OsInventoryEndpoints
         api.MapGet("/os-inventory", async (Guid? siteId, AppDbContext db, AIOPatcherOptions options, FeatureFlags features, ScanSchedule schedule, CancellationToken ct) =>
             Results.Ok(await BuildAsync(db, options, features, siteId, schedule.ReleaseChannel, ct)));
         api.MapPost("/hosts/{id:guid}/snapshot", Snapshot).RequireAuthorization(UserAccounts.OperatorPolicy);
+
+        // Probelauf: rechnet nur, ändert nichts – deshalb dieselbe Berechtigung wie "Jetzt prüfen".
+        api.MapPost("/hosts/{id:guid}/release-preview", StartPreview).RequireAuthorization(UserAccounts.OperatorPolicy);
 
         // Die riskanteste Aktion des Werkzeugs: nur Admins, und nur Host für Host.
         api.MapPost("/hosts/{id:guid}/release-upgrade", StartUpgrade).RequireAuthorization(UserAccounts.AdminPolicy);
@@ -135,7 +149,7 @@ public static class OsInventoryEndpoints
                     report?.UpgradeAvailable ?? row?.UpgradeAvailable ?? false, report?.Blockers ?? row?.Blockers ?? 0,
                     report?.Warnings ?? row?.Warnings ?? 0, row?.CheckedAt, report?.TargetIsPrerelease ?? false, canCheck,
                     report?.Findings.Select(x => new ReportEndpoints.ReleaseFindingRow(x.Code, x.Severity, x.Detail)).ToList() ?? [],
-                    snapshot, backup, upgrade);
+                    snapshot, backup, upgrade, PreviewAction(h, report, releaseChecks), Preview(ReleaseServerModule.ParsePreview(row)));
             })
             .OrderBy(Rank).ThenBy(r => r.Site).ThenBy(r => r.Host, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -157,6 +171,44 @@ public static class OsInventoryEndpoints
             : r.Blockers > 0 ? 0
             : 1;
     }
+
+    /// <summary>
+    /// Darf dieser Host einen Probelauf rechnen? Der Probelauf ändert nichts, deshalb hängt er nur am Schalter
+    /// „Upgrade-Bereitschaft“, am Agent und daran, dass überhaupt ein nächstes Release ansteht – nicht am
+    /// hochriskanten Upgrade-Schalter, nicht an einem Snapshot und nicht an der lokalen Freigabe. Genau so lässt sich
+    /// vorher nachsehen, was passieren würde.
+    /// </summary>
+    private static QuickActionDto PreviewAction(ManagedHost host, ReleaseReadinessReport? report, bool releaseChecks)
+    {
+        if (!releaseChecks)
+        {
+            return new QuickActionDto(false, QuickActionReasons.FeatureOff, null, null);
+        }
+
+        if (host.OsFamily != OsFamily.Linux || report is not { UpgradeAvailable: true, TargetName: not null })
+        {
+            return new QuickActionDto(false, QuickActionReasons.NotReady, null, null);
+        }
+
+        // Nur der Debian-Weg lässt sich durchrechnen; do-release-upgrade kennt keinen Probelauf.
+        if (report.Method != ReleaseReadinessReport.Methods.Apt)
+        {
+            return new QuickActionDto(false, QuickActionReasons.Method, null, null);
+        }
+
+        return ReleaseServerModule.CanPreview(host)
+            ? new QuickActionDto(true, null, null, null)
+            : new QuickActionDto(false, QuickActionReasons.Agent, null, null);
+    }
+
+    /// <summary>Probelauf für das Dashboard: die Zahlen und die Quellen, die jemand umstellen muss.</summary>
+    private static PreviewDto? Preview(ReleasePreviewReport? preview) =>
+        preview is null
+            ? null
+            : new PreviewDto(preview.CheckedAtUtc, preview.TargetName, preview.Ran, preview.Problem,
+                preview.Upgraded, preview.Installed, preview.Removed, preview.KeptBack,
+                preview.DownloadBytes, preview.DiskBytes, preview.RemovedPackages,
+                preview.Blocking.ToList(), preview.BlockingReady, preview.Problems);
 
     /// <summary>Kann der Host das (Snapshot anlegen bzw. letztes Backup lesen), und wenn nicht: warum nicht?</summary>
     private static QuickActionDto QuickAction(ManagedHost host, bool feature)
@@ -270,6 +322,46 @@ public static class OsInventoryEndpoints
             return null;
         }
     }
+
+    /// <summary>
+    /// „Probelauf“ anfordern: Der Agent rechnet beim nächsten Abruf durch, was das Upgrade täte (release.preview), und
+    /// lässt den Host dabei unberührt. Hier entsteht kein Auftrag und kein Snapshot – nur eine Marke am Host, wie bei
+    /// „Jetzt prüfen“. Das Ergebnis kommt mit der Antwort des Agents und steht dann im OS-Inventar.
+    /// </summary>
+    private static async Task<IResult> StartPreview(Guid id, AppDbContext db, FeatureFlags features, ScanSchedule schedule, CancellationToken ct)
+    {
+        var host = await db.Hosts.SingleOrDefaultAsync(h => h.Id == id, ct);
+        if (host is null || host.IsRevoked)
+        {
+            return Results.NotFound();
+        }
+
+        var report = ReleaseServerModule.Parse(
+            await db.ReleaseReadiness.AsNoTracking().FirstOrDefaultAsync(r => r.HostId == id, ct),
+            ReleaseChannels.Normalize(schedule.ReleaseChannel));
+        var action = PreviewAction(host, report, features.IsOn(Feature.ReleaseReadiness));
+        if (!action.Available)
+        {
+            return Results.Problem(PreviewProblem(action.Reason!),
+                statusCode: action.Reason == QuickActionReasons.FeatureOff ? StatusCodes.Status403Forbidden : StatusCodes.Status409Conflict);
+        }
+
+        host.ReleasePreviewRequestedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
+    }
+
+    /// <summary>Meldung für einen abgelehnten Probelauf.</summary>
+    private static string PreviewProblem(string reason) => reason switch
+    {
+        QuickActionReasons.FeatureOff => FeatureFlags.DisabledMessage(Feature.ReleaseReadiness),
+        QuickActionReasons.Method => L.T("Diesen Weg kann AIOPatcher nicht durchrechnen: Ubuntu geht über do-release-upgrade (das stellt die Quellen selbst um), Proxmox hat seinen eigenen Pfad.",
+            "AIOPatcher cannot compute this path: Ubuntu goes through do-release-upgrade (which rewrites the sources itself), and Proxmox has its own."),
+        QuickActionReasons.Agent => L.T("Der Agent auf diesem Host kann den Probelauf noch nicht; er aktualisiert sich gleich selbst.",
+            "The agent on this host cannot do the dry run yet; it will update itself shortly."),
+        _ => L.T("Für diesen Host steht kein nächstes Release an (oder er wurde noch nie geprüft).",
+            "There is no next release for this host (or it has never been checked)."),
+    };
 
     /// <summary>
     /// Release-Upgrade starten – die riskanteste Aktion des Werkzeugs, deshalb in dieser Reihenfolge: prüfen, ob es

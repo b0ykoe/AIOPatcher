@@ -163,11 +163,15 @@ public sealed class JobConcurrencyTests : IDisposable
         connection.Open();
         await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
         var migrator = db.GetService<IMigrator>();
-        await migrator.MigrateAsync("20261201122021_ReleaseChannel");
 
+        // Host über das Modell anlegen, solange die Datenbank vollständig ist, und erst danach auf den alten Stand
+        // zurückgehen: sonst scheitert der Test an jeder Host-Spalte, die später dazukommt.
+        await migrator.MigrateAsync();
         var host = new ManagedHost { Site = new Site { Name = "Homelab" }, Name = "web01", Hostname = "web01", CertificateThumbprint = "x" };
         db.Hosts.Add(host);
         await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        await migrator.MigrateAsync("20261201122021_ReleaseChannel");
 
         // Jobs mit SQL anlegen, nicht über das Modell: die Datenbank steht hier auf einem alten Stand, das Modell kennt
         // aber schon Spalten späterer Migrationen (sonst scheitert der Test bei jeder neuen Job-Spalte).

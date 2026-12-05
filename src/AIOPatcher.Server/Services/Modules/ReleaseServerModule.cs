@@ -7,8 +7,9 @@ namespace AIOPatcher.Server.Services.Modules;
 
 /// <summary>
 /// release.check: fragt einmal täglich, ob der Host für das nächste Distro-Release bereit ist, und auf Klick sofort.
-/// Nur lesen – das Upgrade selbst macht AIOPatcher nicht. Seltener Takt, weil sich die Antwort selten ändert und der
-/// Check bei Ubuntu die Meta-Release-Datei im Netz abfragt.
+/// Seltener Takt, weil sich die Antwort selten ändert und der Check bei Ubuntu die Meta-Release-Datei im Netz
+/// abfragt. release.preview (Probelauf) kommt nur auf Anforderung und geht dann vor; das Upgrade selbst läuft als
+/// Auftrag (siehe <see cref="Endpoints.OsInventoryEndpoints"/>), nicht über dieses Modul.
 /// </summary>
 public sealed class ReleaseServerModule : ServerModule
 {
@@ -26,9 +27,16 @@ public sealed class ReleaseServerModule : ServerModule
             return null;
         }
 
+        var channel = PullJsonContext.ToElement(new ReleaseCheckRequest(context.ReleaseChannel), PullJsonContext.Default.ReleaseCheckRequest);
+
+        // Der Probelauf geht vor: er wird von Hand angefordert, direkt vor einer Entscheidung.
+        if (host.ReleasePreviewRequestedAt is { } previewAt && !(context.LastRequested(Id, ModuleActions.Preview) >= previewAt))
+        {
+            return new PlannedTask(ModuleActions.Preview, channel);
+        }
+
         var last = context.LastRequested(Id, ModuleActions.Check);
-        var check = new PlannedTask(ModuleActions.Check,
-            PullJsonContext.ToElement(new ReleaseCheckRequest(context.ReleaseChannel), PullJsonContext.Default.ReleaseCheckRequest));
+        var check = new PlannedTask(ModuleActions.Check, channel);
 
         // "Jetzt prüfen" im Dashboard (auch nach einem Wechsel des Release-Kanals)
         if (host.ReleaseCheckRequestedAt is { } at && !(last >= at))
@@ -60,6 +68,16 @@ public sealed class ReleaseServerModule : ServerModule
             return null;
         }
 
+        if (task.Action == ModuleActions.Preview)
+        {
+            if (PullJsonContext.FromElement(result.Payload, PullJsonContext.Default.ReleasePreviewReport) is { } preview)
+            {
+                await StorePreviewAsync(context.Db, host.Id, preview, ct);
+            }
+
+            return null;
+        }
+
         if (PullJsonContext.FromElement(result.Payload, PullJsonContext.Default.ReleaseReadinessReport) is not { } report)
         {
             return null;
@@ -73,6 +91,10 @@ public sealed class ReleaseServerModule : ServerModule
     /// <summary>Kann der Agent dieses Hosts release.check (Linux, Modul gemeldet und nicht abgeschaltet)?</summary>
     public static bool CanCheck(ManagedHost host) =>
         host.OsFamily == OsFamily.Linux && ModuleJson.Usable(host, AgentModules.Release) && ModuleJson.Supports(host, AgentModules.Release, ModuleActions.Check);
+
+    /// <summary>Kann der Agent dieses Hosts den Probelauf (release.preview)? Ältere Agents kennen ihn noch nicht.</summary>
+    public static bool CanPreview(ManagedHost host) =>
+        host.OsFamily == OsFamily.Linux && ModuleJson.Usable(host, AgentModules.Release) && ModuleJson.Supports(host, AgentModules.Release, ModuleActions.Preview);
 
     /// <summary>Bericht speichern (eine Zeile je Host, immer der letzte Stand).</summary>
     public static async Task StoreAsync(AppDbContext db, Guid hostId, ReleaseReadinessReport report, CancellationToken ct)
@@ -94,6 +116,40 @@ public sealed class ReleaseServerModule : ServerModule
         row.Blockers = report.Blockers;
         row.Warnings = report.Warnings;
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Probelauf speichern (einer je Host, immer der letzte).</summary>
+    public static async Task StorePreviewAsync(AppDbContext db, Guid hostId, ReleasePreviewReport preview, CancellationToken ct)
+    {
+        var row = await db.ReleaseReadiness.FirstOrDefaultAsync(r => r.HostId == hostId, ct);
+        if (row is null)
+        {
+            // Probelauf ohne vorherigen Check: dann steht hier nur er, bis der Check kommt.
+            db.ReleaseReadiness.Add(row = new HostReleaseReadiness { HostId = hostId, Json = "" });
+        }
+
+        // Entfallende Pakete und Quellen sind schon beim Agent gekürzt; hier nur noch die Spalte klein halten.
+        row.PreviewJson = JsonSerializer.Serialize(preview, PullJsonContext.Default.ReleasePreviewReport);
+        row.PreviewAt = preview.CheckedAtUtc;
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Gespeicherten Probelauf lesen; null, wenn keiner da oder er nicht lesbar ist.</summary>
+    public static ReleasePreviewReport? ParsePreview(HostReleaseReadiness? row)
+    {
+        if (row?.PreviewJson is not { Length: > 0 } json)
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize(json, PullJsonContext.Default.ReleasePreviewReport);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

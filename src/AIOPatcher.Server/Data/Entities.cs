@@ -72,6 +72,9 @@ public sealed class ManagedHost
     /// <summary>"Jetzt prüfen" am Distro-Upgrade-Check: Agent soll die Bereitschaft gleich wieder melden (release.check).</summary>
     public DateTime? ReleaseCheckRequestedAt { get; set; }
 
+    /// <summary>"Probelauf" vor dem Release-Upgrade: Agent soll beim nächsten Abruf durchrechnen (release.preview).</summary>
+    public DateTime? ReleasePreviewRequestedAt { get; set; }
+
     /// <summary>Laut letztem monitoring.status: policy.json erlaubt Änderungen an Monitoring-Clients (null = noch nie gemeldet).</summary>
     public bool? MonitoringChangesAllowed { get; set; }
     public DateTime? MonitoringScannedAt { get; set; }

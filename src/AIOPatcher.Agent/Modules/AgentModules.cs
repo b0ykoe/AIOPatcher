@@ -458,15 +458,29 @@ public sealed class ServerUpdateModule : IAgentModule
 /// aktualisiert keine Paketlisten, ändert keine Quellen und upgradet nichts; er sammelt nur Befunde für das Dashboard.
 /// release.upgrade: das Upgrade dann wirklich ausführen – nur mit policy.json "allowReleaseUpgrade", und der Agent
 /// prüft unmittelbar davor noch einmal selbst (siehe <see cref="DistroUpgrade"/>).
+/// release.preview: der Probelauf davor (siehe <see cref="ReleasePreview"/>) – rechnet in einem eigenen Verzeichnis
+/// durch, was passieren würde, und braucht deshalb keine lokale Freigabe.
 /// </summary>
 public sealed class ReleaseModule : IAgentModule
 {
     public string Id => AgentModules.Release;
     public bool Available => OperatingSystem.IsLinux() && ReleaseReadinessCheck.Available;
-    public IReadOnlyList<string> Actions { get; } = [ModuleActions.Check, ModuleActions.Upgrade];
+    public IReadOnlyList<string> Actions { get; } = [ModuleActions.Check, ModuleActions.Upgrade, ModuleActions.Preview];
 
     public async Task<TaskOutcome> ExecuteAsync(AgentTask task, TaskContext context, CancellationToken ct)
     {
+        if (task.Action == ModuleActions.Preview)
+        {
+            if (!OperatingSystem.IsLinux())
+            {
+                return TaskOutcome.Rejected("Release upgrades only exist on Linux hosts.");
+            }
+
+            var previewChannel = PullJsonContext.FromElement(task.Payload, PullJsonContext.Default.ReleaseCheckRequest)?.Channel;
+            var preview = await ReleasePreview.RunAsync(ReleaseChannels.Normalize(previewChannel) == ReleaseChannels.Prerelease, context.Log, ct);
+            return Json.Ok(ReleasePreview.Summarize(preview), preview, PullJsonContext.Default.ReleasePreviewReport);
+        }
+
         if (task.Action == ModuleActions.Upgrade)
         {
             if (!OperatingSystem.IsLinux())

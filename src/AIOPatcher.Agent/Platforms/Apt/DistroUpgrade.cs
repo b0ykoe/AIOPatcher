@@ -273,7 +273,8 @@ public static class DistroUpgrade
         return left;
     }
 
-    private static List<string> SourceFiles()
+    /// <summary>Quelldateien unter /etc/apt, in der Reihenfolge, in der apt sie liest; der Probelauf nutzt sie auch.</summary>
+    internal static List<string> SourceFiles()
     {
         var files = new List<string>();
         try

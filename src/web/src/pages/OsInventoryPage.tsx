@@ -9,6 +9,7 @@ import { useSiteScope } from "../siteScope";
 import { FeatureOffHint, useFeatures } from "../features";
 import { EmptyState, errorText, notifyError, notifySuccess, PageHeader, StatCard } from "../components/ui";
 import { PrereleaseBadge } from "../components/ReleaseReadinessCard";
+import { PreviewCell } from "../components/ReleasePreviewCell";
 import { ReleaseUpgradeModal } from "../components/ReleaseUpgradeModal";
 
 const tabular = { fontVariantNumeric: "tabular-nums" } as const;
@@ -45,7 +46,9 @@ export function OsInventoryPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, QuickResult>>({});
-  const [upgrading, setUpgrading] = useState<OsInventoryRow[] | null>(null);
+  const [upgrading, setUpgrading] = useState<string[] | null>(null);
+  // Angeforderte Probeläufe: Host → Stand des letzten Ergebnisses beim Anfordern. Kommt ein neuerer, ist er fertig.
+  const [previewWaiting, setPreviewWaiting] = useState<Record<string, string>>({});
 
   const query = siteId ? `?siteId=${encodeURIComponent(siteId)}` : "";
 
@@ -105,8 +108,28 @@ export function OsInventoryPage() {
     }
   };
 
+  // Der Probelauf ändert nichts: Er fordert nur an, der Agent rechnet beim nächsten Abruf und das Ergebnis kommt hierher.
+  const preview = async (row: OsInventoryRow) => {
+    setBusy(`${row.hostId}:preview`);
+    try {
+      await api.post(`/api/hosts/${row.hostId}/release-preview`);
+      setPreviewWaiting((w) => ({ ...w, [row.hostId]: row.preview?.checkedAt ?? "" }));
+      notifySuccess(row.host, t("osInventory.previewQueued"));
+      load();
+    } catch (e) {
+      notifyError(e, row.host);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const isWaiting = (row: OsInventoryRow) =>
+    previewWaiting[row.hostId] !== undefined && (row.preview?.checkedAt ?? "") === previewWaiting[row.hostId];
+
   const s = data?.summary;
   const upgradable = (data?.hosts ?? []).filter((r) => r.upgrade.available);
+  // Aus den laufenden Daten, nicht aus einer Kopie: so sieht der Dialog einen Probelauf, der während seiner Anzeige fertig wird.
+  const upgradeRows = upgrading === null ? null : (data?.hosts ?? []).filter((r) => upgrading.includes(r.hostId));
 
   return (
     <>
@@ -119,7 +142,7 @@ export function OsInventoryPage() {
           <Group gap="sm">
             {can.admin && isOn("ReleaseUpgrades") && (
               <Button color="red" leftSection={<IconArrowUpCircle size={16} />} disabled={upgradable.length === 0}
-                onClick={() => setUpgrading(upgradable)}>
+                onClick={() => setUpgrading(upgradable.map((r) => r.hostId))}>
                 {t("osInventory.upgradeAll", { count: upgradable.length })}
               </Button>
             )}
@@ -157,7 +180,7 @@ export function OsInventoryPage() {
             </Card>
           ) : (
             <Card p={0}>
-              <Table.ScrollContainer minWidth={1200}>
+              <Table.ScrollContainer minWidth={1400}>
                 <Table>
                   <Table.Thead>
                     <Table.Tr>
@@ -166,6 +189,7 @@ export function OsInventoryPage() {
                       <Table.Th>{t("osInventory.colKernel")}</Table.Th>
                       <Table.Th>{t("osInventory.colRelease")}</Table.Th>
                       <Table.Th>{t("releaseReport.colNext")}</Table.Th>
+                      <Table.Th>{t("osInventory.colPreview")}</Table.Th>
                       <Table.Th>{t("releaseReport.colChecked")}</Table.Th>
                       <Table.Th>{t("osInventory.colActions")}</Table.Th>
                     </Table.Tr>
@@ -209,6 +233,11 @@ export function OsInventoryPage() {
                           {r.upgradeAvailable && r.method !== "none" && <Text size="xs" c="dimmed">{t(`release.method_${r.method}`)}</Text>}
                         </Table.Td>
                         <Table.Td>
+                          {can.operate
+                            ? <PreviewCell row={r} waiting={isWaiting(r)} disabled={busy !== null} onStart={() => void preview(r)} />
+                            : <Text size="xs" c="dimmed">–</Text>}
+                        </Table.Td>
+                        <Table.Td>
                           <Text size="sm" style={tabular}>{r.checkedAt ? formatRelative(r.checkedAt) : r.canCheck ? t("common.never") : "–"}</Text>
                         </Table.Td>
                         <Table.Td>
@@ -224,7 +253,7 @@ export function OsInventoryPage() {
                                 {can.admin && r.upgrade.available && (
                                   <Tooltip label={t("osInventory.upgradeHint", { target: r.targetName })} multiline w={300}>
                                     <Button size="compact-xs" variant="light" color="red" leftSection={<IconArrowUpCircle size={12} />}
-                                      onClick={() => setUpgrading([r])}>
+                                      onClick={() => setUpgrading([r.hostId])}>
                                       {t("osInventory.upgrade")}
                                     </Button>
                                   </Tooltip>
@@ -255,7 +284,8 @@ export function OsInventoryPage() {
         </Stack>
       )}
 
-      <ReleaseUpgradeModal rows={upgrading} onClose={() => setUpgrading(null)} onDone={load} />
+      <ReleaseUpgradeModal rows={upgradeRows} openKey={upgrading?.join(",") ?? null} onClose={() => setUpgrading(null)} onDone={load}
+        previewWaiting={isWaiting} onPreview={(row) => void preview(row)} />
     </>
   );
 }

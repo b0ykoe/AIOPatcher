@@ -25,4 +25,13 @@ public sealed class HostReleaseReadiness
     public bool UpgradeAvailable { get; set; }
     public int Blockers { get; set; }
     public int Warnings { get; set; }
+
+    /// <summary>
+    /// Letzter Probelauf (release.preview) als <see cref="AIOPatcher.Contracts.ReleasePreviewReport"/>; null = noch
+    /// keiner. Er steht hier und nicht in einer eigenen Tabelle, weil es wie beim Check genau einen Stand je Host
+    /// gibt – den letzten.
+    /// </summary>
+    public string? PreviewJson { get; set; }
+
+    public DateTime? PreviewAt { get; set; }
 }
