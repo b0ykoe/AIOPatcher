@@ -608,7 +608,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             }
 
             var name = SnapshotNames.For(now);
-            item.PendingTask = await preparation.StartSnapshotAsync(host, name, ct);
+            item.PendingTask = await preparation.StartSnapshotAsync(host, name, null, ct);
             item.SnapshotName = name;
             item.Status = RunItemStatus.Preparing;
             item.StartedAt = now;

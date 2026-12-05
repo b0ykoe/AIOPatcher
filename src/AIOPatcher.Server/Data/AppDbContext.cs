@@ -40,6 +40,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AIOPatcher.Server.Services.FeatureToggle> FeatureToggles => Set<AIOPatcher.Server.Services.FeatureToggle>();
     public DbSet<HostCompliance> HostCompliance => Set<HostCompliance>();
     public DbSet<HostReleaseReadiness> ReleaseReadiness => Set<HostReleaseReadiness>();
+    public DbSet<ReleaseUpgradeQueueItem> ReleaseUpgradeQueue => Set<ReleaseUpgradeQueueItem>();
     public DbSet<AgentTaskRecord> AgentTasks => Set<AgentTaskRecord>();
     public DbSet<HostMetricSample> MetricSamples => Set<HostMetricSample>();
     public DbSet<SsoSettingsRecord> SsoSettings => Set<SsoSettingsRecord>();
@@ -440,6 +441,21 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.Codename).HasMaxLength(40);
             e.Property(x => x.TargetName).HasMaxLength(60);
             e.Property(x => x.Method).HasMaxLength(32);
+        });
+
+        b.Entity<ReleaseUpgradeQueueItem>(e =>
+        {
+            e.Property(x => x.HostName).HasMaxLength(200);
+            e.Property(x => x.Target).HasMaxLength(60);
+            e.Property(x => x.Method).HasMaxLength(32);
+            e.Property(x => x.Channel).HasMaxLength(20);
+            e.Property(x => x.RequestedBy).HasMaxLength(200);
+            e.Property(x => x.Snapshot).HasMaxLength(64);
+            e.Property(x => x.PendingTask).HasMaxLength(200);
+            // Host gelöscht: Eintrag bleibt für die Historie, Verweis wird leer.
+            e.HasOne(x => x.Host).WithMany().HasForeignKey(x => x.HostId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => x.Status);
+            e.HasIndex(x => new { x.BatchId, x.Order });
         });
 
         b.Entity<FirewallProfile>(e =>

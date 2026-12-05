@@ -874,6 +874,25 @@ stops at any blocker, at a changed target release, or when a package source outs
 old release. Nothing is rebooted afterwards. The policy applies in addition to the switches in the dashboard: only
 what both allow is executed.
 
+### The queue: one host after another
+
+Hosts are not upgraded by your browser. Ticking them in the dialog puts them in a **queue** that the server works
+through, and the dialog offers *right away* or *at a set time* plus a window ("new hosts are started for the next
+four hours"). You can close the page, or turn your computer off; the queue is on the server, visible above the OS
+inventory with what is running, what is waiting and what each host ended with.
+
+Per host the server takes the snapshot, waits for it (up to an hour — Hetzner snapshots of big servers take their
+time), creates the job, and waits for the agent's result **before the next host begins**. So there is never more
+than one release upgrade in flight, and every host gets its own outcome. Before each host it checks everything
+again, because hours may have passed: switch, release check without blockers, the agent, the local policy, the
+snapshot path, and that the target release is still the one you confirmed — if anything changed, that host is
+skipped with a reason and the queue carries on. A patch freeze holds the queue (it does not discard it), and the
+emergency stop (*Automation*) stops it from beginning the next host.
+
+If a host **fails**, the rest of its batch stays put: at the riskiest thing this tool does, somebody should look
+before it goes on. You get one notification per batch, and waiting hosts can be taken out of the queue at any time;
+what is already running is cancelled on the job's own page.
+
 The **dry run** (*Inventory → OS inventory*, column *Dry run*) needs none of that: it only needs the *Upgrade
 readiness* switch, because it changes nothing. On a Debian host the agent copies the package sources into
 `/var/tmp/aiopatcher-release-preview`, switches the distribution's own entries to the new release there, and lets apt

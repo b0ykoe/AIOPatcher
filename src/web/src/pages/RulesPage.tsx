@@ -4,13 +4,9 @@ import { IconHandStop, IconPackageOff, IconPlus, IconTrash } from "@tabler/icons
 import { useTranslation } from "react-i18next";
 import { useSiteScope } from "../siteScope";
 import { useReload } from "../reload";
-import { api, formatDateTime, type HostSummary, type PackageHold, type PatchFreeze, type Site } from "../api";
+import { api, formatDateTime, fromLocalInput, toLocalInput, type HostSummary, type PackageHold, type PatchFreeze, type Site } from "../api";
 import { useCan } from "../App";
 import { CardTitle, confirmAction, EmptyState, errorText, notifyError, notifySuccess, PageHeader } from "../components/ui";
-
-/** "2026-12-20T08:00" (Ortszeit des Browsers) ↔ ISO-UTC */
-const toLocalInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-const fromLocalInput = (value: string) => new Date(value).toISOString();
 
 export function RulesPage() {
   const { t } = useTranslation();

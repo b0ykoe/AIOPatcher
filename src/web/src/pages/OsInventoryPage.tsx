@@ -13,6 +13,7 @@ import { SupportAlert, SupportBadge } from "../components/SupportBadge";
 import { PreviewCell } from "../components/ReleasePreviewCell";
 import { ReleaseUpgradeModal } from "../components/ReleaseUpgradeModal";
 import { SnapshotsModal } from "../components/SnapshotsModal";
+import { UpgradeQueueCard } from "../components/UpgradeQueueCard";
 
 const tabular = { fontVariantNumeric: "tabular-nums" } as const;
 
@@ -169,6 +170,9 @@ export function OsInventoryPage() {
 
           {/* Support-Ende hängt nicht an der Release-Prüfung: Die Daten stehen auch ohne Schalter und ohne Agent da. */}
           <SupportAlert unsupported={s!.unsupported} ending={s!.supportEnding} />
+
+          {/* Die Schlange steht über der Liste: Was gerade läuft, ist das Wichtigste auf dieser Seite. */}
+          <UpgradeQueueCard queue={data.queue} canAdmin={can.admin} onChanged={load} />
 
           <SimpleGrid cols={{ base: 2, md: 4 }} spacing="md">
             <StatCard label={t("osInventory.statHosts")} value={s!.hosts} icon={<IconDeviceDesktop size={20} />} color="violet"

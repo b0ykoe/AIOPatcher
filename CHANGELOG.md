@@ -10,6 +10,21 @@ Written for users, not as a list of commits.
 
 ### Added
 
+- **Release upgrades now run from a queue on the server, with a time of your choosing:** picking several hosts used
+  to mean the browser worked through them — it took a snapshot of each one while you waited (the request could sit
+  there for minutes), created every job right away so all hosts upgraded *at the same time*, and if you closed the
+  tab the rest of the list never happened. Now ticking the hosts puts them in a **queue**: the server takes each
+  snapshot, waits for it, runs the upgrade and waits for the result **before the next host begins**, so there is
+  never more than one release upgrade in flight. The dialog asks when the queue should start — right away or at a
+  set time — and for how long new hosts may be started ("within the next 4 hours"), which is the point: you can
+  queue the upgrades at your desk and let them run at night. Close the page or shut your computer down, it keeps
+  going. **Inventory → OS inventory** shows the queue above the list with what is running, what is waiting and what
+  each host ended with, and waiting hosts can be taken out again. If a host fails, the rest of its batch stays put
+  so you can look first, and you get one notification per batch instead of one per host. Before each host the server
+  checks everything again — switch, blockers, agent, local policy, snapshot path and the target release you
+  confirmed — and skips that one with a reason if something changed in the meantime. A patch freeze holds the queue
+  instead of discarding it, and the snapshot may now take up to an hour (it used to be five minutes, because an
+  HTTP request cannot wait longer than that).
 - **How long a release still gets security updates:** AIOPatcher told you which release came next, but never the
   reason to go there — whether the current one is still supported. **Inventory → OS inventory** and the **Distro
   upgrade** report now show that per host, and the start page lists the hosts that have run out, so a host on a dead

@@ -597,11 +597,40 @@ export interface RollbackStarted {
   started: boolean;
 }
 
-/** Antwort auf „Upgrade starten": der Snapshot stand vor dem Job. */
-export interface UpgradeStarted {
-  jobId: string;
-  snapshot: string;
+/**
+ * Zustand eines Hosts in der Upgrade-Schlange: wartet, Snapshot läuft, Upgrade läuft, durch, gescheitert,
+ * übersprungen (nichts zu tun oder nicht erlaubt), abgebrochen, oder der Zeitraum war vorbei.
+ */
+export type UpgradeQueueStatus =
+  "Waiting" | "Snapshotting" | "Running" | "Succeeded" | "Failed" | "Skipped" | "Cancelled" | "Expired";
+
+/** Ein Host in der Upgrade-Schlange. Abgearbeitet wird sie vom Server, einer nach dem anderen. */
+export interface UpgradeQueueRow {
+  id: number;
+  /** Zusammen eingestellte Hosts; scheitert einer, bleibt der Rest des Stapels stehen. */
+  batchId: string;
+  hostId: string | null;
+  host: string;
   target: string;
+  status: UpgradeQueueStatus;
+  message: string | null;
+  snapshot: string | null;
+  jobId: string | null;
+  /** Frühester Start; null = sobald die Reihe frei ist. */
+  startAfter: string | null;
+  /** Danach wird kein Host mehr begonnen; null = ohne Ende. */
+  notAfter: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+  /** Wartet noch, lässt sich also aus der Schlange nehmen. */
+  canCancel: boolean;
+}
+
+/** Antwort auf „in die Schlange stellen“: wie viele drin sind, und wer warum nicht. */
+export interface QueuedUpgrades {
+  batchId: string;
+  queued: number;
+  skipped: { hostId: string; host: string; reason: string }[];
 }
 
 export interface OsInventory {
@@ -619,6 +648,8 @@ export interface OsInventory {
     supportEnding: number;
   };
   hosts: OsInventoryRow[];
+  /** Upgrade-Schlange: was läuft, was wartet, und die Stapel der letzten Tage */
+  queue: UpgradeQueueRow[];
 }
 
 export type AiProvider = "anthropic" | "openai" | "compatible";
@@ -953,6 +984,12 @@ export function formatRelative(iso: string | null): string {
 export function formatDateTime(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString(locale()) : "–";
 }
+
+/** Date → Wert für ein <input type="datetime-local"> (Ortszeit des Browsers, ohne Zeitzone). */
+export const toLocalInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
+/** Wert eines <input type="datetime-local"> → ISO mit Zeitzone, wie der Server es erwartet. */
+export const fromLocalInput = (value: string) => new Date(value).toISOString();
 
 /**
  * Reines Datum ("JJJJ-MM-TT") ohne Uhrzeit und ohne Zeitzone: selbst zusammengesetzt, weil new Date("2026-08-31")

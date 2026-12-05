@@ -155,6 +155,7 @@ builder.Services.AddSingleton<AgentDownloads>();
 builder.Services.AddSingleton<ServerClock>();
 builder.Services.AddHostedService<AutoPatchScheduler>();
 builder.Services.AddHostedService<RunbookEngine>();
+builder.Services.AddHostedService<ReleaseUpgradeQueue>();
 builder.Services.AddSingleton<Notifier>();
 builder.Services.AddSingleton<NotificationSenders>();
 builder.Services.AddHttpClient(NotificationSenders.HttpClientName, c => c.DefaultRequestHeaders.UserAgent.ParseAdd("AIOPatcher"));

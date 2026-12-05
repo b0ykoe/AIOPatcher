@@ -6,7 +6,8 @@ namespace AIOPatcher.Server.Services.Integrations;
 public interface IRunbookPreparation
 {
     Task<DateTime?> LastBackupAsync(ManagedHost host, CancellationToken ct);
-    Task<string> StartSnapshotAsync(ManagedHost host, string name, CancellationToken ct);
+    /// <param name="description">Beschreibung beim Hypervisor; null = "AIOPatcher before patch".</param>
+    Task<string> StartSnapshotAsync(ManagedHost host, string name, string? description, CancellationToken ct);
     Task<ProviderTaskStatus> GetTaskAsync(ManagedHost host, string taskRef, CancellationToken ct);
     Task PruneSnapshotsAsync(ManagedHost host, CancellationToken ct);
 }
@@ -26,8 +27,8 @@ public sealed class RunbookPreparation(VirtualizationProviderFactory providers, 
 
     public async Task<DateTime?> LastBackupAsync(ManagedHost host, CancellationToken ct) => (await Provider(host).LatestBackupAsync(host.ExternalId!, ct))?.CreatedAt;
 
-    public Task<string> StartSnapshotAsync(ManagedHost host, string name, CancellationToken ct) =>
-        Provider(host).StartSnapshotAsync(host.ExternalId!, name, $"AIOPatcher before patch ({host.Name})", ct);
+    public Task<string> StartSnapshotAsync(ManagedHost host, string name, string? description, CancellationToken ct) =>
+        Provider(host).StartSnapshotAsync(host.ExternalId!, name, description ?? $"AIOPatcher before patch ({host.Name})", ct);
 
     public Task<ProviderTaskStatus> GetTaskAsync(ManagedHost host, string taskRef, CancellationToken ct) => Provider(host).GetTaskAsync(host.ExternalId!, taskRef, ct);
 

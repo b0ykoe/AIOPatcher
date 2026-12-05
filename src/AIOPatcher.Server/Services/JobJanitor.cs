@@ -131,6 +131,9 @@ public sealed class JobJanitor(IServiceScopeFactory scopes, AIOPatcherOptions op
             await db.ImagePackageSets.Where(s => unused.Contains(s.ImageId)).ExecuteDeleteAsync(ct);
         }
 
+        // Erledigte Einträge der Upgrade-Schlange: einen Monat Historie, die Jobs selbst bleiben länger.
+        await db.ReleaseUpgradeQueue.Where(i => i.FinishedAt != null && i.FinishedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
+
         // Protokoll der KI-Anfragen: 90 Tage (die Tagessummen bleiben)
         var aiBefore = now - Ai.UpdateSummaries.KeepRequests;
         await db.AiRequests.Where(r => r.At < aiBefore).ExecuteDeleteAsync(ct);

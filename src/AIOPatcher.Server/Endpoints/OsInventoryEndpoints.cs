@@ -85,8 +85,9 @@ public static class OsInventoryEndpoints
         int Unsupported = 0, int SupportEnding = 0);
 
     /// <param name="ReleaseChecks">Schalter „Upgrade-Bereitschaft“ an; sonst bleiben die Release-Spalten leer.</param>
+    /// <param name="Queue">Upgrade-Schlange: was läuft, was wartet, und die Stapel der letzten Tage.</param>
     public sealed record OsInventoryDto(DateTime GeneratedAt, Guid? SiteId, string? SiteName, bool ReleaseChecks, string Channel,
-        OsInventorySummary Summary, IReadOnlyList<OsInventoryRow> Hosts);
+        OsInventorySummary Summary, IReadOnlyList<OsInventoryRow> Hosts, IReadOnlyList<UpgradeQueueRowDto> Queue);
 
     /// <param name="Name">Name des Snapshots beim Hypervisor (aiop_JJJJMMTT_hhmmss).</param>
     public sealed record SnapshotStartedDto(string Name, string Host);
@@ -102,12 +103,26 @@ public static class OsInventoryEndpoints
     /// <param name="Started">Läuft die Maschine danach wieder? Sonst muss jemand sie selbst starten.</param>
     public sealed record RollbackStartedDto(string Name, bool Started);
 
-    /// <summary>Bestätigung aus dem Dialog: das Ziel-Release, das dort gestanden hat.</summary>
-    /// <param name="Target">Muss zum gespeicherten Ziel passen, sonst bricht der Server ab (die Seite war veraltet).</param>
-    public sealed record StartUpgradeRequest(string Target);
+    /// <summary>Ein Host aus dem Dialog mit dem Ziel-Release, das dort gestanden hat.</summary>
+    /// <param name="Target">Muss zum gespeicherten Ziel passen, sonst kommt der Host nicht in die Schlange (die Seite war veraltet).</param>
+    public sealed record QueuedHost(Guid HostId, string Target);
 
-    /// <param name="Snapshot">Name des Snapshots, der vor dem Upgrade angelegt wurde.</param>
-    public sealed record UpgradeStartedDto(Guid JobId, string Snapshot, string Target);
+    /// <summary>Hosts in die Upgrade-Schlange stellen.</summary>
+    /// <param name="StartAfter">Frühester Start; null = sobald die Reihe frei ist.</param>
+    /// <param name="NotAfter">Danach keinen Host mehr beginnen (Ende des Zeitraums); null = ohne Ende.</param>
+    public sealed record QueueUpgradesRequest(IReadOnlyList<QueuedHost> Hosts, DateTime? StartAfter = null, DateTime? NotAfter = null);
+
+    /// <param name="Reason">Warum dieser Host nicht in die Schlange kam, in der Sprache der Anfrage.</param>
+    public sealed record SkippedHostDto(Guid HostId, string Host, string Reason);
+
+    /// <param name="BatchId">Die zusammen eingestellten Hosts; scheitert einer, bleibt der Rest stehen.</param>
+    public sealed record QueuedUpgradesDto(Guid BatchId, int Queued, IReadOnlyList<SkippedHostDto> Skipped);
+
+    /// <summary>Ein Eintrag der Upgrade-Schlange für das Dashboard.</summary>
+    /// <param name="CanCancel">Wartet noch, lässt sich also aus der Schlange nehmen.</param>
+    public sealed record UpgradeQueueRowDto(
+        long Id, Guid BatchId, Guid? HostId, string Host, string Target, UpgradeQueueStatus Status, string? Message,
+        string? Snapshot, Guid? JobId, DateTime? StartAfter, DateTime? NotAfter, DateTime CreatedAt, DateTime? FinishedAt, bool CanCancel);
 
     public static void MapOsInventoryEndpoints(this IEndpointRouteBuilder app)
     {
@@ -125,8 +140,13 @@ public static class OsInventoryEndpoints
         // Der Weg zurück: nicht umkehrbar, deshalb nur Admins und nur mit eigenem Schalter.
         api.MapPost("/hosts/{id:guid}/snapshots/{name}/rollback", Rollback).RequireAuthorization(UserAccounts.AdminPolicy);
 
-        // Die riskanteste Aktion des Werkzeugs: nur Admins, und nur Host für Host.
-        api.MapPost("/hosts/{id:guid}/release-upgrade", StartUpgrade).RequireAuthorization(UserAccounts.AdminPolicy);
+        // Die riskanteste Aktion des Werkzeugs: nur Admins. Gestellt wird nur die Schlange – abgearbeitet wird sie
+        // vom Server, Host für Host (siehe ReleaseUpgradeQueue).
+        api.MapPost("/release-upgrades", QueueUpgrades).RequireAuthorization(UserAccounts.AdminPolicy);
+        api.MapDelete("/release-upgrades/{id:long}", (long id, ClaimsPrincipal user, AppDbContext db, AuditLog audit, CancellationToken ct) =>
+            CancelQueued(id, user, db, audit, ct)).RequireAuthorization(UserAccounts.AdminPolicy);
+        api.MapDelete("/release-upgrades", (ClaimsPrincipal user, AppDbContext db, AuditLog audit, CancellationToken ct) =>
+            CancelQueued(null, user, db, audit, ct)).RequireAuthorization(UserAccounts.AdminPolicy);
     }
 
     /// <summary>
@@ -194,7 +214,7 @@ public static class OsInventoryEndpoints
             linux.Count(r => r.UpgradeAvailable && r.Blockers > 0),
             rows.Count(r => r.Support?.State == SupportState.Ended),
             rows.Count(r => r.Support?.State == SupportState.EndingSoon));
-        return new OsInventoryDto(now, siteId, siteName, releaseChecks, channel, summary, rows);
+        return new OsInventoryDto(now, siteId, siteName, releaseChecks, channel, summary, rows, await QueueAsync(db, siteId, now, ct));
 
         // Ohne Sicherheitsupdates ganz nach oben: das drängt mehr als ein Blocker auf dem Weg zum nächsten Release.
         static int Rank(OsInventoryRow r) => r.Support?.State == SupportState.Ended ? -1
@@ -203,6 +223,25 @@ public static class OsInventoryEndpoints
             : !r.UpgradeAvailable ? 2
             : r.Blockers > 0 ? 0
             : 1;
+    }
+
+    /// <summary>So lange bleiben erledigte Einträge der Schlange in der Anzeige (die Jobs selbst bleiben länger).</summary>
+    private const int QueueHistoryDays = 3;
+
+    /// <summary>
+    /// Die Upgrade-Schlange für das Dashboard: alles, was noch wartet oder läuft, dazu die Stapel der letzten Tage –
+    /// damit nach einem Fehler sichtbar bleibt, woran es lag. Mit Site-Filter nur die Hosts dieser Site.
+    /// </summary>
+    private static async Task<List<UpgradeQueueRowDto>> QueueAsync(AppDbContext db, Guid? siteId, DateTime now, CancellationToken ct)
+    {
+        var since = now.AddDays(-QueueHistoryDays);
+        return await db.ReleaseUpgradeQueue.AsNoTracking()
+            .Where(i => i.FinishedAt == null || i.FinishedAt >= since)
+            .Where(i => siteId == null || (i.Host != null && i.Host.SiteId == siteId))
+            .OrderBy(i => i.CreatedAt).ThenBy(i => i.Order)
+            .Select(i => new UpgradeQueueRowDto(i.Id, i.BatchId, i.HostId, i.HostName, i.Target, i.Status, i.Message,
+                i.Snapshot, i.JobId, i.StartAfter, i.NotAfter, i.CreatedAt, i.FinishedAt, i.Status == UpgradeQueueStatus.Waiting))
+            .ToListAsync(ct);
     }
 
     /// <summary>
@@ -244,7 +283,7 @@ public static class OsInventoryEndpoints
                 preview.Blocking.ToList(), preview.BlockingReady, preview.Problems);
 
     /// <summary>Kann der Host das (Snapshot anlegen bzw. letztes Backup lesen), und wenn nicht: warum nicht?</summary>
-    private static QuickActionDto QuickAction(ManagedHost host, bool feature)
+    public static QuickActionDto QuickAction(ManagedHost host, bool feature)
     {
         if (!feature)
         {
@@ -267,7 +306,7 @@ public static class OsInventoryEndpoints
     /// sie beheben würde: erst der Schalter, dann der Zustand des Hosts, dann Agent und lokale Freigabe, dann der
     /// Snapshot (ohne den es nicht losgeht) und zuletzt ein schon laufender Job.
     /// </summary>
-    private static QuickActionDto UpgradeAction(ManagedHost host, ReleaseReadinessReport? report, bool feature, bool snapshots, QuickActionDto snapshot, bool busy)
+    public static QuickActionDto UpgradeAction(ManagedHost host, ReleaseReadinessReport? report, bool feature, bool snapshots, QuickActionDto snapshot, bool busy)
     {
         var machine = snapshot.Machine;
         var integration = snapshot.Integration;
@@ -318,7 +357,7 @@ public static class OsInventoryEndpoints
     }
 
     /// <summary>Meldung für eine abgelehnte Anfrage (der Dialog zeigt denselben Grund schon in seiner Sprache).</summary>
-    private static string UpgradeProblem(string reason) => reason switch
+    public static string UpgradeProblem(string reason) => reason switch
     {
         QuickActionReasons.FeatureOff => FeatureFlags.DisabledMessage(Feature.ReleaseUpgrades),
         QuickActionReasons.NotReady => L.T("Für diesen Host steht kein nächstes Release an (oder er wurde noch nie geprüft).",
@@ -397,100 +436,146 @@ public static class OsInventoryEndpoints
     };
 
     /// <summary>
-    /// Release-Upgrade starten – die riskanteste Aktion des Werkzeugs, deshalb in dieser Reihenfolge: prüfen, ob es
-    /// überhaupt gehen darf; prüfen, ob das Dashboard dasselbe Ziel meint wie der Server; Snapshot anlegen und auf ihn
-    /// warten; erst dann den Job einstellen. Scheitert der Snapshot, entsteht kein Job. Der Agent prüft vor dem
-    /// Eingriff noch einmal selbst.
+    /// Hosts in die Upgrade-Schlange stellen – die riskanteste Aktion des Werkzeugs. Hier wird nur geprüft und
+    /// eingereiht: Den Snapshot legt <see cref="Services.ReleaseUpgradeQueue"/> an, wartet auf ihn, erstellt den Job
+    /// und wartet dessen Ergebnis ab, bevor der nächste Host beginnt. Vorher hing das am offenen Browser-Tab.
+    /// <para>
+    /// Hosts, die gerade nicht dürfen, kommen gar nicht in die Schlange: Sie stehen mit Grund in der Antwort. Was
+    /// beim Start noch gilt, prüft die Schlange vor jedem Host erneut (es können Stunden dazwischen liegen).
+    /// </para>
     /// </summary>
-    private static async Task<IResult> StartUpgrade(Guid id, StartUpgradeRequest request, ClaimsPrincipal user, AppDbContext db, FeatureFlags features,
-        ScanSchedule schedule, VirtualizationProviderFactory providers, AuditLog audit, CancellationToken ct)
+    public static async Task<IResult> QueueUpgrades(QueueUpgradesRequest request, ClaimsPrincipal user, AppDbContext db, FeatureFlags features,
+        ScanSchedule schedule, AuditLog audit, CancellationToken ct)
     {
-        var host = await db.Hosts.Include(h => h.Integration).SingleOrDefaultAsync(h => h.Id == id, ct);
-        if (host is null || host.IsRevoked)
+        var wanted = request.Hosts ?? [];
+        if (wanted.Count == 0)
         {
-            return Results.NotFound();
+            return Results.Problem(L.T("Kein Host ausgewählt.", "No host selected."), statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (!features.IsOn(Feature.ReleaseUpgrades))
+        {
+            return Results.Problem(UpgradeProblem(QuickActionReasons.FeatureOff), statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        var now = DateTime.UtcNow;
+        var startAfter = Utc(request.StartAfter);
+        var notAfter = Utc(request.NotAfter);
+        if (notAfter is { } end && end <= (startAfter ?? now))
+        {
+            return Results.Problem(L.T("Das Ende des Zeitraums liegt vor seinem Anfang.", "The end of the time window is before its start."),
+                statusCode: StatusCodes.Status400BadRequest);
         }
 
         var channel = ReleaseChannels.Normalize(schedule.ReleaseChannel);
-        var report = ReleaseServerModule.Parse(await db.ReleaseReadiness.AsNoTracking().FirstOrDefaultAsync(r => r.HostId == id, ct), channel);
         var snapshots = features.IsOn(Feature.SnapshotTests);
-        var busy = await db.Jobs.AnyAsync(j => j.HostId == id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct);
-        var action = UpgradeAction(host, report, features.IsOn(Feature.ReleaseUpgrades), snapshots, QuickAction(host, snapshots), busy);
-        if (!action.Available)
-        {
-            return Results.Problem(UpgradeProblem(action.Reason!),
-                statusCode: action.Reason == QuickActionReasons.FeatureOff ? StatusCodes.Status403Forbidden : StatusCodes.Status409Conflict);
-        }
+        var ids = wanted.Select(h => h.HostId).ToList();
+        var hosts = await db.Hosts.Include(h => h.Integration).Where(h => ids.Contains(h.Id)).ToDictionaryAsync(h => h.Id, ct);
+        var reports = await db.ReleaseReadiness.AsNoTracking().Where(r => ids.Contains(r.HostId)).ToDictionaryAsync(r => r.HostId, ct);
+        var busy = (await db.Jobs.AsNoTracking()
+            .Where(j => j.Status == JobStatus.Queued || j.Status == JobStatus.Running)
+            .Select(j => j.HostId).Distinct().ToListAsync(ct)).ToHashSet();
+        var queued = (await db.ReleaseUpgradeQueue.AsNoTracking()
+            .Where(i => i.HostId != null && (i.Status == UpgradeQueueStatus.Waiting || i.Status == UpgradeQueueStatus.Snapshotting || i.Status == UpgradeQueueStatus.Running))
+            .Select(i => i.HostId!.Value).ToListAsync(ct)).ToHashSet();
 
-        var target = report!.TargetName!;
-        if (!target.Equals(request.Target?.Trim(), StringComparison.OrdinalIgnoreCase))
+        return await Services.ReleaseUpgradeQueue.ExclusiveAsync<IResult>(async () =>
         {
-            return Results.Problem(L.T($"Das Ziel hat sich geändert: Es geht auf {target}, im Dialog stand {request.Target}. Seite neu laden und noch einmal ansehen.",
-                $"The target changed: it would go to {target}, the dialog said {request.Target}. Reload the page and look again."),
-                statusCode: StatusCodes.Status409Conflict);
-        }
-
-        if (providers.For(host.Integration!) is not { } provider)
-        {
-            return Results.Problem(UpgradeProblem(QuickActionReasons.Unsupported), statusCode: StatusCodes.Status409Conflict);
-        }
-
-        // Erzwungener Snapshot: Er muss fertig sein, bevor es einen Job gibt – nur so gibt es immer einen Weg zurück.
-        var snapshot = SnapshotNames.For(DateTime.UtcNow);
-        try
-        {
-            var task = await provider.StartSnapshotAsync(host.ExternalId!, snapshot, $"AIOPatcher before release upgrade to {target} ({host.Name})", ct);
-            var state = await WaitForSnapshotAsync(provider, host.ExternalId!, task, ct);
-            if (state.State != ProviderTaskState.Succeeded)
+            var batch = Guid.NewGuid();
+            var skipped = new List<SkippedHostDto>();
+            var items = new List<ReleaseUpgradeQueueItem>();
+            foreach (var pick in wanted.OrderBy(h => hosts.GetValueOrDefault(h.HostId)?.Name, StringComparer.OrdinalIgnoreCase))
             {
-                return Results.Problem(state.State == ProviderTaskState.Running
-                    ? L.T($"Der Snapshot {snapshot} ist nach {SnapshotTimeout.TotalMinutes:0} Minuten noch nicht fertig. Es wurde kein Upgrade angestoßen; später noch einmal versuchen.",
-                        $"Snapshot {snapshot} is not done after {SnapshotTimeout.TotalMinutes:0} minutes. No upgrade was started; try again later.")
-                    : L.T($"Der Snapshot ist fehlgeschlagen: {state.Error} Ohne Snapshot gibt es kein Release-Upgrade.",
-                        $"The snapshot failed: {state.Error} Without a snapshot there is no release upgrade."),
-                    statusCode: StatusCodes.Status502BadGateway);
-            }
-        }
-        catch (IntegrationException ex)
-        {
-            return Results.Problem(L.T($"Der Snapshot ist fehlgeschlagen: {ex.Message} Ohne Snapshot gibt es kein Release-Upgrade.",
-                $"The snapshot failed: {ex.Message} Without a snapshot there is no release upgrade."), statusCode: StatusCodes.Status502BadGateway);
-        }
+                if (hosts.GetValueOrDefault(pick.HostId) is not { IsRevoked: false } host)
+                {
+                    skipped.Add(new SkippedHostDto(pick.HostId, pick.HostId.ToString(), JobPlanner.HostNotFound));
+                    continue;
+                }
 
-        var job = new PatchJob
-        {
-            HostId = id,
-            Type = JobType.ReleaseUpgrade,
-            Scope = PatchScope.All,
-            RequestedBy = $"admin:{user.Identity?.Name}",
-            Payload = System.Text.Json.JsonSerializer.Serialize(new ReleaseUpgradeRequest(target, report.Method, channel), PullJsonContext.Default.ReleaseUpgradeRequest),
-            Summary = L.T($"Release-Upgrade auf {target} (Snapshot {snapshot})", $"Release upgrade to {target} (snapshot {snapshot})"),
-        };
-        db.Jobs.Add(job);
-        audit.Add("release.upgrade", $"{host.Name}: {report.Codename ?? report.VersionId} → {target} ({report.Method}), snapshot {snapshot}",
-            siteId: host.SiteId, hostId: host.Id);
-        return !await JobPlanner.TrySaveAsync(db, ct)
-            ? Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict)
-            : Results.Ok(new UpgradeStartedDto(job.Id, snapshot, target));
-    }
+                if (queued.Contains(host.Id))
+                {
+                    skipped.Add(new SkippedHostDto(host.Id, host.Name, L.T("Steht schon in der Schlange.", "Already in the queue.")));
+                    continue;
+                }
 
-    /// <summary>So lange wartet der Server auf den Snapshot, bevor er die Anfrage aufgibt (ohne Job).</summary>
-    private static readonly TimeSpan SnapshotTimeout = TimeSpan.FromMinutes(5);
+                var report = ReleaseServerModule.Parse(reports.GetValueOrDefault(host.Id), channel);
+                var action = UpgradeAction(host, report, feature: true, snapshots, QuickAction(host, snapshots), busy.Contains(host.Id));
+                if (!action.Available)
+                {
+                    skipped.Add(new SkippedHostDto(host.Id, host.Name, UpgradeProblem(action.Reason!)));
+                    continue;
+                }
 
-    private static async Task<ProviderTaskStatus> WaitForSnapshotAsync(IVirtualizationProvider provider, string externalId, string task, CancellationToken ct)
-    {
-        var deadline = DateTime.UtcNow + SnapshotTimeout;
-        while (true)
-        {
-            var status = await provider.GetTaskAsync(externalId, task, ct);
-            if (status.State != ProviderTaskState.Running || DateTime.UtcNow > deadline)
-            {
-                return status;
+                var target = report!.TargetName!;
+                if (!target.Equals(pick.Target?.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    skipped.Add(new SkippedHostDto(host.Id, host.Name,
+                        L.T($"Das Ziel hat sich geändert: Es geht auf {target}, im Dialog stand {pick.Target}. Seite neu laden und noch einmal ansehen.",
+                            $"The target changed: it would go to {target}, the dialog said {pick.Target}. Reload the page and look again.")));
+                    continue;
+                }
+
+                items.Add(new ReleaseUpgradeQueueItem
+                {
+                    BatchId = batch,
+                    HostId = host.Id,
+                    HostName = host.Name,
+                    Target = target,
+                    Method = report.Method,
+                    Channel = channel,
+                    RequestedBy = $"admin:{user.Identity?.Name}",
+                    CreatedAt = now,
+                    Order = items.Count,
+                    StartAfter = startAfter,
+                    NotAfter = notAfter,
+                    Message = startAfter is { } at
+                        ? L.T($"Wartet auf {at:yyyy-MM-dd HH:mm} UTC.", $"Waiting for {at:yyyy-MM-dd HH:mm} UTC.")
+                        : L.T("Wartet auf seinen Platz in der Reihe.", "Waiting for its turn."),
+                });
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(2), ct);
-        }
+            if (items.Count == 0)
+            {
+                return Results.Ok(new QueuedUpgradesDto(batch, 0, skipped));
+            }
+
+            db.ReleaseUpgradeQueue.AddRange(items);
+            audit.Add("release.upgrade.queued",
+                $"{items.Count} host(s) queued for a release upgrade ({string.Join(", ", items.Select(i => $"{i.HostName} → {i.Target}"))})"
+                + (startAfter is { } s ? $", not before {s:u}" : "") + (notAfter is { } e ? $", not after {e:u}" : ""));
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new QueuedUpgradesDto(batch, items.Count, skipped));
+        }, ct);
     }
+
+    /// <summary>Zeit aus dem Dashboard als UTC lesen (das Web schickt ISO mit Zeitzone).</summary>
+    private static DateTime? Utc(DateTime? value) => value is { } v ? DateTime.SpecifyKind(v.ToUniversalTime(), DateTimeKind.Utc) : null;
+
+    /// <summary>
+    /// Einen wartenden Eintrag aus der Schlange nehmen, oder alle (<paramref name="id"/> null). Was schon unterwegs
+    /// ist, bleibt: Der Snapshot läuft bereits bzw. der Job ist beim Agent – den bricht man auf der Job-Seite ab.
+    /// </summary>
+    public static Task<IResult> CancelQueued(long? id, ClaimsPrincipal user, AppDbContext db, AuditLog audit, CancellationToken ct) =>
+        Services.ReleaseUpgradeQueue.ExclusiveAsync<IResult>(async () =>
+        {
+            var items = await db.ReleaseUpgradeQueue
+                .Where(i => i.Status == UpgradeQueueStatus.Waiting && (id == null || i.Id == id))
+                .ToListAsync(ct);
+            foreach (var item in items)
+            {
+                item.Status = UpgradeQueueStatus.Cancelled;
+                item.FinishedAt = DateTime.UtcNow;
+                item.Message = L.T($"Abgebrochen von {user.Identity?.Name}.", $"Cancelled by {user.Identity?.Name}.");
+            }
+
+            if (items.Count > 0)
+            {
+                audit.Add("release.upgrade.cancelled", $"{items.Count} queued release upgrade(s) cancelled ({string.Join(", ", items.Select(i => i.HostName))})");
+                await db.SaveChangesAsync(ct);
+            }
+
+            return Results.Ok(new { cancelled = items.Count });
+        }, ct);
 
     /// <summary>
     /// Snapshot jetzt anlegen (und behalten): der Knopf vor einem Release-Upgrade. Startet die Aufgabe beim Hypervisor

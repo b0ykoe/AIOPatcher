@@ -18,31 +18,6 @@ public sealed class RunbookPreparationTests : IDisposable
     private readonly FakePreparation _prep = new();
     private DateTime _now = new(2026, 11, 16, 12, 0, 0, DateTimeKind.Utc);
 
-    private sealed class FakePreparation : IRunbookPreparation
-    {
-        public DateTime? LastBackup { get; set; }
-        public ProviderTaskState NextState { get; set; } = ProviderTaskState.Running;
-        public List<string> Snapshots { get; } = [];
-        public int Prunes { get; private set; }
-
-        public Task<DateTime?> LastBackupAsync(ManagedHost host, CancellationToken ct) => Task.FromResult(LastBackup);
-
-        public Task<string> StartSnapshotAsync(ManagedHost host, string name, CancellationToken ct)
-        {
-            Snapshots.Add(name);
-            return Task.FromResult("UPID:pve:1");
-        }
-
-        public Task<ProviderTaskStatus> GetTaskAsync(ManagedHost host, string taskRef, CancellationToken ct) =>
-            Task.FromResult(new ProviderTaskStatus(NextState, NextState == ProviderTaskState.Failed ? "VM is locked" : null));
-
-        public Task PruneSnapshotsAsync(ManagedHost host, CancellationToken ct)
-        {
-            Prunes++;
-            return Task.CompletedTask;
-        }
-    }
-
     public RunbookPreparationTests()
     {
         L.Use("en");
