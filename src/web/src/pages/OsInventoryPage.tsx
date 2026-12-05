@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Alert, Anchor, Badge, Button, Card, Group, Loader, SimpleGrid, Stack, Table, Text, Tooltip } from "@mantine/core";
-import { IconAlertTriangle, IconArrowUpCircle, IconCamera, IconDatabase, IconDeviceDesktop, IconRefresh, IconServer, IconVersions } from "@tabler/icons-react";
+import { ActionIcon, Alert, Anchor, Badge, Button, Card, Group, Loader, SimpleGrid, Stack, Table, Text, Tooltip } from "@mantine/core";
+import { IconAlertTriangle, IconArrowBackUp, IconArrowUpCircle, IconCamera, IconDatabase, IconDeviceDesktop, IconRefresh, IconServer, IconVersions } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, formatDateTime, formatRelative, type OsInventory, type OsInventoryRow, type QuickAction, type ReadinessSeverity } from "../api";
 import { useCan } from "../App";
@@ -11,6 +11,7 @@ import { EmptyState, errorText, notifyError, notifySuccess, PageHeader, StatCard
 import { PrereleaseBadge } from "../components/ReleaseReadinessCard";
 import { PreviewCell } from "../components/ReleasePreviewCell";
 import { ReleaseUpgradeModal } from "../components/ReleaseUpgradeModal";
+import { SnapshotsModal } from "../components/SnapshotsModal";
 
 const tabular = { fontVariantNumeric: "tabular-nums" } as const;
 
@@ -47,6 +48,7 @@ export function OsInventoryPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, QuickResult>>({});
   const [upgrading, setUpgrading] = useState<string[] | null>(null);
+  const [snapshotsOf, setSnapshotsOf] = useState<OsInventoryRow | null>(null);
   // Angeforderte Probeläufe: Host → Stand des letzten Ergebnisses beim Anfordern. Kommt ein neuerer, ist er fertig.
   const [previewWaiting, setPreviewWaiting] = useState<Record<string, string>>({});
 
@@ -250,6 +252,14 @@ export function OsInventoryPage() {
                                 <QuickButton action={r.backup} label={t("osInventory.backup")} icon={<IconDatabase size={12} />}
                                   hint={t("osInventory.backupHint", { integration: r.backup.integration, machine: r.backup.machine })}
                                   loading={busy === `${r.hostId}:backup`} disabled={busy !== null} onClick={() => void backup(r)} />
+                                {r.backup.available && (
+                                  <Tooltip label={t("osInventory.snapshotsHint")} multiline w={300}>
+                                    <ActionIcon variant="light" size="sm" aria-label={t("snapshots.title", { host: r.host })}
+                                      onClick={() => setSnapshotsOf(r)}>
+                                      <IconArrowBackUp size={14} />
+                                    </ActionIcon>
+                                  </Tooltip>
+                                )}
                                 {can.admin && r.upgrade.available && (
                                   <Tooltip label={t("osInventory.upgradeHint", { target: r.targetName })} multiline w={300}>
                                     <Button size="compact-xs" variant="light" color="red" leftSection={<IconArrowUpCircle size={12} />}
@@ -286,6 +296,9 @@ export function OsInventoryPage() {
 
       <ReleaseUpgradeModal rows={upgradeRows} openKey={upgrading?.join(",") ?? null} onClose={() => setUpgrading(null)} onDone={load}
         previewWaiting={isWaiting} onPreview={(row) => void preview(row)} />
+
+      <SnapshotsModal hostId={snapshotsOf?.hostId ?? null} host={snapshotsOf?.host ?? ""}
+        onClose={() => setSnapshotsOf(null)} onDone={load} />
     </>
   );
 }

@@ -540,6 +540,34 @@ export interface ReleasePreview {
   problems: string[];
 }
 
+/** Ein Snapshot der Maschine eines Hosts (Proxmox VE, Hetzner Cloud). */
+export interface SnapshotRow {
+  /** Womit der Snapshot angesprochen wird (Proxmox: snapname, Hetzner: Name aus der Beschreibung oder Image-ID) */
+  name: string;
+  createdAt: string | null;
+  description: string | null;
+  sizeBytes: number | null;
+  /** Von AIOPatcher angelegt (Name beginnt mit aiop_) */
+  byAioPatcher: boolean;
+}
+
+export interface SnapshotList {
+  host: string;
+  integration: string | null;
+  machine: string | null;
+  /** Schalter „Auf Snapshot zurückrollen“ an; zusätzlich braucht es einen Admin. */
+  canRollback: boolean;
+  /** Zurückrollen setzt die Maschine aus dem Image neu auf (Hetzner Cloud). */
+  rebuild: boolean;
+  snapshots: SnapshotRow[];
+}
+
+/** Antwort auf „Zurückrollen“: started = die Maschine läuft danach wieder. */
+export interface RollbackStarted {
+  name: string;
+  started: boolean;
+}
+
 /** Antwort auf „Upgrade starten": der Snapshot stand vor dem Job. */
 export interface UpgradeStarted {
   jobId: string;

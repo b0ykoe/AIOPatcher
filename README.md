@@ -567,6 +567,7 @@ every switch itself, also for API tokens and patch plans; hidden buttons are onl
 | Check services after reboot | on | No before/after comparison of reboots, no list of running services. |
 | Disable broken package sources | on | Permanently broken third-party sources stay where they are; patching still happens, with a warning. |
 | Test snapshots | on | No test snapshot on the Checks page (Settings). |
+| Roll back to a snapshot | **off** | A machine cannot be reset to a snapshot from the dashboard (taking and deleting snapshots still works). |
 | OPNsense firmware update by click | **off** | Firmware updates only in OPNsense itself. |
 | API tokens | on | Every token is rejected (stays stored). |
 | CVE lookup, Container checks, Version check | on | No connections to the respective services. |
@@ -881,6 +882,21 @@ source, no package and no service on the host is touched, and the directory is r
 how many packages would be upgraded, added or removed, how much there is to download, what it would cost in disk
 space, which packages would go, and for every source that points at the old release whether the address already
 offers the new one. Ubuntu has no dry run: `do-release-upgrade` rewrites the sources itself.
+
+### The way back: snapshots
+
+Every host that is mapped to Proxmox VE or Hetzner Cloud has a snapshot button in *Inventory → OS inventory* (the
+arrow next to *Backup*). It lists every snapshot of that machine — the ones AIOPatcher took are marked, the ones
+taken by hand are listed too, because they use the same storage — and offers two things per snapshot:
+
+- **Delete:** the cleanup. AIOPatcher never removes a snapshot it took on its own, so after an upgrade has gone well
+  and the host has rebooted, the older ones can go from here.
+- **Roll back:** the way back when an upgrade or a patch run has gone wrong. The machine is reset to that snapshot
+  and restarted; on Hetzner Cloud the server is rebuilt from the snapshot image. **Everything that happened since
+  the snapshot is gone**, which is why it needs the *Roll back to a snapshot* switch (off by default, admins only)
+  and a confirmation that names host, snapshot and date. Open jobs of that host are ended at the same time —
+  otherwise the rolled-back host would pick the same job up again — and its release check is requested anew, because
+  the stored one describes a state that no longer exists.
 
 ## Agent (development)
 

@@ -32,7 +32,8 @@ export type Feature =
   | "SiteSharing"
   | "ContainerManagement"
   | "UpdateFixes"
-  | "ReleaseUpgrades";
+  | "ReleaseUpgrades"
+  | "SnapshotRollback";
 
 export interface FeatureState {
   feature: Feature;

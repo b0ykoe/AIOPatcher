@@ -77,6 +77,13 @@ public enum Feature
     /// zusätzlich lokal freigeben (allowReleaseUpgrade), und ohne Blocker-freie Prüfung geht es nicht los.
     /// </summary>
     ReleaseUpgrades,
+
+    /// <summary>
+    /// Eine Maschine auf einen Snapshot zurückrollen (Proxmox VE, Hetzner Cloud): der Weg zurück, wenn ein Upgrade
+    /// oder ein Patch-Lauf schiefgegangen ist. Nicht umkehrbar – alles, was seit dem Snapshot passiert ist, ist danach
+    /// weg, bei Hetzner wird der Server dafür aus dem Image neu aufgesetzt. Nur Admins.
+    /// </summary>
+    SnapshotRollback,
 }
 
 public enum FeatureRisk
@@ -124,6 +131,7 @@ public sealed class FeatureFlags(AIOPatcherOptions options)
         new(Feature.UpdateFixes, false, FeatureRisk.High, "hosts"),
         new(Feature.ReleaseUpgrades, false, FeatureRisk.High, "hosts"),
         new(Feature.SnapshotTests, true, FeatureRisk.Low, "integrations"),
+        new(Feature.SnapshotRollback, false, FeatureRisk.High, "integrations"),
         new(Feature.OpnsenseUpdates, false, FeatureRisk.High, "integrations"),
         new(Feature.BackupJobChecks, false, FeatureRisk.Low, "integrations"),
         new(Feature.ApiTokens, true, FeatureRisk.Medium, "access"),
@@ -251,6 +259,7 @@ public sealed class FeatureFlags(AIOPatcherOptions options)
         Feature.ContainerManagement => german ? "Container verwalten (Mini-Docker-Manager)" : "Manage containers (mini Docker manager)",
         Feature.UpdateFixes => german ? "Update-Pakete von Hand (Windows)" : "Update packages by hand (Windows)",
         Feature.ReleaseUpgrades => german ? "Release-Upgrade ausführen" : "Run release upgrades",
+        Feature.SnapshotRollback => german ? "Auf Snapshot zurückrollen" : "Roll back to a snapshot",
         _ => feature.ToString(),
     };
 }

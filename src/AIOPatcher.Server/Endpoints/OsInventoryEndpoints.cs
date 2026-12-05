@@ -86,6 +86,17 @@ public static class OsInventoryEndpoints
     /// <param name="Name">Name des Snapshots beim Hypervisor (aiop_JJJJMMTT_hhmmss).</param>
     public sealed record SnapshotStartedDto(string Name, string Host);
 
+    /// <param name="ByAioPatcher">Von AIOPatcher angelegt; die anderen stehen nur zur Kenntnis mit da.</param>
+    public sealed record SnapshotRow(string Name, DateTime? CreatedAt, string? Description, long? SizeBytes, bool ByAioPatcher);
+
+    /// <param name="CanRollback">Schalter „Auf Snapshot zurückrollen“ an (zusätzlich braucht es einen Admin).</param>
+    /// <param name="Rebuild">Beim Zurückrollen wird die Maschine aus dem Image neu aufgesetzt (Hetzner Cloud).</param>
+    public sealed record SnapshotListDto(string Host, string? Integration, string? Machine, bool CanRollback, bool Rebuild,
+        IReadOnlyList<SnapshotRow> Snapshots);
+
+    /// <param name="Started">Läuft die Maschine danach wieder? Sonst muss jemand sie selbst starten.</param>
+    public sealed record RollbackStartedDto(string Name, bool Started);
+
     /// <summary>Bestätigung aus dem Dialog: das Ziel-Release, das dort gestanden hat.</summary>
     /// <param name="Target">Muss zum gespeicherten Ziel passen, sonst bricht der Server ab (die Seite war veraltet).</param>
     public sealed record StartUpgradeRequest(string Target);
@@ -102,6 +113,12 @@ public static class OsInventoryEndpoints
 
         // Probelauf: rechnet nur, ändert nichts – deshalb dieselbe Berechtigung wie "Jetzt prüfen".
         api.MapPost("/hosts/{id:guid}/release-preview", StartPreview).RequireAuthorization(UserAccounts.OperatorPolicy);
+
+        api.MapGet("/hosts/{id:guid}/snapshots", ListSnapshots).RequireAuthorization(UserAccounts.OperatorPolicy);
+        api.MapDelete("/hosts/{id:guid}/snapshots/{name}", DeleteSnapshot).RequireAuthorization(UserAccounts.OperatorPolicy);
+
+        // Der Weg zurück: nicht umkehrbar, deshalb nur Admins und nur mit eigenem Schalter.
+        api.MapPost("/hosts/{id:guid}/snapshots/{name}/rollback", Rollback).RequireAuthorization(UserAccounts.AdminPolicy);
 
         // Die riskanteste Aktion des Werkzeugs: nur Admins, und nur Host für Host.
         api.MapPost("/hosts/{id:guid}/release-upgrade", StartUpgrade).RequireAuthorization(UserAccounts.AdminPolicy);
@@ -499,5 +516,137 @@ public static class OsInventoryEndpoints
         audit.Add("host.snapshot", $"{host.Name}: {name}", siteId: host.SiteId, hostId: host.Id);
         await db.SaveChangesAsync(ct);
         return Results.Ok(new SnapshotStartedDto(name, host.Name));
+    }
+
+    /// <summary>
+    /// Snapshots der Maschine dieses Hosts, der jüngste zuerst. Nur lesend; die Snapshots von AIOPatcher sind
+    /// gekennzeichnet, die übrigen stehen zur Kenntnis mit da (sie belegen denselben Speicher).
+    /// </summary>
+    private static async Task<IResult> ListSnapshots(Guid id, AppDbContext db, VirtualizationProviderFactory providers, FeatureFlags features, CancellationToken ct)
+    {
+        var (host, provider, problem) = await ResolveAsync(id, db, providers, ct);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        try
+        {
+            var snapshots = await provider!.ListSnapshotsAsync(host!.ExternalId!, ct);
+            return Results.Ok(new SnapshotListDto(host.Name, host.Integration!.Name, host.ExternalId,
+                features.IsOn(Feature.SnapshotRollback), host.Integration.Type == IntegrationType.HetznerCloud,
+                snapshots.Select(s => new SnapshotRow(s.Name, s.CreatedAt, s.Description, s.SizeBytes, s.ByAioPatcher)).ToList()));
+        }
+        catch (IntegrationException ex)
+        {
+            return Results.Problem(ex.Message, statusCode: StatusCodes.Status502BadGateway);
+        }
+    }
+
+    /// <summary>Einen Snapshot löschen: das Aufräumen nach einem Upgrade, das gut gegangen ist.</summary>
+    private static async Task<IResult> DeleteSnapshot(Guid id, string name, AppDbContext db, VirtualizationProviderFactory providers,
+        AuditLog audit, CancellationToken ct)
+    {
+        var (host, provider, problem) = await ResolveAsync(id, db, providers, ct);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        try
+        {
+            await provider!.DeleteSnapshotAsync(host!.ExternalId!, name, ct);
+        }
+        catch (IntegrationException ex)
+        {
+            return Results.Problem(ex.Message, statusCode: StatusCodes.Status502BadGateway);
+        }
+
+        audit.Add("host.snapshot.delete", $"{host!.Name}: {name}", siteId: host.SiteId, hostId: host.Id);
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
+    }
+
+    /// <summary>
+    /// Auf einen Snapshot zurückrollen – der Weg zurück, wenn ein Upgrade schiefgegangen ist, und die einzige Aktion
+    /// hier, die Daten vernichtet: Alles, was seit dem Snapshot auf der Maschine passiert ist, ist danach weg.
+    /// Deshalb eigener Schalter und nur Admins. Offene Aufträge dieses Hosts werden dabei beendet, sonst würde der
+    /// zurückgerollte Host denselben Auftrag gleich wieder abholen, und der gespeicherte Release-Stand neu angefragt.
+    /// </summary>
+    private static async Task<IResult> Rollback(Guid id, string name, ClaimsPrincipal user, AppDbContext db, VirtualizationProviderFactory providers,
+        FeatureFlags features, AuditLog audit, CancellationToken ct)
+    {
+        if (!features.IsOn(Feature.SnapshotRollback))
+        {
+            return Results.Problem(FeatureFlags.DisabledMessage(Feature.SnapshotRollback), statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        var (host, provider, problem) = await ResolveAsync(id, db, providers, ct);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        RollbackStarted started;
+        try
+        {
+            started = await provider!.RollbackSnapshotAsync(host!.ExternalId!, name, ct);
+        }
+        catch (IntegrationException ex)
+        {
+            return Results.Problem(ex.Message, statusCode: StatusCodes.Status502BadGateway);
+        }
+
+        var now = DateTime.UtcNow;
+        await EndOpenJobsAsync(db, id, name, now, ct);
+        host!.ReleaseCheckRequestedAt = now;
+        audit.Add("host.snapshot.rollback", $"{host.Name}: {name}{(started.Started ? "" : " (machine stays off)")}",
+            siteId: host.SiteId, hostId: host.Id);
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new RollbackStartedDto(name, started.Started));
+    }
+
+    /// <summary>
+    /// Offene Aufträge dieses Hosts beenden, weil er zurückgerollt wird: Der zurückgerollte Host weiß nichts von dem
+    /// Auftrag und würde einen wartenden gleich wieder abholen – im schlimmsten Fall genau das Upgrade, das eben
+    /// schiefgegangen ist. Laufende gelten als gescheitert, wartende als abgebrochen; Ergebnis und Log bleiben.
+    /// Rückgabe: Zahl der beendeten Aufträge.
+    /// </summary>
+    public static async Task<int> EndOpenJobsAsync(AppDbContext db, Guid hostId, string snapshot, DateTime now, CancellationToken ct)
+    {
+        var reason = L.T($"Der Host wurde auf den Snapshot {snapshot} zurückgerollt; der Auftrag gilt damit als beendet.",
+            $"The host was rolled back to snapshot {snapshot}, so this job is over.");
+        var open = await db.Jobs.Where(j => j.HostId == hostId && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running)).ToListAsync(ct);
+        foreach (var job in open)
+        {
+            job.Status = job.Status == JobStatus.Running ? JobStatus.Failed : JobStatus.Cancelled;
+            job.FinishedAt = now;
+            job.Result = reason;
+            job.ProtectedSecret = null; // ein Passwort im Auftrag nie liegen lassen
+        }
+
+        return open.Count;
+    }
+
+    /// <summary>Host mit Zuordnung und passendem Anbieter; sonst steht in Problem, was fehlt.</summary>
+    private static async Task<(ManagedHost? Host, IVirtualizationProvider? Provider, IResult? Problem)> ResolveAsync(
+        Guid id, AppDbContext db, VirtualizationProviderFactory providers, CancellationToken ct)
+    {
+        var host = await db.Hosts.Include(h => h.Integration).SingleOrDefaultAsync(h => h.Id == id, ct);
+        if (host is null || host.IsRevoked)
+        {
+            return (null, null, Results.NotFound());
+        }
+
+        if (host.Integration is not { Enabled: true } integration || string.IsNullOrEmpty(host.ExternalId))
+        {
+            return (null, null, Results.Problem(L.T("Keine Proxmox-/Hetzner-Zuordnung für diesen Host.", "No Proxmox/Hetzner mapping for this host."),
+                statusCode: StatusCodes.Status409Conflict));
+        }
+
+        return providers.For(integration) is { } provider
+            ? (host, provider, null)
+            : (null, null, Results.Problem(L.T("Diese Verbindung kann keine Snapshots.", "This connection cannot do snapshots."),
+                statusCode: StatusCodes.Status409Conflict));
     }
 }

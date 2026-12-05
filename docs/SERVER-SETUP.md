@@ -285,6 +285,10 @@ test the connection, accept the fingerprint shown.
 pveum role add AIOPatcher -privs "VM.Audit VM.Snapshot Datastore.Audit Sys.Audit"
 ```
 
+Rolling a machine back to a snapshot (*Roll back to a snapshot*, off by default) needs two more privileges — add
+them only if you want that way back: `VM.Snapshot.Rollback` to roll back, and `VM.PowerMgmt` so Proxmox starts the
+machine again afterwards. Without `VM.PowerMgmt` the rollback still works, but the machine stays off.
+
 ```bash
 pveum user add aiopatcher@pve
 ```

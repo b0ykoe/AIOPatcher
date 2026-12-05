@@ -22,6 +22,18 @@ Written for users, not as a list of commits.
   readiness", so you can look before you decide anything. It is also in the upgrade dialog, right next to the
   checkbox, and can still be started from there. Ubuntu has no dry run, because `do-release-upgrade` rewrites the
   package sources itself.
+- **The way back: snapshots from the dashboard, with roll back and cleanup:** AIOPatcher took a snapshot before
+  every release upgrade and then left you alone with it — rolling back meant opening Proxmox or the Hetzner console,
+  and no snapshot was ever cleaned up again. **Inventory → OS inventory** now has a snapshot button per host (the
+  arrow next to *Backup*) that lists every snapshot of that machine, with the ones AIOPatcher took marked as such,
+  and offers two things: **Delete**, so the snapshots of upgrades that went well do not pile up (nothing is deleted
+  automatically — the older ones go once the host has rebooted and is fine), and **Roll back**, the way back when an
+  upgrade or a patch run has gone wrong. Rolling back resets the machine to that snapshot and restarts it; on
+  Hetzner Cloud the server is rebuilt from the snapshot image. Everything that happened since the snapshot is gone,
+  so it needs its own switch — **Roll back to a snapshot** under *Settings → Features & security*, off by default,
+  rated high risk, admins only — and a confirmation that names host, snapshot and date. AIOPatcher also ends the
+  open jobs of that host (otherwise the rolled-back host would pick the same job up again, possibly the upgrade that
+  just failed) and asks it for a fresh release check. Deleting and taking snapshots needs no new switch.
 
 ### Fixed
 
@@ -32,6 +44,17 @@ Written for users, not as a list of commits.
   the job. A third-party source that points at the running release (`bookworm`, `bookworm-updates`) is now a
   blocker, and it names the sources that are in the way: the button stays greyed out until they point at the new
   release or are disabled. On Ubuntu it stays a note — `do-release-upgrade` turns those sources off by itself.
+
+### Upgrade notes
+
+- **Agents update themselves**, and they need to: the dry run runs on the host. Until a host has updated, its
+  button stays greyed out with "cannot do the dry run yet".
+- **Rolling back stays off until you turn it on:** the new **Roll back to a snapshot** switch under *Settings →
+  Features & security* is off, rated high risk and for admins only. On Proxmox VE the integration's user needs two
+  more privileges for it — `VM.Snapshot.Rollback` to roll back and `VM.PowerMgmt` so the machine starts again
+  afterwards. Add them only if you want that way back:
+  `pveum role modify AIOPatcher -privs "VM.Audit VM.Snapshot VM.Snapshot.Rollback VM.PowerMgmt Datastore.Audit Sys.Audit"`.
+  Hetzner Cloud needs nothing extra. Listing, taking and deleting snapshots works as before.
 
 
 ## [0.20.0] - 2026-12-04

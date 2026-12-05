@@ -40,6 +40,21 @@ public sealed record ProviderTaskStatus(ProviderTaskState State, string? Error =
 /// <summary>Jüngstes Backup. VerifyState: PBS-Prüfung ("ok", "failed") oder null, wenn nie geprüft bzw. unbekannt.</summary>
 public sealed record BackupInfo(DateTime CreatedAt, string? Location, long? SizeBytes, string? VerifyState);
 
+/// <summary>
+/// Ein Snapshot einer Maschine, wie der Anbieter ihn führt.
+/// </summary>
+/// <param name="Name">
+/// Womit dieser Snapshot angesprochen wird: bei Proxmox der snapname, bei Hetzner der Name aus der Beschreibung
+/// ("aiop_…") und sonst die Image-ID. Genau dieser Wert geht zurück an Löschen und Zurückrollen.
+/// </param>
+/// <param name="CreatedAt">Wann er entstand; null = der Anbieter sagt es nicht.</param>
+/// <param name="SizeBytes">Belegung, wenn der Anbieter sie nennt (Proxmox nennt sie nicht).</param>
+/// <param name="ByAioPatcher">Von AIOPatcher angelegt (Name beginnt mit <see cref="SnapshotNames.Prefix"/>).</param>
+public sealed record SnapshotInfo(string Name, DateTime? CreatedAt, string? Description, long? SizeBytes, bool ByAioPatcher);
+
+/// <param name="Started">Läuft die Maschine danach? Sonst muss jemand sie selbst starten.</param>
+public sealed record RollbackStarted(string Task, bool Started);
+
 /// <summary>Was Abläufe von einem Hypervisor bzw. Cloud-Anbieter brauchen.</summary>
 public interface IVirtualizationProvider
 {
@@ -55,6 +70,15 @@ public interface IVirtualizationProvider
 
     /// <summary>Jüngstes Backup (Proxmox: vzdump auf PBS/Storage; Hetzner: Server-Backup). null = keins gefunden.</summary>
     Task<BackupInfo?> LatestBackupAsync(string externalId, CancellationToken ct);
+
+    /// <summary>Snapshots dieser Maschine, der jüngste zuerst.</summary>
+    Task<IReadOnlyList<SnapshotInfo>> ListSnapshotsAsync(string externalId, CancellationToken ct);
+
+    /// <summary>
+    /// Die Maschine auf diesen Snapshot zurücksetzen – alles, was seitdem passiert ist, ist danach weg. Der Weg zurück
+    /// nach einem Upgrade, das schiefgegangen ist.
+    /// </summary>
+    Task<RollbackStarted> RollbackSnapshotAsync(string externalId, string name, CancellationToken ct);
 
     /// <summary>Löscht einen bestimmten Snapshot. Gibt eine Aufgaben-Referenz zurück (oder null, wenn sofort erledigt).</summary>
     Task<string?> DeleteSnapshotAsync(string externalId, string name, CancellationToken ct);
@@ -234,6 +258,48 @@ public sealed class ProxmoxProvider(Integration integration, IntegrationHttp htt
         return newest;
     }
 
+    public async Task<IReadOnlyList<SnapshotInfo>> ListSnapshotsAsync(string externalId, CancellationToken ct)
+    {
+        var (node, type, vmid) = Parse(externalId);
+        return ParseSnapshots(await SendAsync(HttpMethod.Get, $"nodes/{node}/{type}/{vmid}/snapshot", null, ct));
+    }
+
+    /// <summary>Antwort von /snapshot. Der Eintrag "current" ist der laufende Zustand, kein Snapshot.</summary>
+    public static List<SnapshotInfo> ParseSnapshots(JsonNode? data) =>
+        (data as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .Select(s => (Name: (string?)s["name"], Time: s["snaptime"]?.GetValue<long>(), Description: (string?)s["description"]))
+            .Where(s => s.Name is { Length: > 0 } && s.Name != "current")
+            .Select(s => new SnapshotInfo(
+                s.Name!,
+                s.Time is { } time ? DateTimeOffset.FromUnixTimeSeconds(time).UtcDateTime : null,
+                string.IsNullOrWhiteSpace(s.Description) ? null : s.Description!.Trim(),
+                null,
+                s.Name!.StartsWith(SnapshotNames.Prefix, StringComparison.Ordinal)))
+            .OrderByDescending(s => s.CreatedAt ?? DateTime.MinValue)
+            .ToList();
+
+    /// <summary>
+    /// Zurückrollen. Proxmox fährt die Maschine dafür herunter; mit "start=1" läuft sie danach wieder. Versionen, die
+    /// den Parameter nicht kennen, rollen ohne ihn zurück – dann bleibt die Maschine aus und das Ergebnis sagt es.
+    /// </summary>
+    public async Task<RollbackStarted> RollbackSnapshotAsync(string externalId, string name, CancellationToken ct)
+    {
+        var (node, type, vmid) = Parse(externalId);
+        var path = $"nodes/{node}/{type}/{vmid}/snapshot/{Uri.EscapeDataString(name)}/rollback";
+        try
+        {
+            return new RollbackStarted(Upid(await SendAsync(HttpMethod.Post, path, [new("start", "1")], ct)), true);
+        }
+        catch (IntegrationException ex) when (ex.Message.Contains("Parameter verification", StringComparison.OrdinalIgnoreCase))
+        {
+            return new RollbackStarted(Upid(await SendAsync(HttpMethod.Post, path, null, ct)), false);
+        }
+    }
+
+    private static string Upid(JsonNode? node) =>
+        (string?)node ?? throw new IntegrationException(L.T("Proxmox hat keine Aufgaben-ID geliefert.", "Proxmox returned no task ID."));
+
     public async Task<string?> DeleteSnapshotAsync(string externalId, string name, CancellationToken ct)
     {
         var (node, type, vmid) = Parse(externalId);
@@ -379,17 +445,77 @@ public sealed class HetznerCloudProvider(Integration integration, IntegrationHtt
             (string?)image?["status"] == "available" ? "ok" : (string?)image?["status"]);
     }
 
+    public async Task<IReadOnlyList<SnapshotInfo>> ListSnapshotsAsync(string externalId, CancellationToken ct)
+    {
+        var json = await SendAsync(HttpMethod.Get, $"images?type=snapshot&sort=created:desc&per_page=50", null, ct);
+        return ParseSnapshots(json, ServerId(externalId));
+    }
+
+    /// <summary>
+    /// Snapshots sind bei Hetzner Images. Der Name von AIOPatcher steht am Anfang der Beschreibung ("aiop_… AIOPatcher
+    /// before …"); Images ohne diesen Namen laufen unter ihrer Image-ID, damit sie ansprechbar bleiben.
+    /// </summary>
+    public static List<SnapshotInfo> ParseSnapshots(JsonNode? json, string serverId) =>
+        (json?["images"] as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .Where(i => i["created_from"]?["id"]?.ToString() == serverId)
+            .Select(i =>
+            {
+                var description = (string?)i["description"];
+                var first = description?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+                var own = first?.StartsWith(SnapshotNames.Prefix, StringComparison.Ordinal) == true;
+                var sizeGb = i["image_size"]?.GetValue<double?>();
+                return new SnapshotInfo(
+                    own ? first! : i["id"]?.ToString() ?? "?",
+                    (string?)i["created"] is { } created
+                        ? DateTime.Parse(created, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal)
+                        : null,
+                    string.IsNullOrWhiteSpace(description) ? null : description!.Trim(),
+                    sizeGb is { } gb ? (long)(gb * 1024 * 1024 * 1024) : null,
+                    own);
+            })
+            .OrderByDescending(s => s.CreatedAt ?? DateTime.MinValue)
+            .ToList();
+
+    /// <summary>
+    /// Zurückrollen heißt bei Hetzner "rebuild": Der Server wird aus dem Snapshot-Image neu aufgesetzt und läuft
+    /// danach wieder. Alles, was seit dem Snapshot auf der Platte entstanden ist, ist weg.
+    /// </summary>
+    public async Task<RollbackStarted> RollbackSnapshotAsync(string externalId, string name, CancellationToken ct)
+    {
+        var serverId = ServerId(externalId);
+        var image = await FindImageAsync(serverId, name, ct)
+                    ?? throw new IntegrationException(L.T($"Zu „{name}“ gibt es bei Hetzner kein Snapshot-Image dieses Servers.",
+                        $"Hetzner has no snapshot image of this server for \"{name}\"."));
+        var json = await SendAsync(HttpMethod.Post, $"servers/{serverId}/actions/rebuild", new JsonObject { ["image"] = image }, ct);
+        return new RollbackStarted(
+            json?["action"]?["id"]?.ToString() ?? throw new IntegrationException(L.T("Hetzner hat keine Aktions-ID geliefert.", "Hetzner returned no action ID.")),
+            true);
+    }
+
     public async Task<string?> DeleteSnapshotAsync(string externalId, string name, CancellationToken ct)
     {
         var serverId = ServerId(externalId);
-        var json = await SendAsync(HttpMethod.Get, $"images?type=snapshot&label_selector={Label}%3Dtrue&per_page=50", null, ct);
-        foreach (var image in (json?["images"] as JsonArray ?? []).OfType<JsonObject>()
-                     .Where(i => i["created_from"]?["id"]?.ToString() == serverId && ((string?)i["description"])?.StartsWith(name, StringComparison.Ordinal) == true))
+        if (await FindImageAsync(serverId, name, ct) is { } image)
         {
-            await SendAsync(HttpMethod.Delete, $"images/{image["id"]}", null, ct);
+            await SendAsync(HttpMethod.Delete, $"images/{image}", null, ct);
         }
 
         return null;
+    }
+
+    /// <summary>Image-ID zu diesem Namen: entweder die ID selbst oder das Image, dessen Beschreibung so beginnt.</summary>
+    private async Task<long?> FindImageAsync(string serverId, string name, CancellationToken ct)
+    {
+        var json = await SendAsync(HttpMethod.Get, "images?type=snapshot&sort=created:desc&per_page=50", null, ct);
+        var images = (json?["images"] as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .Where(i => i["created_from"]?["id"]?.ToString() == serverId)
+            .ToList();
+        var match = long.TryParse(name, out var id)
+            ? images.FirstOrDefault(i => i["id"]?.GetValue<long>() == id)
+            : images.FirstOrDefault(i => ((string?)i["description"])?.StartsWith(name, StringComparison.Ordinal) == true);
+        return match?["id"]?.GetValue<long>();
     }
 
     public async Task<int> PruneSnapshotsAsync(string externalId, int keep, CancellationToken ct)
