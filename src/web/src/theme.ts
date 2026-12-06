@@ -86,6 +86,10 @@ export const theme = createTheme({
     }),
     Tooltip: Tooltip.extend({ defaultProps: { withArrow: true, openDelay: 300 } }),
     Table: Table.extend({ defaultProps: { verticalSpacing: "xs", highlightOnHover: true } }),
+    // Tabellen in Karten: Mantine haelt unter jeder Tabelle Platz fuer die seitliche Scrollleiste frei. Das sieht
+    // aus wie ein Fehler, sobald eine Karte nur wenige Zeilen hat (Zeile klebt oben, unten bleibt Luft). Die
+    // Scrollleiste legt sich jetzt beim Scrollen ueber die letzte Zeile, statt immer 12 px zu belegen.
+    TableScrollContainer: Table.ScrollContainer.extend({ defaultProps: { scrollAreaProps: { offsetScrollbars: false } } }),
     // Hinweise dezent: durchscheinende Tönung mit farbigem Rand statt deckender Farbfläche.
     Alert: Alert.extend({
       defaultProps: { variant: "light", radius: "lg" },

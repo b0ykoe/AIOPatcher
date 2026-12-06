@@ -16,6 +16,9 @@ Written for users, not as a list of commits.
 
 ### Fixed
 
+- **Empty strip under short tables:** every table inside a card kept 12 px free for a scrollbar that is rarely there,
+  so a card with one or two rows looked lopsided — the row sat at the top, the space below it did not. Cards are now
+  as tall as their content, and the scrollbar appears over the last row while you scroll sideways.
 - **"Dry run" on Ubuntu, Proxmox and Windows hosts:** the greyed-out button read as if AIOPatcher could not upgrade
   those hosts at all. It can — Ubuntu goes through `do-release-upgrade` as before. Only the dry run is missing,
   because that path computes nothing up front. Those hosts now show a dash in **Inventory → OS inventory**, and the
