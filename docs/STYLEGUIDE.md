@@ -128,6 +128,8 @@ Use the status components, do not rebuild them: `HostStatusLabel`, `JobStatusBad
 
 - In a card with `p={0}`, header row via `CardTitle inset`, table in `Table.ScrollContainer`
   (`minWidth` 600 / 760 / 960 depending on the number of columns).
+- Outer edges are handled by `app.css`: the first and last column keep the card title's `md`, so the title and the
+  first column line up; the columns in between stay compact. Do not set `horizontalSpacing` on a table.
 - Numbers right-aligned; actions in the last column; rows are not clickable, navigation via links.
 - On phones (below `sm`) long tables as a card list (`mobile-row`), see the host list.
 

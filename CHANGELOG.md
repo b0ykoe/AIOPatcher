@@ -10,6 +10,9 @@ Written for users, not as a list of commits.
 
 ### Improved
 
+- **Tables line up with their card title:** in every card with a table, the first column started 6 px further left
+  than the heading above it and the last column ended 6 px further right. Both edges now keep the same margin as the
+  title, while the columns in between stay as compact as before.
 - **The switch that is missing is named:** with "Run release upgrades" turned off, the upgrade button was simply
   gone while the row still read "Ready", and nothing said why. **Inventory → OS inventory** now names the switch and
   links to **Settings → Features & security** — but only while a host is actually waiting for it.

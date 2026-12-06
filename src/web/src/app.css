@@ -265,6 +265,16 @@
   white-space: nowrap;
 }
 
+/* Tabellen in Karten: außen so weit eingerückt wie der Kartentitel (md), innen kompakt (Styleguide 3 und 10).
+   Sonst stehen Titel und erste Spalte um 6 px versetzt übereinander. */
+.mantine-Card-root .mantine-TableScrollContainer-scrollContainer :is(th, td):first-child {
+  padding-left: var(--mantine-spacing-md);
+}
+
+.mantine-Card-root .mantine-TableScrollContainer-scrollContainer :is(th, td):last-child {
+  padding-right: var(--mantine-spacing-md);
+}
+
 /* Tabellen in Karten: seitlich scrollen statt abschneiden */
 .mantine-Card-root:has(> .mantine-Table-table),
 .mantine-Card-root:has(> table) {
