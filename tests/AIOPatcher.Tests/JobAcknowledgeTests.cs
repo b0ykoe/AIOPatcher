@@ -15,7 +15,8 @@ public sealed class JobAcknowledgeTests : IDisposable
 {
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
     private readonly AppDbContext _db;
-    private readonly DateTime _now = new(2026, 12, 4, 12, 0, 0, DateTimeKind.Utc);
+    // Echte Uhrzeit (auf Sekunden): FailedJobsAsync zählt die sieben Tage ab DateTime.UtcNow, ein festes Datum fiele irgendwann heraus
+    private readonly DateTime _now = DateTime.UnixEpoch.AddSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     private Site _other = null!;
 
     public JobAcknowledgeTests()
