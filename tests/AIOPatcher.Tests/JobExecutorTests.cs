@@ -195,6 +195,23 @@ public class JobExecutorTests
     }
 
     [Fact]
+    public void BootTime_InContainer_CountsFromTheContainerInit_NotTheHostKernel()
+    {
+        var now = new DateTime(2026, 12, 8, 18, 10, 0, DateTimeKind.Utc);
+        var hostUptime = TimeSpan.FromDays(12);              // Proxmox-Node läuft seit 12 Tagen
+        var containerInit = now.AddMinutes(-2);              // Container vor 2 Minuten neu gestartet
+
+        Assert.Equal(containerInit, BootTime.Choose(now, hostUptime, containerInit));
+        Assert.Equal(now - hostUptime, BootTime.Choose(now, hostUptime, null));            // /proc/1 nicht lesbar
+        Assert.Equal(now - hostUptime, BootTime.Choose(now, hostUptime, now.AddHours(1))); // unplausibel: Zukunft
+
+        // Der Fall von gitea: Neustart 1 Minute nach dem Auslösen wird erkannt, nichts wird erzwungen
+        var pending = new PendingResult(Guid.NewGuid(), JobOutcome.Succeeded, "ok", now.AddMinutes(-3));
+        Assert.True(pending.HasRebooted(BootTime.Choose(now, hostUptime, containerInit)));
+        Assert.False(pending.ShouldForceReboot(BootTime.Choose(now, hostUptime, containerInit), now));
+    }
+
+    [Fact]
     public void AgentPolicy_MissingFile_UsesDefaults_AndFileOverrides()
     {
         var dir = Path.Combine(Path.GetTempPath(), "aiopatcher-tests", Guid.NewGuid().ToString("N"));

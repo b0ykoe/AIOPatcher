@@ -56,8 +56,6 @@ public sealed record PendingResult(
 
     /// <summary>Hat seit dem Auslösen wirklich ein Neustart stattgefunden? (Bootzeit liegt danach.)</summary>
     public bool HasRebooted(DateTime bootTimeUtc) => bootTimeUtc > RebootRequestedAtUtc.AddSeconds(-5);
-
-    public static DateTime CurrentBootTimeUtc() => DateTime.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]

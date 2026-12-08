@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
+using AIOPatcher.Agent.Inventory;
 using AIOPatcher.Agent.Jobs;
 using AIOPatcher.Agent.Maintenance;
 using AIOPatcher.Agent.Modules;
@@ -206,7 +207,7 @@ public sealed class PollService(
             return null;
         }
 
-        var bootTime = PendingResult.CurrentBootTimeUtc();
+        var bootTime = BootTime.CurrentUtc();
         TaskResultRequest request;
         if (!pending.AwaitReboot)
         {

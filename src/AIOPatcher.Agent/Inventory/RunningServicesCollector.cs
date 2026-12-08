@@ -18,7 +18,7 @@ public static class RunningServicesCollector
 
     public static async Task<RunningServices> CollectAsync(CancellationToken ct)
     {
-        var uptime = TimeSpan.FromMilliseconds(Environment.TickCount64);
+        var uptime = BootTime.Uptime();
         var (services, stopped) = OperatingSystem.IsWindows() ? await WindowsAsync(ct) : await SystemdAsync(ct);
         var (containers, withoutRestart) = await ContainersAsync(ct);
         return new RunningServices(uptime, services, containers, stopped, withoutRestart);

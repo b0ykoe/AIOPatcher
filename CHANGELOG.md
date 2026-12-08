@@ -19,6 +19,11 @@ Written for users, not as a list of commits.
 
 ### Fixed
 
+- **Reboots of LXC containers (e.g. on Proxmox) are recognized:** the agent read the uptime of the Proxmox node
+  instead of the container's own. After a patch job with reboot it therefore missed that the container had come back,
+  forced two more reboots three minutes apart and finally reported "Reboot was triggered but did not happen" — while
+  the job sat waiting for 15 minutes. The agent now counts from the container's own start, so the job finishes right
+  after the first reboot. The uptime shown for containers is now theirs as well, not the node's.
 - **Empty strip under short tables:** every table inside a card kept 12 px free for a scrollbar that is rarely there,
   so a card with one or two rows looked lopsided — the row sat at the top, the space below it did not. Cards are now
   as tall as their content, and the scrollbar appears over the last row while you scroll sideways.

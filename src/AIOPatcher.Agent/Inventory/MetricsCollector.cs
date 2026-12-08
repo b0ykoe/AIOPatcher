@@ -23,7 +23,7 @@ public static partial class MetricsCollector
 
     public static async Task<HostMetrics> CollectAsync(CancellationToken ct)
     {
-        var uptime = TimeSpan.FromMilliseconds(Environment.TickCount64);
+        var uptime = BootTime.Uptime();
         var cpu = await CpuPercentAsync(ct);
         var (memTotal, memUsed, swapTotal, swapUsed) = Memory();
         var load = OperatingSystem.IsLinux() ? ReadLoad() : null;
