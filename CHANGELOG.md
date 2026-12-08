@@ -8,6 +8,10 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-08
+
+A fix for patch jobs with reboot on LXC containers, plus small corrections to tables and the OS inventory.
+
 ### Improved
 
 - **Tables line up with their card title:** in every card with a table, the first column started 6 px further left
@@ -31,6 +35,13 @@ Written for users, not as a list of commits.
   those hosts at all. It can — Ubuntu goes through `do-release-upgrade` as before. Only the dry run is missing,
   because that path computes nothing up front. Those hosts now show a dash in **Inventory → OS inventory**, and the
   tooltip names the reason for that host instead of listing every case.
+
+### Upgrade notes
+
+- **The container fix comes with the agent:** a container recognizes its reboot only once its agent has updated
+  itself to 0.21.1. Until then a patch job with reboot behaves as before. If a job from before the update stands at
+  "Reboot was triggered but did not happen", the updates were installed and the container did restart; the message
+  is wrong.
 
 ## [0.21.0] - 2026-12-05
 
