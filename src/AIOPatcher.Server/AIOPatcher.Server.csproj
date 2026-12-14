@@ -24,6 +24,9 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+    <!-- Nur indirekt gebraucht (Microsoft.IdentityModel.Tokens zieht 10.0.2); angehoben wegen CVE-2026-128145. Kann weg,
+         sobald IdentityModel.Tokens selbst mindestens 10.0.16 verlangt. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
 </Project>

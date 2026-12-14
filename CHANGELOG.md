@@ -61,6 +61,9 @@ no longer in the compose file are now recognized and no longer hold up the rest 
   looking for the old name and would report a successful update as "missing after the update". It now follows the
   container to its new name and mentions it in the log.
 
+- **Security fix in a .NET package:** the server now ships the fixed version of `Microsoft.Bcl.Cryptography`
+  (CVE-2026-128145, denial of service through crafted input, CVSS 7.5).
+
 ### Upgrade notes
 
 - **Container plans need a switch:** turn on **Settings → Features & security → Program and container updates** (off
