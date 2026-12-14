@@ -6,14 +6,15 @@ using AIOPatcher.Contracts;
 namespace AIOPatcher.Agent.Platforms.Docker;
 
 /// <summary>
-/// Compose-Container aktualisieren: neues Image ziehen und nur diese Dienste neu erstellen
+/// Container aktualisieren. Compose: neues Image ziehen und nur diese Dienste neu erstellen
 /// ("docker compose pull &lt;dienste&gt;", "up -d --no-deps &lt;dienste&gt;"), je Compose-Projekt gebündelt, danach prüfen, ob
 /// sie wieder laufen. Gestoppte Container bekommen das neue Image, bleiben aber gestoppt ("up --no-start"). Selbst gebaute
 /// Dienste (build: ohne Image aus einer Registry) werden stattdessen neu gebaut ("build --pull": aktuelles Basis-Image). Volumes,
 /// Netzwerke und Einstellungen bleiben, die Compose-Datei wird nicht verändert. Der Server nennt nur Containernamen;
 /// Projekt, Dateien und Ordner liest der Agent selbst aus den Labels der Container.
-/// Nicht unterstützt (mit klarer Meldung): Container ohne Compose (docker run), Portainer-Stacks, deren Compose-Datei
-/// nur in Portainers Datenbereich liegt, und übrig gebliebene Container, deren Dienst nicht mehr in der Compose-Datei steht.
+/// Container ohne Compose (docker run) legt <see cref="DockerStandalone"/> neu an. Nicht unterstützt (mit klarer Meldung):
+/// Portainer-Stacks, deren Compose-Datei nur in Portainers Datenbereich liegt, und übrig gebliebene Container, deren Dienst
+/// nicht mehr in der Compose-Datei steht.
 /// </summary>
 public static partial class DockerUpdater
 {
@@ -65,9 +66,8 @@ public static partial class DockerUpdater
     }
 
     /// <summary>Warum sich dieser Container nicht per Compose aktualisieren lässt; null = es geht.</summary>
-    public static string? NotUpdatable(ComposeInfo? compose) => compose switch
+    public static string? NotUpdatable(ComposeInfo compose) => compose switch
     {
-        null => "Container was not started with Docker Compose (e.g. docker run). Update it with the tool that created it.",
         { FilesFound: false } when compose.ConfigFiles.Any(f => f.StartsWith("/data/compose/", StringComparison.Ordinal)) =>
             "Container belongs to a Portainer stack (compose file lives inside Portainer). Use \"Pull and redeploy\" in Portainer.",
         { FilesFound: false } => $"Compose file not found on the host: {string.Join(", ", compose.ConfigFiles.DefaultIfEmpty("(none recorded)"))}.",
@@ -86,39 +86,50 @@ public static partial class DockerUpdater
     public static string ProjectKey(ComposeInfo compose) => $"{compose.Project}|{compose.WorkingDir}|{string.Join(',', compose.ConfigFiles)}";
 
     /// <summary>
-    /// Container nach Compose-Projekt bündeln (gleiches Projekt, gleicher Ordner, gleiche Dateien = ein Aufruf). Was sich nicht
-    /// per Compose aktualisieren lässt, kommt mit Grund in Skipped.
+    /// Container nach Compose-Projekt bündeln (gleiches Projekt, gleicher Ordner, gleiche Dateien = ein Aufruf). Container ohne
+    /// Compose kommen in Standalone, was sich nicht per Compose aktualisieren lässt, mit Grund in Skipped.
     /// </summary>
-    public static (List<ProjectPlan> Projects, List<(string Name, string Reason)> Skipped) Plan(
+    public static (List<ProjectPlan> Projects, List<string> Standalone, List<(string Name, string Reason)> Skipped) Plan(
         IEnumerable<(string Name, ComposeInfo? Compose, string? State, string? ImageId, string Image)> containers)
     {
         var skipped = new List<(string Name, string Reason)>();
+        var standalone = new List<string>();
         var keys = new List<string>();
         var projects = new List<(ComposeInfo Compose, List<UpdateTarget> Targets)>();
         foreach (var (name, compose, state, imageId, image) in containers)
         {
+            if (compose is null)
+            {
+                if (!standalone.Contains(name))
+                {
+                    standalone.Add(name);
+                }
+
+                continue;
+            }
+
             if (NotUpdatable(compose) is { } reason)
             {
                 skipped.Add((name, reason));
                 continue;
             }
 
-            var key = ProjectKey(compose!);
+            var key = ProjectKey(compose);
             var index = keys.IndexOf(key);
             if (index < 0)
             {
                 keys.Add(key);
-                projects.Add((compose!, []));
+                projects.Add((compose, []));
                 index = projects.Count - 1;
             }
 
             if (projects[index].Targets.All(t => t.Name != name))
             {
-                projects[index].Targets.Add(new UpdateTarget(name, compose!.Service, WasRunning(state), imageId, image));
+                projects[index].Targets.Add(new UpdateTarget(name, compose.Service, WasRunning(state), imageId, image));
             }
         }
 
-        return (projects.Select(p => new ProjectPlan(p.Compose, p.Targets)).ToList(), skipped);
+        return (projects.Select(p => new ProjectPlan(p.Compose, p.Targets)).ToList(), standalone, skipped);
     }
 
     /// <summary>Dienste in Reihenfolge, ohne Doppelte (skalierte Dienste haben mehrere Container).</summary>
@@ -187,8 +198,8 @@ public static partial class DockerUpdater
 
     /// <summary>
     /// Container aktualisieren, je Compose-Projekt gebündelt: ein "pull" (bzw. "build --pull") für alle Dienste des Projekts,
-    /// dann "up -d --no-deps" für die vorher laufenden und "up --no-start --no-deps" für gestoppte. Ein fehlgeschlagenes
-    /// Projekt hält die übrigen nicht auf.
+    /// dann "up -d --no-deps" für die vorher laufenden und "up --no-start --no-deps" für gestoppte. Container ohne Compose
+    /// danach einzeln. Was fehlschlägt, hält die übrigen nicht auf.
     /// </summary>
     public static async Task<JobExecutionResult> UpdateManyAsync(IReadOnlyList<string> names, Action<string> log, CancellationToken ct)
     {
@@ -213,7 +224,7 @@ public static partial class DockerUpdater
             }
         }
 
-        var (projects, skipped) = Plan(found.Select(f => (f.Name, f.State.Compose, (string?)f.State.Status, f.State.ImageId, f.State.Image)));
+        var (projects, standalone, skipped) = Plan(found.Select(f => (f.Name, f.State.Compose, (string?)f.State.Status, f.State.ImageId, f.State.Image)));
         foreach (var (name, reason) in skipped)
         {
             log($"[agent] {name}: skipped. {reason}");
@@ -222,13 +233,17 @@ public static partial class DockerUpdater
         var results = new List<TargetResult>();
         if (projects.Count > 0)
         {
-            if (await FindComposeAsync(ct) is not { } command)
-            {
-                return new JobExecutionResult(JobOutcome.Rejected, "Neither \"docker compose\" nor \"docker-compose\" is installed.");
-            }
-
+            var command = await FindComposeAsync(ct);
             foreach (var project in projects)
             {
+                if (command is null)
+                {
+                    const string missing = "Neither \"docker compose\" nor \"docker-compose\" is installed.";
+                    skipped.AddRange(project.Targets.Select(t => (t.Name, missing)));
+                    log($"[agent] {project.Compose.Project}: skipped. {missing}");
+                    continue;
+                }
+
                 // Projekte mit App-eigenem Update-Skript (z. B. mailcow) nicht einzeln ziehen: Versionen gehören dort zusammen
                 if (await DockerRecipes.ForProjectAsync(project.Compose, ct) is { } recipe)
                 {
@@ -246,6 +261,7 @@ public static partial class DockerUpdater
             }
         }
 
+        results.AddRange(await UpdateStandaloneAsync(standalone, log, ct));
         skipped.AddRange(results.Where(r => r.SkipReason is not null).Select(r => (r.Name, r.SkipReason!)));
         failed.AddRange(results.Where(r => r.Error is not null).Select(r => (r.Name, r.Error!)));
         var ok = results.Where(r => r is { Error: null, SkipReason: null }).ToList();
@@ -293,8 +309,71 @@ public static partial class DockerUpdater
     }
 
     /// <param name="Error">null = erfolgreich (läuft wieder bzw. neu angelegt und gestoppt).</param>
-    /// <param name="SkipReason">Nicht aktualisiert, weil der Dienst nicht mehr in der Compose-Datei steht; sonst null.</param>
-    private sealed record TargetResult(string Name, bool Changed, string Summary, string? Error = null, string? SkipReason = null);
+    /// <param name="SkipReason">Bewusst nicht aktualisiert (Dienst nicht mehr in der Compose-Datei, nicht sicher neu anzulegen); sonst null.</param>
+    public sealed record TargetResult(string Name, bool Changed, string Summary, string? Error = null, string? SkipReason = null);
+
+    /// <summary>Container ohne Compose nacheinander über die Docker-API neu anlegen (<see cref="DockerStandalone"/>).</summary>
+    private static async Task<List<TargetResult>> UpdateStandaloneAsync(IReadOnlyList<string> names, Action<string> log, CancellationToken ct)
+    {
+        if (names.Count == 0)
+        {
+            return [];
+        }
+
+        DockerEngine? engine;
+        try
+        {
+            engine = await DockerEngine.ConnectAsync(ct);
+        }
+        catch (DockerEngineException e)
+        {
+            log($"[agent] {e.Message}");
+            return names.Select(n => new TargetResult(n, false, "", $"{n}: {e.Message}")).ToList();
+        }
+
+        if (engine is null)
+        {
+            var reason = DockerStandalone.Reason(RecreateState.NoEngine);
+            log($"[agent] {string.Join(", ", names)}: skipped. {reason}");
+            return names.Select(n => new TargetResult(n, false, "", SkipReason: $"{n}: {reason}")).ToList();
+        }
+
+        using (engine)
+        {
+            var tools = new DockerStandalone.Tools(PullAsync, id => ShowLogsAsync(id, log), Task.Delay, Environment.MachineName);
+            var results = new List<TargetResult>();
+            foreach (var name in names)
+            {
+                results.Add(await DockerStandalone.UpdateAsync(engine, name, tools, log, ct));
+            }
+
+            return results;
+        }
+
+        async Task<bool> PullAsync(string image, string? platform, CancellationToken token)
+        {
+            string[] args = ["pull", .. platform is null ? Array.Empty<string>() : ["--platform", platform], image];
+            log($"$ docker {string.Join(' ', args)}");
+            try
+            {
+                return await ProcessRunner.RunStreamingAsync("docker", args, PullTimeout, log, token) == 0;
+            }
+            catch (TimeoutException e)
+            {
+                log($"[agent] {e.Message}");
+                return false;
+            }
+        }
+    }
+
+    private static async Task ShowLogsAsync(string container, Action<string> log)
+    {
+        var logs = await ProcessRunner.RunAsync("docker", ["logs", "--tail", "20", container], ShortTimeout, CancellationToken.None);
+        foreach (var line in (logs.StandardOutput + logs.StandardError).Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(20))
+        {
+            log($"  | {line}");
+        }
+    }
 
     private static async Task<List<TargetResult>> UpdateProjectAsync(string[] command, ProjectPlan project, Action<string> log, CancellationToken ct)
     {
@@ -405,11 +484,7 @@ public static partial class DockerUpdater
             {
                 if (state is not null)
                 {
-                    var logs = await ProcessRunner.RunAsync("docker", ["logs", "--tail", "20", state.Name], ShortTimeout, ct);
-                    foreach (var line in (logs.StandardOutput + logs.StandardError).Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(20))
-                    {
-                        log($"  | {line}");
-                    }
+                    await ShowLogsAsync(state.Name, log);
                 }
 
                 var error = state is null

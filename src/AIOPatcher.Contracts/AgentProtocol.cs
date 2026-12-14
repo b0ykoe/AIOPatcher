@@ -199,9 +199,43 @@ public sealed record InstalledSoftware(
 /// <param name="RestartPolicy">"no", "always", "unless-stopped", "on-failure".</param>
 /// <param name="Build">Selbst gebaut per Compose (build:): Dockerfile und Basis-Image.</param>
 /// <param name="Recipe">Passendes Update-Rezept für das Compose-Projekt (z. B. mailcow); hat Vorrang vor pull/up.</param>
+/// <param name="Recreate">Nur ohne Compose: kann der Agent ihn mit neuem Image neu anlegen (siehe <see cref="RecreateState"/>)? null = älterer Agent.</param>
 public sealed record ContainerReport(string Name, string Image, string? ImageId, IReadOnlyList<string>? RepoDigests, string? State, ComposeInfo? Compose = null,
     string? Id = null, int? ExitCode = null, DateTime? StartedAt = null, DateTime? FinishedAt = null, string? Health = null, string? RestartPolicy = null,
-    BuildInfo? Build = null, RecipeRef? Recipe = null);
+    BuildInfo? Build = null, RecipeRef? Recipe = null, string? Recreate = null);
+
+/// <summary>
+/// Container ohne Compose ("docker run"): ob der Agent ihn mit derselben Konfiguration neu anlegen kann. Alles außer
+/// <see cref="Ok"/> ist der Grund, warum er die Finger davon lässt.
+/// </summary>
+public static class RecreateState
+{
+    public const string Ok = "ok";
+
+    /// <summary>Alter Stand eines Containers, nach einem unterbrochenen Update stehen geblieben (der aktuelle ist da).</summary>
+    public const string Backup = "backup";
+
+    /// <summary>AIOPatcher selbst.</summary>
+    public const string Self = "self";
+
+    /// <summary>"--rm": verschwindet beim Stoppen, es gäbe keinen Weg zurück.</summary>
+    public const string AutoRemove = "autoRemove";
+
+    /// <summary>Image per Digest oder ID festgelegt.</summary>
+    public const string Pinned = "pinned";
+
+    /// <summary>Andere Container nutzen sein Netzwerk ("--network container:…") oder zeigen per "--link" auf ihn.</summary>
+    public const string Dependents = "dependents";
+
+    /// <summary>Er nutzt das Netzwerk eines Containers, den es nicht mehr gibt.</summary>
+    public const string PartnerGone = "partnerGone";
+
+    /// <summary>Docker-API (Socket) nicht erreichbar.</summary>
+    public const string NoEngine = "noEngine";
+
+    /// <summary>"managed:Kubernetes": ein anderes Werkzeug verwaltet ihn.</summary>
+    public const string ManagedPrefix = "managed:";
+}
 
 /// <summary>
 /// Selbst gebautes Image eines Compose-Dienstes. BaseImage: Basis der letzten Stufe des Dockerfiles (das, worauf der

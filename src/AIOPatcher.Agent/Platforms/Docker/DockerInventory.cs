@@ -57,7 +57,9 @@ public static class DockerInventory
                 return [];
             }
 
-            var containers = await InspectAsync(ids, Timeout, ct);
+            var inspect = (await ProcessRunner.RunAsync("docker", ["inspect", .. ids], Timeout, ct)).StandardOutput;
+            var containers = ParseInspect(inspect, File.Exists);
+            var recreate = DockerStandalone.Assess(DockerStandalone.Parse(inspect), Environment.MachineName, await DockerEngine.FindSocketAsync(ct) is not null);
 
             var imageIds = containers.Select(c => c.ImageId).OfType<string>().Distinct().ToArray();
             var images = imageIds.Length == 0
@@ -65,7 +67,7 @@ public static class DockerInventory
                 : ParseImageDigests((await ProcessRunner.RunAsync("docker", ["image", "inspect", "--format", "{{.Id}}|{{json .RepoDigests}}", .. imageIds], Timeout, ct)).StandardOutput);
 
             containers = containers
-                .Select(c => c with { RepoDigests = c.ImageId is not null && images.TryGetValue(c.ImageId, out var d) ? d : [] })
+                .Select(c => c with { RepoDigests = c.ImageId is not null && images.TryGetValue(c.ImageId, out var d) ? d : [], Recreate = recreate.GetValueOrDefault(c.Name) })
                 .ToList();
             return await WithComposeDetailsAsync(containers, ct);
         }

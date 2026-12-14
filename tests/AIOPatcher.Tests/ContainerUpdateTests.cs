@@ -40,7 +40,6 @@ public sealed class ContainerUpdateTests
         Assert.Equal(["-p", "shortener", "--project-directory", "/opt/shortener", "-f", "/opt/shortener/docker-compose.yml"], DockerUpdater.ProjectArguments(compose));
         Assert.Null(DockerUpdater.NotUpdatable(compose));
 
-        Assert.Contains("Docker Compose", DockerUpdater.NotUpdatable(null));
         Assert.Contains("Portainer", DockerUpdater.NotUpdatable(new ComposeInfo("app", "web", "/data/compose/12", ["/data/compose/12/docker-compose.yml"], false)));
         Assert.Contains("not found", DockerUpdater.NotUpdatable(compose with { FilesFound = false, ConfigFiles = ["/srv/gone.yml"] }));
 
@@ -78,7 +77,7 @@ public sealed class ContainerUpdateTests
     {
         var cloud = new ComposeInfo("cloud", "app", "/srv/cloud", ["/srv/cloud/compose.yml"], true);
         var kuma = new ComposeInfo("kuma", "uptime-kuma", "/srv/kuma", ["/srv/kuma/compose.yml"], true);
-        var (projects, skipped) = DockerUpdater.Plan(
+        var (projects, standalone, skipped) = DockerUpdater.Plan(
         [
             ("cloud-app-1", cloud, "running", "sha256:a", "nextcloud"),
             ("uptime-kuma", kuma, "running", "sha256:k", "louislam/uptime-kuma"),
@@ -94,7 +93,8 @@ public sealed class ContainerUpdateTests
         Assert.Equal(["cloud-app-1", "cloud-db-1", "cloud-app-2"], c.Targets.Select(t => t.Name));
         Assert.Equal(["app"], DockerUpdater.Services(c.Targets.Where(t => t.Running)));
         Assert.Equal(["db"], DockerUpdater.Services(c.Targets.Where(t => !t.Running))); // gestoppt: up --no-start
-        Assert.Equal(["minecraft", "standalone"], skipped.Select(s => s.Name));
+        Assert.Equal(["standalone"], standalone); // docker run: legt DockerStandalone neu an
+        Assert.Equal(["minecraft"], skipped.Select(s => s.Name));
         Assert.Contains("not found", skipped[0].Reason);
 
         Assert.True(DockerUpdater.WasRunning("paused"));
