@@ -8,8 +8,22 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-14
+
+Managing containers gets complete in this release: containers started with `docker run` can be updated like those from
+Compose, mailcow can update itself through a plan, and what is left over from old stacks has its own place to clean up.
+The number of container updates is now the same on every page, and vulnerabilities in stopped containers no longer
+count as findings.
+
 ### Added
 
+- **Single containers can be updated:** containers started with `docker run` now have the same **Update** button as Compose
+  containers and are part of **Update all** and container plans. The agent recreates them with the same settings on the new
+  image and keeps the old container until the new one runs; if it does not come up, the old one is put back. Where that
+  would not be safe (for example started with `--rm`, or other containers use its network), the tab says why.
+- **Clean up:** containers left over from old stacks, because the compose file is gone or the service is no longer in it, now
+  have their own section at the end of the **Containers** tab. Stopped ones can be deleted in one go if container management
+  is allowed on the host; otherwise the section shows how to allow it. Volumes are only deleted if you tick the box.
 - **mailcow updates itself:** container plans can now run the update script of apps that bring their own, such as mailcow's
   `update.sh`. Switch on **Also apps with an update script** in a group of the plan. The script only runs if there is a new
   release, in the plan's maintenance window and with its approval and snapshot settings. It is off by default because the
@@ -20,13 +34,6 @@ Written for users, not as a list of commits.
 - **New trigger "New app version"** for reactive plans: the plan starts as soon as there is a new release of such an app.
   The other container triggers, for example "Actively exploited", also cover these apps if the group may run their scripts
   and there is a new version.
-- **Single containers can be updated:** containers started with `docker run` now have the same **Update** button as Compose
-  containers and are part of **Update all** and container plans. The agent recreates them with the same settings on the new
-  image and keeps the old container until the new one runs; if it does not come up, the old one is put back. Where that
-  would not be safe (for example started with `--rm`, or other containers use its network), the tab says why.
-- **Clean up:** containers left over from old stacks, because the compose file is gone or the service is no longer in it, now
-  have their own section at the end of the **Containers** tab. Stopped ones can be deleted in one go if container management
-  is allowed on the host; otherwise the section shows how to allow it. Volumes are only deleted if you tick the box.
 
 ### Improved
 
@@ -52,6 +59,10 @@ Written for users, not as a list of commits.
 - **Existing container plans now also update single containers** (`docker run`) that match. Files changed inside such a
   container outside of volumes are lost when it is recreated. To leave one out, add it to **Never these** in the plan.
 - Updating single containers needs the agent of this version; until it has updated itself, they show "agent too old".
+- **The number of container updates can drop** after the update: leftovers and containers that cannot be updated here are no
+  longer part of it.
+- Deleting leftovers needs **Settings → Features & security → Manage containers (mini Docker manager)** and, on the host,
+  `sudo aiopatcher-agent policy set allowContainerManagement true`. Both are off by default.
 - For mailcow in a plan you need: the **Program and container updates** switch, the agent of this version on the host, and
   `sudo aiopatcher-agent policy set allowUpdateRecipes true` there. Until the script is allowed on the host, the agent does
   not check for new versions either.
