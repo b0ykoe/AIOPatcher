@@ -8,6 +8,12 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-14
+
+Patch plans learn two things in this release: they can update Docker containers, and they can start by themselves the
+moment something happens, for example when a hole on one of your hosts is being exploited. Containers whose service is
+no longer in the compose file are now recognized and no longer hold up the rest of their stack.
+
 ### Added
 
 - **Patch plans for Docker containers:** a plan can now update containers instead of the operating system. Choose
@@ -59,6 +65,10 @@ Written for users, not as a list of commits.
 
 - **Container plans need a switch:** turn on **Settings → Features & security → Program and container updates** (off
   by default). The host's own `policy.json` still has the last word.
+- **A reactive plan installs everything its groups cover** on the affected host, not only the update that triggered it.
+  Limit the scope in the group (e.g. security updates only) if you want less.
+- **For container images, AIOPatcher only knows holes that are exploited or have an EPSS of 5 % or more.** The CVSS and
+  EPSS triggers of container plans can only react to those.
 - **Existing plans stay as they are.** "All other hosts" and "one plan per host" now count separately for patch plans and
   container plans; reactive plans are independent of both.
 - **Leftovers and both container fixes come with the agent:** they take effect on a host once its agent has updated
