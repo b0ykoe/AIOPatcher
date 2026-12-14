@@ -861,11 +861,6 @@ public static class HostEndpoints
                 "The agent on this host does not report aiopatcher-update (setup) or is too old."), statusCode: StatusCodes.Status409Conflict);
         }
 
-        if (await db.Jobs.AnyAsync(j => j.HostId == host.Id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct))
-        {
-            return Results.Problem(L.T("Es ist bereits ein Job geplant oder aktiv.", "A job is already queued or running."), statusCode: StatusCodes.Status409Conflict);
-        }
-
         var job = new PatchJob
         {
             HostId = host.Id,
@@ -876,9 +871,9 @@ public static class HostEndpoints
         };
         db.Jobs.Add(job);
         audit.Add("server.update.requested", $"via {host.Name}, from {AgentDownloads.AgentVersion}", siteId: host.SiteId, hostId: host.Id);
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Ok(new { jobId = job.Id });
@@ -915,11 +910,6 @@ public static class HostEndpoints
             return Results.Problem(ContainerRules.Explain(container, blocker), statusCode: StatusCodes.Status409Conflict);
         }
 
-        if (await db.Jobs.AnyAsync(j => j.HostId == id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct))
-        {
-            return Results.Problem(L.T("Es ist bereits ein Job geplant oder aktiv.", "A job is already queued or running."), statusCode: StatusCodes.Status409Conflict);
-        }
-
         var job = new PatchJob
         {
             HostId = id,
@@ -927,12 +917,13 @@ public static class HostEndpoints
             Scope = PatchScope.All,
             RequestedBy = $"admin:{user.Identity?.Name}",
             Packages = container.Name,
+            Summary = L.T($"{container.Name} aktualisieren", $"Update {container.Name}"),
         };
         db.Jobs.Add(job);
         audit.Add("job.created", $"ContainerUpdate {container.Name} ({container.Image}) for {host.Name}", siteId: host.SiteId, hostId: host.Id);
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Ok(new { job.Id });
@@ -972,7 +963,7 @@ public static class HostEndpoints
 
     /// <summary>
     /// Alle Container mit neuem Image (oder die eines Compose-Projekts) in einem Job aktualisieren; der Agent bündelt je Projekt.
-    /// Ein Job je Host: einzelne Updates würden sich gegenseitig blockieren.
+    /// Ein Job für alle: So steht am Ende ein Ergebnis da statt vieler einzelner.
     /// </summary>
     private static async Task<IResult> UpdateAllContainers(Guid id, ContainerUpdateAllRequest? request, ClaimsPrincipal user, AppDbContext db, AuditLog audit,
         FeatureFlags features, CancellationToken ct)
@@ -1010,11 +1001,6 @@ public static class HostEndpoints
                 "The agent on this host is too old to update several containers at once; it will update itself shortly."), statusCode: StatusCodes.Status409Conflict);
         }
 
-        if (await db.Jobs.AnyAsync(j => j.HostId == id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct))
-        {
-            return Results.Problem(L.T("Es ist bereits ein Job geplant oder aktiv.", "A job is already queued or running."), statusCode: StatusCodes.Status409Conflict);
-        }
-
         var taken = ContainerPlans.TakeForJob(names);
 
         var job = new PatchJob
@@ -1031,9 +1017,9 @@ public static class HostEndpoints
         db.Jobs.Add(job);
         audit.Add("job.created", $"ContainerUpdate {(project is null ? "all" : $"stack {project}")}: {string.Join(", ", taken)} for {host.Name}",
             siteId: host.SiteId, hostId: host.Id);
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Ok(new ContainerUpdateAllResult(job.Id, taken, skipped));
@@ -1060,11 +1046,6 @@ public static class HostEndpoints
                 $"Not allowed on the host. Run there once: sudo aiopatcher-agent policy set {RecipePolicyKey} true"), statusCode: StatusCodes.Status409Conflict);
         }
 
-        if (await db.Jobs.AnyAsync(j => j.HostId == host.Id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct))
-        {
-            return Results.Problem(L.T("Es ist bereits ein Job geplant oder aktiv.", "A job is already queued or running."), statusCode: StatusCodes.Status409Conflict);
-        }
-
         var job = new PatchJob
         {
             HostId = host.Id,
@@ -1078,9 +1059,9 @@ public static class HostEndpoints
         db.Jobs.Add(job);
         audit.Add("job.created", $"ContainerUpdate via recipe {recipeId}, project {container.ComposeProject} ({container.Name}) for {host.Name}",
             siteId: host.SiteId, hostId: host.Id);
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Ok(new { job.Id });

@@ -380,6 +380,11 @@ public static class AgentEndpoints
                 "The agent did not finish the job (cancelled, crashed or restarted without a result).");
         }
 
+        if (lost.Count > 0)
+        {
+            await db.SaveChangesAsync(ct); // sonst gilt er beim Vergeben des nächsten Jobs in der Datenbank noch als laufend
+        }
+
         var queued = await db.Jobs
             .Where(j => j.HostId == host.Id && j.Status == JobStatus.Queued)
             .OrderBy(j => j.CreatedAt)
@@ -406,8 +411,7 @@ public static class AgentEndpoints
                 break;
             }
 
-            var automated = candidate.RequestedBy == AutoPatchScheduler.Actor || candidate.RequestedBy.StartsWith("runbook:", StringComparison.Ordinal);
-            if (automated && !features.IsOn(Feature.Automation))
+            if (JobPlanner.IsAutomated(candidate.RequestedBy) && !features.IsOn(Feature.Automation))
             {
                 continue; // Notaus: liegen lassen, verfällt ggf. am Fensterende
             }

@@ -164,12 +164,12 @@ public static partial class UpdateFixEndpoints
         };
         db.Jobs.Add(job);
         audit.Add("update.repair", $"{host.Name}: DISM /RestoreHealth + sfc /scannow", siteId: host.SiteId, hostId: host.Id);
-        return !await JobPlanner.TrySaveAsync(db, ct)
-            ? Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict)
+        return await JobPlanner.SaveAsync(db, ct) is { } refused
+            ? Results.Problem(refused, statusCode: StatusCodes.Status409Conflict)
             : Results.Ok(new { job.Id });
     }
 
-    /// <summary>Host da, Schalter an, Host erlaubt es, kein anderer Job offen; null = alles in Ordnung.</summary>
+    /// <summary>Host da, Schalter an, Host erlaubt es, kein Release-Upgrade unterwegs; null = alles in Ordnung.</summary>
     private static async Task<IResult?> PrepareAsync(Guid id, AppDbContext db, FeatureFlags features, string action, CancellationToken ct)
     {
         var host = await db.Hosts.FindAsync([id], ct);
@@ -184,8 +184,9 @@ public static partial class UpdateFixEndpoints
             return Results.Problem(blocked, statusCode: featureOn ? StatusCodes.Status409Conflict : StatusCodes.Status403Forbidden);
         }
 
-        return await db.Jobs.AnyAsync(j => j.HostId == id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct)
-            ? Results.Problem(L.T("Es ist bereits ein Job geplant oder aktiv.", "A job is already queued or running."), statusCode: StatusCodes.Status409Conflict)
+        // Vorab, weil danach ein großer Upload kommen kann; alles Weitere prüft das Speichern
+        return await JobPlanner.UpgradeInProgressAsync(db, id, ct)
+            ? Results.Problem(JobPlanner.UpgradeRunning, statusCode: StatusCodes.Status409Conflict)
             : null;
     }
 
@@ -206,8 +207,8 @@ public static partial class UpdateFixEndpoints
         db.Jobs.Add(job);
         audit.Add("update.package", $"{host.Name}: {stored.FileName} ({stored.Size / 1024 / 1024.0:0.0} MB, SHA-256 {stored.Sha256[..12]}…)",
             siteId: host.SiteId, hostId: host.Id);
-        return !await JobPlanner.TrySaveAsync(db, ct)
-            ? Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict)
+        return await JobPlanner.SaveAsync(db, ct) is { } refused
+            ? Results.Problem(refused, statusCode: StatusCodes.Status409Conflict)
             : Results.Ok(new { job.Id });
     }
 

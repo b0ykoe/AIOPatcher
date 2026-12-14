@@ -97,11 +97,6 @@ public static class SoftwareEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["packageIds"] = [L.T("Keine aktualisierbaren Programme gewählt.", "No updatable programs selected.")] });
         }
 
-        if (await db.Jobs.AnyAsync(j => j.HostId == id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct))
-        {
-            return Results.Problem(L.T("Es ist bereits ein Job geplant oder aktiv.", "A job is already queued or running."), statusCode: StatusCodes.Status409Conflict);
-        }
-
         var job = new PatchJob
         {
             HostId = id,
@@ -109,12 +104,13 @@ public static class SoftwareEndpoints
             Scope = PatchScope.All,
             RequestedBy = $"admin:{user.Identity?.Name}",
             Packages = string.Join(',', packages),
+            Summary = AgentEndpoints.Truncate(L.T($"Aktualisieren: {string.Join(", ", packages)}", $"Update: {string.Join(", ", packages)}"), 2000),
         };
         db.Jobs.Add(job);
         audit.Add("job.created", $"AppUpdate ({packages.Count}) for {host.Name}", siteId: host.SiteId, hostId: host.Id);
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Ok(new { job.Id });

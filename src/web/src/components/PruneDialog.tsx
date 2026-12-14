@@ -57,6 +57,8 @@ export function PruneDialog({ hostId, disk, onClose, onSubmit, busy }: {
   const { t } = useTranslation();
   const [scan, setScan] = useState<PruneScan | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Auf dem Host sind noch andere Jobs vorher dran */
+  const [waits, setWaits] = useState(false);
   const [images, setImages] = useState<Set<string>>(new Set());
   const [volumes, setVolumes] = useState<Set<string>>(new Set());
   const [cache, setCache] = useState(false);
@@ -78,6 +80,7 @@ export function PruneDialog({ hostId, disk, onClose, onSubmit, busy }: {
               setImages(new Set(read.scan.images.map((i) => i.id))); // Images: neu ziehbar, ab Werk ausgewählt
               setCache(read.scan.buildCacheSize > 0);
             } else if (isActiveJob(read.status)) {
+              setWaits(read.waits === true);
               timer = setTimeout(() => void poll(), 2000);
             } else {
               setError(read.summary ?? t("manager.scanFailed"));
@@ -117,7 +120,7 @@ export function PruneDialog({ hostId, disk, onClose, onSubmit, busy }: {
         {error && <Alert color="red">{error}</Alert>}
         {!scan && !error && (
           <Stack gap={6}>
-            <Group gap="xs"><Loader size="sm" /><Text size="sm" c="dimmed">{t("manager.scanning")}</Text></Group>
+            <Group gap="xs"><Loader size="sm" /><Text size="sm" c="dimmed">{waits ? t("manager.waitsForJob") : t("manager.scanning")}</Text></Group>
             {disk.length > 0 && (
               <Text size="xs" c="dimmed">
                 {t("manager.scanEstimate", {

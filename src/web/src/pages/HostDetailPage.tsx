@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { HostMonitoringCard } from "../components/monitoring/HostMonitoringCard";
 import { HostMonitoringStrip } from "../components/monitoring/HostMonitoringStrip";
 import { hasMonitoringProblem, productName } from "../components/monitoring/MonitoringShared";
@@ -30,6 +30,7 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { api, ApiError, formatDateTime, kbArticleUrl, kbOf, splitTags, formatRelative, formatUptime, isActiveJob, type HostDetail, type Job, type JobType, type MonitoringHostRow, type PatchScope } from "../api";
+import { HostJobQueue, notifyQueued } from "../components/JobQueue";
 import { HostScanCard } from "../components/ScanIntervals";
 import { HostPolicyCard } from "../components/HostPolicy";
 import { ChangelogModal } from "../components/ChangelogModal";
@@ -115,12 +116,12 @@ export function HostDetailPage() {
   const windows = h.osFamily === "Windows";
   const updates = updateFilter === "security" ? host.updates.filter((u) => u.isSecurity) : host.updates;
   const activeJob = jobs.find((j) => isActiveJob(j.status));
-  const canRun = h.status !== "Revoked" && !activeJob;
+  const canRun = h.status !== "Revoked"; // läuft schon ein Job, stellt sich der neue dahinter an
 
   const startJob = async (type: JobType, scope: PatchScope = "Security") => {
     try {
       const job = await api.post<Job>(`/api/hosts/${h.id}/jobs`, { type, scope, allowReboot: type === "Reboot" || allowReboot, removeOldKernels });
-      notifySuccess(t("hostDetail.jobQueued"), t("hostDetail.jobQueuedText"));
+      notifyQueued(job);
       navigate(`/jobs/${job.id}`);
     } catch (e) {
       notifyError(e, t("hostDetail.jobFailed"));
@@ -332,12 +333,7 @@ export function HostDetailPage() {
       <HoldModal opened={holdFor !== undefined} sites={[]} hosts={[h]} initial={holdFor} onClose={() => setHoldFor(undefined)} onSaved={() => void load()} />
 
       <Stack gap="md">
-      {activeJob && (
-        <Alert color="cyan" icon={<span className="dot dot-live" />}>
-          {activeJob.status === "Queued" ? t("hostDetail.jobQueuedNow") : t("hostDetail.jobActiveNow")}{" "}
-          <Anchor component={Link} to={`/jobs/${activeJob.id}`}>{t("hostDetail.openLog")}</Anchor>
-        </Alert>
-      )}
+      <HostJobQueue jobs={jobs} onChanged={() => void load()} />
 
       <Tabs value={tab} onChange={setTab} keepMounted={false}>
         <Tabs.List mb="md" className="section-tabs">
@@ -551,7 +547,7 @@ export function HostDetailPage() {
           </Stack>
         </Tabs.Panel>
 
-        <Tabs.Panel value="software"><Card p={0}><SoftwareTab hostId={h.id} windows={windows} busy={!!activeJob} /></Card></Tabs.Panel>
+        <Tabs.Panel value="software"><Card p={0}><SoftwareTab hostId={h.id} windows={windows} /></Card></Tabs.Panel>
         <Tabs.Panel value="containers"><ContainerTable containers={host.containers} hostId={h.id} onRechecked={() => void load()} management={host.containerManagement} /></Tabs.Panel>
         <Tabs.Panel value="metrics">{isOn("Metrics") && <HostMetricsPanel hostId={h.id} />}</Tabs.Panel>
         <Tabs.Panel value="compliance"><ComplianceTab hostId={h.id} os={h.osFamily} /></Tabs.Panel>

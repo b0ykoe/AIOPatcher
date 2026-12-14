@@ -277,6 +277,8 @@ function ComposeEditor({ hostId, mode, project, root, onClose, onSubmit, busy }:
   /** Stand aus dem Vorrat des Servers (Zeitpunkt), null = frisch vom Host */
   const [cachedAt, setCachedAt] = useState<string | null>(null);
   const [fresh, setFresh] = useState(false);
+  /** Auf dem Host sind noch andere Jobs vorher dran */
+  const [waits, setWaits] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   /** Host hat eine andere Fassung, während hier schon geändert wurde */
   const [conflict, setConflict] = useState<ComposeFile | null>(null);
@@ -319,6 +321,7 @@ function ComposeEditor({ hostId, mode, project, root, onClose, onSubmit, busy }:
           else setNotice(read.summary ?? t("manager.readFailed"));
           return;
         }
+        setWaits(read.waits === true);
         await new Promise((r) => setTimeout(r, 2000));
       }
     } catch (e) {
@@ -326,6 +329,7 @@ function ComposeEditor({ hostId, mode, project, root, onClose, onSubmit, busy }:
       else setNotice(errorText(e));
     } finally {
       setFresh(false);
+      setWaits(false);
     }
   };
 
@@ -370,7 +374,7 @@ function ComposeEditor({ hostId, mode, project, root, onClose, onSubmit, busy }:
             value={name} onChange={(e) => setName(e.currentTarget.value.toLowerCase())} error={name && !nameOk ? t("manager.stackNameInvalid") : undefined} data-autofocus />
         )}
         {mode === "edit" && !file && !error && (
-          <Group gap="xs"><Loader size="sm" /><Text size="sm" c="dimmed">{t("manager.reading")}</Text></Group>
+          <Group gap="xs"><Loader size="sm" /><Text size="sm" c="dimmed">{waits ? t("manager.waitsForJob") : t("manager.reading")}</Text></Group>
         )}
         {error && <Alert color="red">{error}</Alert>}
         {file && (
@@ -378,7 +382,7 @@ function ComposeEditor({ hostId, mode, project, root, onClose, onSubmit, busy }:
             <Text size="xs" c="dimmed">
               <Text span inherit ff="monospace">{file.path}</Text>
               {" · "}
-              {fresh ? t("manager.reloading") : cachedAt ? t("manager.cachedAt", { when: formatRelative(cachedAt) }) : t("manager.fromHost")}
+              {waits ? t("manager.waitsForJob") : fresh ? t("manager.reloading") : cachedAt ? t("manager.cachedAt", { when: formatRelative(cachedAt) }) : t("manager.fromHost")}
             </Text>
             <Button size="compact-xs" variant="subtle" leftSection={<IconRefresh size={12} />} loading={fresh} onClick={() => void reload()}>
               {t("manager.reload")}

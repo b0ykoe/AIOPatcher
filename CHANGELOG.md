@@ -8,6 +8,26 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+
+- **Job queue per host:** if a job is already running on a host, the next one now waits for its turn instead of being
+  refused with "A job is already queued or running". Jobs run one after the other in the order you started them, and the
+  rest continues if one fails. This applies to everything you start yourself: patches, scans, reboots, program and container
+  updates, container management and system changes.
+- **See and cancel what is waiting:** the host page lists the running job and everything after it, each waiting job with
+  its own **Cancel**. The job lists and the job page show how many jobs come first and which ones.
+
+### Improved
+
+- **No duplicates:** if exactly the same job is already waiting or running on the host, it is not added again, so a double
+  click does not reboot a host twice. Containers that are already part of a waiting update are not updated a second time.
+- **Release upgrades stay on their own:** they only start on a host with nothing else running or waiting, and nothing can
+  be queued on that host until the upgrade is done. Patch plans also still wait until the host is free.
+- **Deadline for queued jobs:** the time under **Cancel queued jobs** no longer runs while a job only waits for another one
+  on the same host. If the host does not check in, its waiting jobs are cancelled as before.
+- **Reclaim space** and editing a compose file say so when they have to wait for another job on the host, and opening the
+  dialog again picks up the request that is already waiting.
+
 ## [0.23.0] - 2026-12-14
 
 Managing containers gets complete in this release: containers started with `docker run` can be updated like those from

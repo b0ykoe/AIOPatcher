@@ -11,6 +11,7 @@ public static class JobEndpoints
 {
     public sealed record CreateJobRequest(JobType Type, PatchScope Scope = PatchScope.Security, bool AllowReboot = false, bool RemoveOldKernels = false);
 
+    /// <param name="Ahead">Wartender Job: wie viele auf diesem Host vorher dran sind, der laufende eingeschlossen.</param>
     public sealed record JobDto(
         Guid Id,
         Guid HostId,
@@ -29,12 +30,13 @@ public static class JobEndpoints
         DateTime? NotAfter,
         bool RemoveOldKernels = false,
         DateTime? AcknowledgedAt = null,
-        string? AcknowledgedBy = null);
+        string? AcknowledgedBy = null,
+        int Ahead = 0);
 
     public sealed record JobLogLineDto(long Id, DateTime Timestamp, string Text);
 
-    public sealed record JobDetailDto(JobDto Job, IReadOnlyList<JobLogLineDto> Lines);
-
+    /// <param name="Ahead">Wartender Job: die Jobs, die auf diesem Host vorher dran sind, in ihrer Reihenfolge.</param>
+    public sealed record JobDetailDto(JobDto Job, IReadOnlyList<JobLogLineDto> Lines, IReadOnlyList<JobDto> Ahead);
 
     public static void MapJobEndpoints(this IEndpointRouteBuilder app)
     {
@@ -50,11 +52,22 @@ public static class JobEndpoints
         op.MapPost("/jobs/acknowledge-failed", AcknowledgeFailed);
     }
 
-    private static IQueryable<JobDto> Project(IQueryable<PatchJob> jobs) =>
+    public static IQueryable<JobDto> Project(IQueryable<PatchJob> jobs) =>
         jobs.Select(j => new JobDto(
             j.Id, j.HostId, j.Host!.Name, j.Host.Site!.Name, j.Type, j.Scope, j.AllowReboot, j.Status,
             j.RequestedBy, j.CreatedAt, j.StartedAt, j.FinishedAt, j.Summary, j.RebootPerformed, j.NotAfter, j.RemoveOldKernels,
-            j.AcknowledgedAt, j.AcknowledgedBy));
+            j.AcknowledgedAt, j.AcknowledgedBy,
+            j.Status == JobStatus.Queued
+                ? j.Host.Jobs.Count(o => o.Status == JobStatus.Running || o.Status == JobStatus.Queued && o.CreatedAt < j.CreatedAt)
+                : 0));
+
+    /// <summary>Was auf dem Host vor diesem wartenden Job dran ist; leer, wenn er als Nächster kommt oder nicht mehr wartet.</summary>
+    public static async Task<IReadOnlyList<JobDto>> AheadAsync(AppDbContext db, JobDto job, CancellationToken ct) =>
+        job is not { Status: JobStatus.Queued, Ahead: > 0 }
+            ? []
+            : (await Project(db.Jobs.Where(o => o.HostId == job.HostId && (o.Status == JobStatus.Running || o.Status == JobStatus.Queued && o.CreatedAt < job.CreatedAt)))
+                .ToListAsync(ct))
+                .OrderBy(o => o.Status == JobStatus.Running ? 0 : 1).ThenBy(o => o.CreatedAt).ToList();
 
     private static IResult? CheckFeature(JobType type, FeatureFlags features) => type switch
     {
@@ -114,9 +127,9 @@ public static class JobEndpoints
 
         var job = plan.Created[0];
         audit.Add("job.created", $"{job.Type} ({job.Scope}, reboot {(job.AllowReboot ? "allowed" : "no")}{(job.RemoveOldKernels ? ", remove old kernels" : "")}) for {job.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Created($"/api/jobs/{job.Id}", await Project(db.Jobs.Where(j => j.Id == job.Id)).SingleAsync(ct));
@@ -149,10 +162,10 @@ public static class JobEndpoints
             audit.Add("job.created", $"{job.Type} ({job.Scope}, reboot {(job.AllowReboot ? "allowed" : "no")}{(job.RemoveOldKernels ? ", remove old kernels" : "")}) for {job.Host!.Name} (bulk)", siteId: job.Host.SiteId, hostId: job.HostId);
         }
 
-        // Ein Host bekam inzwischen anderswo einen Job: nichts anlegen, erneuter Versuch überspringt ihn dann
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        // Auf einem Host kam inzwischen etwas dazwischen: nichts anlegen, erneuter Versuch überspringt ihn dann
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Ok(new BulkJobResult(plan.Created.Count, plan.Skipped));
@@ -192,7 +205,7 @@ public static class JobEndpoints
             .Select(l => new JobLogLineDto(l.Id, l.Timestamp, l.Text))
             .ToListAsync(ct);
 
-        return Results.Ok(new JobDetailDto(job, lines));
+        return Results.Ok(new JobDetailDto(job, lines, await AheadAsync(db, job, ct)));
     }
 
     /// <summary>

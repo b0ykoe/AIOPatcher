@@ -37,6 +37,10 @@ public sealed class JobJanitor(IServiceScopeFactory scopes, AIOPatcherOptions op
     /// Geplante Jobs abbrechen, die der Host in der eingestellten Frist nicht abgeholt hat (Host aus, Agent nicht erreichbar).
     /// Sonst stapeln sich für selten laufende Hosts Jobs, die beim nächsten Start alle nacheinander kämen. Jobs mit
     /// Wartungsfenster bleiben außen vor: um die kümmert sich <see cref="AutoPatchScheduler"/> am Fensterende.
+    /// <para>
+    /// Wer nur hinter einem anderen Job ansteht, verfällt nicht: Solange auf dem Host einer läuft, steht die Frist still,
+    /// und danach beginnt sie von vorn.
+    /// </para>
     /// </summary>
     /// <param name="expiry">Eingestellte Frist; null = Jobs verfallen nicht.</param>
     /// <returns>Anzahl der abgebrochenen Jobs.</returns>
@@ -51,6 +55,7 @@ public sealed class JobJanitor(IServiceScopeFactory scopes, AIOPatcherOptions op
         var expired = await db.Jobs
             .AsNoTracking()
             .Where(j => j.Status == JobStatus.Queued && j.NotAfter == null && j.CreatedAt < queuedBefore)
+            .Where(j => !db.Jobs.Any(o => o.HostId == j.HostId && (o.Status == JobStatus.Running || o.StartedAt != null && o.FinishedAt >= queuedBefore)))
             .Select(j => new { j.Id, j.HostId, HostName = j.Host!.Name, j.Host.SiteId, j.Type })
             .ToListAsync(ct);
         var count = 0;

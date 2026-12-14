@@ -10,7 +10,7 @@ import { FeatureOffHint, useFeatures } from "../features";
 import { confirmAction, EmptyState, notifyError } from "./ui";
 
 /** Installierte Programme eines Hosts; unter Windows mit winget-Updates per Klick. Gehört in eine Karte mit p={0}. */
-export function SoftwareTab({ hostId, windows, busy }: { hostId: string; windows: boolean; busy: boolean }) {
+export function SoftwareTab({ hostId, windows }: { hostId: string; windows: boolean }) {
   const { t } = useTranslation();
   const can = useCan();
   const { isOn } = useFeatures();
@@ -61,10 +61,10 @@ export function SoftwareTab({ hostId, windows, busy }: { hostId: string; windows
         {windows && can.operate && updatable.length > 0 && !isOn("AppUpdates") && <FeatureOffHint feature="AppUpdates" />}
         {windows && can.operate && updatable.length > 0 && isOn("AppUpdates") && (
           <Group gap="xs">
-            <Button size="xs" variant="light" disabled={selected.length === 0 || busy} onClick={() => start(selected)}>
+            <Button size="xs" variant="light" disabled={selected.length === 0} onClick={() => start(selected)}>
               {t("software.updateSelected", { count: selected.length })}
             </Button>
-            <Button size="xs" variant="gradient" className="gradient-button" disabled={busy} onClick={() => start(updatable.map((i) => i.packageId!))}>
+            <Button size="xs" variant="gradient" className="gradient-button" onClick={() => start(updatable.map((i) => i.packageId!))}>
               {t("software.updateAll", { count: updatable.length })}
             </Button>
           </Group>

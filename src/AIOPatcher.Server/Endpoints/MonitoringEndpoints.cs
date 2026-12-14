@@ -402,9 +402,9 @@ public static class MonitoringEndpoints
             audit.Add($"monitoring.{request.Action}", $"{label} on {host.Name}", siteId: host.SiteId, hostId: host.Id);
         }
 
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Ok(new ComplianceEndpoints.ChangeResultDto(created, skipped, created == 1 ? lastJob : null));

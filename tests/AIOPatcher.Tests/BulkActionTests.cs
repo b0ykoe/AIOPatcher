@@ -39,16 +39,25 @@ public sealed class BulkActionTests : IDisposable
     public async Task PlanAsync_CreatesJobsForEligibleHosts_AndExplainsSkips()
     {
         var unknown = Guid.NewGuid();
+        // Auf busy01 wartet schon ein Scan: Der Patch stellt sich dahinter an
         var plan = await JobPlanner.PlanAsync(_db, [_web.Id, _db1.Id, _revoked.Id, _busy.Id, unknown], JobType.Patch, PatchScope.Security, allowReboot: true, "admin:test", CancellationToken.None);
         await _db.SaveChangesAsync();
 
-        Assert.Equal(["db01", "web01"], plan.Created.Select(j => j.Host!.Name).Order());
+        Assert.Equal(["busy01", "db01", "web01"], plan.Created.Select(j => j.Host!.Name).Order());
         Assert.All(plan.Created, j => Assert.True(j.AllowReboot));
-        Assert.Equal(3, plan.Skipped.Count);
+        Assert.Equal(2, plan.Skipped.Count);
         Assert.Contains(plan.Skipped, s => s.HostId == _revoked.Id && s.Reason.Contains("revoked"));
-        Assert.Contains(plan.Skipped, s => s.HostId == _busy.Id && s.Reason.Contains("already"));
         Assert.Contains(plan.Skipped, s => s.HostId == unknown && s.Reason == JobPlanner.HostNotFound);
-        Assert.Equal(3, await _db.Jobs.CountAsync()); // 1 vorhandener + 2 neue
+        Assert.Equal(4, await _db.Jobs.CountAsync()); // 1 vorhandener + 3 neue
+    }
+
+    [Fact]
+    public async Task PlanAsync_SkipsHosts_WhereTheSameJobAlreadyWaits()
+    {
+        var plan = await JobPlanner.PlanAsync(_db, [_web.Id, _busy.Id], JobType.Scan, PatchScope.Security, false, "admin:test", CancellationToken.None);
+
+        Assert.Equal(_web.Id, Assert.Single(plan.Created).HostId);
+        Assert.Equal((_busy.Id, JobPlanner.AlreadyQueued), (plan.Skipped.Single().HostId, plan.Skipped.Single().Reason));
     }
 
     [Fact]

@@ -352,6 +352,8 @@ export interface ComposeRead {
   summary: string | null;
   file: ComposeFile | null;
   scan?: PruneScan | null;
+  /** auf dem Host sind noch andere Jobs vorher dran */
+  waits?: boolean;
 }
 
 /** Gespeicherter Stand einer Compose-Datei (öffnet den Editor sofort). */
@@ -940,6 +942,8 @@ export interface Job {
   acknowledgedBy?: string | null;
   /** Nur apt: nach den Updates alte Kernel entfernen (fuer "erneut ausfuehren"). */
   removeOldKernels: boolean;
+  /** Wartender Job: wie viele auf dem Host vorher dran sind, der laufende eingeschlossen (fehlt bei geteilten Sites) */
+  ahead?: number;
 }
 
 export interface JobLogLine {
@@ -951,6 +955,8 @@ export interface JobLogLine {
 export interface JobDetail {
   job: Job;
   lines: JobLogLine[];
+  /** Wartender Job: was auf dem Host vorher dran ist, in der Reihenfolge */
+  ahead?: Job[];
 }
 
 export const isActiveJob = (status: JobStatus) => status === "Queued" || status === "Running";

@@ -71,6 +71,7 @@ export function JobTable({ jobs, showHost }: { jobs: Job[]; showHost?: boolean }
               <Table.Td style={{ whiteSpace: "nowrap" }}>
                 <Group gap={6} wrap="nowrap">
                   <JobStatusBadge status={j.status} size="sm" />
+                  {j.status === "Queued" && !!j.ahead && <Text size="xs" c="dimmed">{t("jobs.waitsFor", { count: j.ahead })}</Text>}
                   {/* Abgehakt: steht noch da, mahnt aber nicht mehr auf der Startseite. */}
                   {j.acknowledgedAt && (
                     <Tooltip label={t("jobs.ackedHint", { who: describeRequester(j.acknowledgedBy ?? ""), when: formatRelative(j.acknowledgedAt) })}>

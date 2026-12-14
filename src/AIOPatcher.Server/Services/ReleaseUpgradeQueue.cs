@@ -141,8 +141,8 @@ public sealed class ReleaseUpgradeQueue(IServiceScopeFactory scopes, Notifier no
     }
 
     /// <summary>
-    /// Speichern und, wenn ein Stapel damit fertig ist, einmal benachrichtigen. Ein Job, den gleichzeitig jemand
-    /// anderes für den Host angelegt hat, lässt das Speichern scheitern – dann versucht es der nächste Takt erneut.
+    /// Speichern und, wenn ein Stapel damit fertig ist, einmal benachrichtigen. Ein Job, der auf dem Host noch
+    /// offen ist, lässt das Speichern scheitern – dann versucht es der nächste Takt erneut.
     /// </summary>
     private static async Task SaveAsync(AppDbContext db, Notifier? notifier, CancellationToken ct)
     {

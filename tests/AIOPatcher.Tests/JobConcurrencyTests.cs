@@ -42,7 +42,7 @@ public sealed class JobConcurrencyTests : IDisposable
     }
 
     [Fact]
-    public async Task ParallelRequests_CreateOnlyOneActiveJobPerHost()
+    public async Task ParallelRequests_ForTheSameJob_CreateOnlyOne()
     {
         // Beide prüfen, bevor eine speichert (Doppelklick auf "Neu starten"): beide sehen den Host frei
         await using var first = NewContext();

@@ -199,7 +199,7 @@ const jobStatus: Record<JobStatus, MantineColor> = {
 /** size: sm in Tabellen und Listen, md (Standard) im Kopf einer Detailseite. */
 export function JobStatusBadge({ status, size }: { status: JobStatus; size?: "xs" | "sm" | "md" }) {
   return (
-    <Badge size={size} color={jobStatus[status]} leftSection={status === "Running" ? <span className="dot dot-live" /> : undefined}>
+    <Badge size={size} color={jobStatus[status]} style={{ flexShrink: 0 }} leftSection={status === "Running" ? <span className="dot dot-live" /> : undefined}>
       {t(`jobStatus.${status}`)}
     </Badge>
   );

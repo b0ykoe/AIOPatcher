@@ -374,9 +374,9 @@ public sealed class SharingService(
         var job = plan.Created[0];
         audit.Add("federation.job.requested", $"{job.Type} ({job.Scope}, reboot {(job.AllowReboot ? "allowed" : "no")}) for {job.Host!.Name}, job {job.Id}",
             siteId: share.SiteId, hostId: job.HostId, actor: actor);
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return FederationResult<ActionResponse>.Fail(StatusCodes.Status409Conflict, JobPlanner.HostBusy);
+            return FederationResult<ActionResponse>.Fail(StatusCodes.Status409Conflict, refused);
         }
 
         // Erst nach dem Speichern melden: sonst gäbe es eine Meldung zu einem Job, den es nicht gibt

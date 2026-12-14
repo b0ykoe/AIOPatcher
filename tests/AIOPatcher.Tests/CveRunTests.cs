@@ -222,7 +222,7 @@ public sealed class CveRunTests : IDisposable
         var again = await VulnerabilityEndpoints.UpdateContainersCoreAsync(_db, "CVE-2023-44487", null, "admin:tester", features, null, CancellationToken.None);
         Assert.Empty(again!.Jobs);
         Assert.Equal(2, again.Skipped.Count);
-        Assert.All(again.Skipped, s => Assert.Contains("already queued", s.Reason));
+        Assert.All(again.Skipped, s => Assert.Equal(JobPlanner.AlreadyQueued, s.Reason));
     }
 
     public void Dispose()

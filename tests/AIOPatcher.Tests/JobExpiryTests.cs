@@ -32,7 +32,7 @@ public sealed class JobExpiryTests : IDisposable
         _connection.Dispose();
     }
 
-    /// <summary>Je Host ist nur ein geplanter Job erlaubt, daher ein eigener Host je Job.</summary>
+    /// <summary>Ein eigener Host je Job: Jobs desselben Hosts stehen hintereinander an und verfallen anders (siehe unten).</summary>
     private PatchJob Job(string hostName, double createdHoursAgo, JobStatus status = JobStatus.Queued, DateTime? notAfter = null)
     {
         var host = new ManagedHost { Site = _site, Name = hostName, Hostname = hostName, CertificateThumbprint = hostName };
@@ -84,6 +84,40 @@ public sealed class JobExpiryTests : IDisposable
 
         Assert.Equal(JobStatus.Queued, planned.Status);
         Assert.Equal(JobStatus.Running, running.Status);
+    }
+
+    [Fact]
+    public async Task WaitingBehindAnotherJob_DoesNotExpire_AndTheDeadlineStartsOverAfterwards()
+    {
+        var running = Job("web01", 30, JobStatus.Running);
+        var waiting = new PatchJob { Host = running.Host, Type = JobType.Reboot, RequestedBy = "admin:test", CreatedAt = Now.AddHours(-29) };
+        _db.Jobs.Add(waiting);
+        await _db.SaveChangesAsync();
+
+        Assert.Equal(0, await Expire(24)); // der Host arbeitet noch am Job davor
+
+        running.Status = JobStatus.Succeeded;
+        running.FinishedAt = Now.AddHours(-1);
+        await _db.SaveChangesAsync();
+        Assert.Equal(0, await Expire(24)); // erst seit einer Stunde dran
+
+        running.FinishedAt = Now.AddHours(-25);
+        await _db.SaveChangesAsync();
+        Assert.Equal(1, await Expire(24)); // seit 25 Stunden dran und nicht abgeholt
+        Assert.Equal(JobStatus.Cancelled, waiting.Status);
+    }
+
+    [Fact]
+    public async Task HostThatIsOff_LosesTheWholeQueue()
+    {
+        var first = Job("nas01", 30);
+        _db.Jobs.Add(new PatchJob { Host = first.Host, Type = JobType.Reboot, RequestedBy = "admin:test", CreatedAt = Now.AddHours(-26) });
+        // Zurückgezogen, nie gestartet: zählt nicht als Lebenszeichen des Hosts
+        _db.Jobs.Add(new PatchJob { Host = first.Host, Type = JobType.Scan, RequestedBy = "admin:test", Status = JobStatus.Cancelled, CreatedAt = Now.AddHours(-26), FinishedAt = Now.AddHours(-1) });
+        await _db.SaveChangesAsync();
+
+        Assert.Equal(2, await Expire(24));
+        Assert.DoesNotContain(await _db.Jobs.AsNoTracking().ToListAsync(), j => j.Status == JobStatus.Queued);
     }
 
     [Fact]

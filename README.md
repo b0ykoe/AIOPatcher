@@ -231,6 +231,9 @@ tested against real systems, but against mocked APIs and unit tests):
 **Basics**
 - Own CA, separate listeners (dashboard / agent API with mTLS), SQLite with migrations and a backup before every migration
 - Agents for Debian/Ubuntu/Proxmox VE/PBS (apt) and Windows Server/10/11 (Windows Update API, WSUS-capable)
+- Job queue per host: start several jobs in a row and they run one after the other, also if one fails. Waiting jobs are
+  listed on the host page and can be cancelled one by one. The same job is not queued twice, and a release upgrade only
+  starts on a host with nothing else running or waiting
 - Jobs (scan, patch, reboot) with live log, result kept even after a reboot; the local `policy.json` takes precedence
 
 **Usage**

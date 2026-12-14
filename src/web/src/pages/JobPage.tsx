@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { Alert, Button, Card, Group, Loader, SimpleGrid, Stack, Text } from "@mantine/core";
-import { IconCheck, IconClockPause, IconInfoCircle, IconPower, IconRefresh, IconTrash, IconX } from "@tabler/icons-react";
+import { IconCheck, IconInfoCircle, IconPower, IconRefresh, IconTrash, IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, describeJob, describeRequester, formatDateTime, isActiveJob, type Job, type JobDetail, type JobLogLine } from "../api";
 import { useCan } from "../App";
 import { useFeatures } from "../features";
 import { Console } from "../components/Console";
 import { confirmAction, DetailHeader, errorText, JobStatusBadge, notifyError, notifySuccess } from "../components/ui";
+import { confirmCancelJob, JobWaiting, notifyQueued } from "../components/JobQueue";
 import { JobUpdatesCard } from "../components/UpdateSummary";
 
 export function JobPage() {
@@ -17,6 +18,7 @@ export function JobPage() {
   const navigate = useNavigate();
   const { id } = useParams();
   const [job, setJob] = useState<Job | null>(null);
+  const [ahead, setAhead] = useState<Job[]>([]);
   const [lines, setLines] = useState<JobLogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [acking, setAcking] = useState(false);
@@ -34,6 +36,7 @@ export function JobPage() {
         const detail = await api.get<JobDetail>(`/api/jobs/${id}?afterId=${lastId.current}`);
         if (cancelled) return;
         setJob(detail.job);
+        setAhead(detail.ahead ?? []);
         if (detail.lines.length > 0) {
           lastId.current = detail.lines[detail.lines.length - 1].id;
           setLines((prev) => [...prev, ...detail.lines]);
@@ -53,18 +56,8 @@ export function JobPage() {
   if (error) return <Alert color="red">{error}</Alert>;
   if (!job) return <Loader />;
 
-  const cancel = () =>
-    confirmAction({
-      title: t("jobPage.cancelTitle"),
-      message: t("jobPage.cancelText"),
-      confirmLabel: t("jobPage.cancelConfirm"),
-      danger: true,
-      onConfirm: async () => {
-        await api.post(`/api/jobs/${job.id}/cancel`);
-        setJob({ ...job, status: "Cancelled" });
-        notifySuccess(t("jobPage.cancelled"));
-      },
-    });
+  // Den neuen Stand holt die laufende Abfrage (auch, wenn der Agent den Job gerade doch noch abgeholt hat)
+  const cancel = () => confirmCancelJob(job.id, () => {});
 
   const auto = job.requestedBy === "scheduler";
   const failedJob = job.status === "Failed" || job.status === "Rejected";
@@ -88,7 +81,7 @@ export function JobPage() {
   const queue = (type: "Reboot" | "Cleanup") => async () => {
     try {
       const next = await api.post<Job>(`/api/hosts/${job.hostId}/jobs`, { type });
-      notifySuccess(t("hostDetail.jobQueued"), t("hostDetail.jobQueuedText"));
+      notifyQueued(next);
       navigate(`/jobs/${next.id}`);
     } catch (e) {
       notifyError(e, t("hostDetail.jobFailed"));
@@ -129,7 +122,7 @@ export function JobPage() {
             allowReboot: job.allowReboot,
             removeOldKernels: job.removeOldKernels,
           });
-          notifySuccess(t("hostDetail.jobQueued"), t("hostDetail.jobQueuedText"));
+          notifyQueued(next);
           navigate(`/jobs/${next.id}`);
         } catch (e) {
           notifyError(e, t("hostDetail.jobFailed"));
@@ -168,13 +161,9 @@ export function JobPage() {
       />
 
       <Stack gap="md">
-        {job.status === "Queued" && (
-          <Alert color="blue" icon={<IconClockPause size={18} />}>
-            {t("jobPage.waiting")}
-          </Alert>
-        )}
+        {job.status === "Queued" && <JobWaiting ahead={ahead} />}
         {job.summary && (
-          <Alert color={job.status === "Succeeded" ? "teal" : job.status === "Cancelled" ? "gray" : job.status === "Failed" ? "red" : "orange"} icon={<IconInfoCircle size={18} />}>
+          <Alert color={isActiveJob(job.status) ? "blue" : job.status === "Succeeded" ? "teal" : job.status === "Cancelled" ? "gray" : job.status === "Failed" ? "red" : "orange"} icon={<IconInfoCircle size={18} />}>
             {/* "Mit Fehlern erledigt" und "Abgelehnt" bleiben orange: erledigt, aber nicht vollstaendig. */}
             {job.summary}
           </Alert>

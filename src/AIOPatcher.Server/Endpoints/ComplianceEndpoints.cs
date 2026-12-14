@@ -149,6 +149,10 @@ public static class ComplianceEndpoints
         }
     }
 
+    /// <summary>Setzt dieser Job ein Passwort? (Zwei davon sind nie „derselbe Job“: Das Passwort kann ein anderes sein.)</summary>
+    public static bool SetsPassword(PatchJob job) =>
+        job.Type == JobType.SystemChange && Deserialize(job.Payload)?.Kind == SystemChangeKind.UserSetPassword;
+
     private static SystemChange? Deserialize(string? payload) =>
         payload is null ? null : JsonSerializer.Deserialize(payload, AgentJsonContext.Default.SystemChange);
 
@@ -435,9 +439,9 @@ public static class ComplianceEndpoints
             audit.Add("firewall.deploy", $"{version.Profile.Name} v{version.Number} → {job.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
         }
 
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Ok(new ChangeResultDto(created, skipped, created == 1 ? lastJob : null));
@@ -509,9 +513,9 @@ public static class ComplianceEndpoints
 
         // Nie das Passwort ins Audit-Log: nur Art der Änderung und Benutzer.
         audit.Add("system-change.created", $"{label} on {job!.Host!.Name}", siteId: job.Host.SiteId, hostId: job.HostId);
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Ok(new ChangeResultDto(1, [], job.Id));
@@ -531,11 +535,6 @@ public static class ComplianceEndpoints
             return (null, new JobPlanner.Skip(hostId, host.Name, L.T("Host ist gesperrt.", "Host is revoked.")));
         }
 
-        if (await db.Jobs.AnyAsync(j => j.HostId == hostId && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct))
-        {
-            return (null, new JobPlanner.Skip(hostId, host.Name, L.T("Auf dem Host läuft oder wartet schon ein Job.", "A job is already running or queued on this host.")));
-        }
-
         var job = new PatchJob
         {
             Host = host,
@@ -547,6 +546,11 @@ public static class ComplianceEndpoints
             FirewallVersionId = firewallVersionId,
             Summary = label,
         };
+        if (await JobPlanner.RefusalAsync(db, job, ct) is { } refused)
+        {
+            return (null, new JobPlanner.Skip(hostId, host.Name, refused));
+        }
+
         db.Jobs.Add(job);
         return (job, null);
     }

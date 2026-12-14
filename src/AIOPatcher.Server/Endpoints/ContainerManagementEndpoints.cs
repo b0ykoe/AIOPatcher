@@ -21,7 +21,8 @@ public static class ContainerManagementEndpoints
     public sealed record ManagementDto(bool AgentSupports, bool? Allowed, bool? ComposeEdit, string? ComposeRoot, IReadOnlyList<DockerDiskUsage>? Disk);
 
     /// <param name="Status">Status des Lese- bzw. Scan-Jobs; File/Scan nur einmal, danach auf dem Server gelöscht.</param>
-    public sealed record ComposeReadDto(JobStatus Status, string? Summary, ComposeFileResult? File, PruneScan? Scan = null);
+    /// <param name="Waits">Der Job wartet noch, weil auf dem Host vorher andere dran sind.</param>
+    public sealed record ComposeReadDto(JobStatus Status, string? Summary, ComposeFileResult? File, PruneScan? Scan = null, bool Waits = false);
 
     /// <summary>Gespeicherter Stand einer Compose-Datei für den Editor.</summary>
     /// <param name="Current">Hash gleich dem zuletzt gemeldeten (Stand der letzten Container-Meldung).</param>
@@ -143,11 +144,6 @@ public static class ContainerManagementEndpoints
             return Results.Problem(L.T($"Einen Stack {request.Project} gibt es schon.", $"A stack {request.Project} already exists."), statusCode: StatusCodes.Status409Conflict);
         }
 
-        if (await db.Jobs.AnyAsync(j => j.HostId == id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct))
-        {
-            return Results.Problem(L.T("Es ist bereits ein Job geplant oder aktiv.", "A job is already queued or running."), statusCode: StatusCodes.Status409Conflict);
-        }
-
         var clean = request with { Containers = request.Containers?.Distinct().ToList() };
         var job = new PatchJob
         {
@@ -162,16 +158,28 @@ public static class ContainerManagementEndpoints
             Payload = JsonSerializer.Serialize(clean, PullJsonContext.Default.ContainerManageRequest),
             Summary = Describe(clean),
         };
+        // Lesen ändert nichts: Wer den Dialog schließt und wieder öffnet, bekommt den Job, den er schon angefordert hat
+        if (clean.Op is ContainerOps.ReadCompose or ContainerOps.Scan && await SameRequestAsync(db, job, ct) is { } asked)
+        {
+            return Results.Ok(new { Id = asked });
+        }
+
         db.Jobs.Add(job);
         // Audit ohne Datei-Inhalt
         audit.Add("container.manage", $"{host.Name}: {clean.Op} {job.Packages}{(clean.Volumes ? " volumes" : "")}{(clean.Up ? " up" : "")}", siteId: host.SiteId, hostId: host.Id);
-        if (!await JobPlanner.TrySaveAsync(db, ct))
+        if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
-            return Results.Problem(JobPlanner.HostBusy, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Ok(new { job.Id });
     }
+
+    /// <summary>Derselbe Auftrag desselben Bedieners, der auf dem Host noch offen ist; null = keiner.</summary>
+    public static Task<Guid?> SameRequestAsync(AppDbContext db, PatchJob job, CancellationToken ct) =>
+        db.Jobs.Where(j => j.HostId == job.HostId && j.Type == job.Type && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running)
+                && j.Payload == job.Payload && j.RequestedBy == job.RequestedBy)
+            .Select(j => (Guid?)j.Id).FirstOrDefaultAsync(ct);
 
     /// <summary>
     /// Gespeicherter Stand einer Compose-Datei (sofort, ohne auf den Agent zu warten). Nur mit Schalter und solange der Host
@@ -233,7 +241,9 @@ public static class ContainerManagementEndpoints
             await db.SaveChangesAsync(ct);
         }
 
-        return Results.Ok(new ComposeReadDto(job.Status, job.Summary, file, scan));
+        var waits = job.Status == JobStatus.Queued
+            && await db.Jobs.AnyAsync(o => o.HostId == id && (o.Status == JobStatus.Running || o.Status == JobStatus.Queued && o.CreatedAt < job.CreatedAt), ct);
+        return Results.Ok(new ComposeReadDto(job.Status, job.Summary, file, scan, waits));
     }
 
     /// <summary>
