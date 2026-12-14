@@ -247,7 +247,12 @@ export interface ContainerItem {
   name: string;
   image: string;
   state: string | null;
+  /** zählt als Update: neues Image, das sich hier einspielen lässt (Regel im Server); Apps mit Update-Skript siehe recipe.available */
   updateAvailable: boolean;
+  /** in der Registry liegt ein neues Image, auch wenn es sich hier nicht einspielen lässt (updateBlocker sagt, warum) */
+  newImage?: boolean;
+  /** Fall zum Aufräumen: Compose-Datei fehlt, Dienst steht nicht mehr darin, alter Stand eines abgebrochenen Updates */
+  cleanup?: "noFile" | "noService" | "backup" | null;
   checkedAt: string | null;
   checkError: string | null;
   pinned: boolean;
@@ -255,8 +260,8 @@ export interface ContainerItem {
   seenAt: string | null;
   /** "projekt/dienst", wenn per Docker Compose gestartet */
   compose: string | null;
-  /** warum "Aktualisieren" nicht geht; null = geht */
-  updateBlocker: "notCompose" | "portainer" | "noFile" | "noService" | "agent" | null;
+  /** warum "Aktualisieren" nicht geht (Texte: containers.ts); null = geht */
+  updateBlocker: string | null;
   exitCode: number | null;
   startedAt: string | null;
   finishedAt: string | null;

@@ -146,9 +146,16 @@ public sealed class ContainerInfo
     /// <summary>Letzte Prüfung auf eine neue Version; null = der Agent prüft (noch) nicht.</summary>
     public DateTime? UpdateRecipeCheckedAt { get; set; }
 
-    /// <summary>Warum sich der Container nicht per Klick aktualisieren lässt: "notCompose", "portainer", "noFile", "noService"; null = geht.</summary>
+    /// <summary>Nur ohne Compose: ob der Agent ihn neu anlegen kann (<see cref="Contracts.RecreateState"/>); null = Compose oder älterer Agent.</summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(60)]
+    public string? Recreate { get; set; }
+
+    /// <summary>
+    /// Warum sich der Container nicht per Klick aktualisieren lässt: "portainer", "noFile", "noService", ohne Compose "agent" (zu alt)
+    /// oder ein Grund aus <see cref="Contracts.RecreateState"/>; null = geht. Was als Update zählt: <see cref="Services.ContainerRules"/>.
+    /// </summary>
     public string? UpdateBlocker =>
-        ComposeProject is null || ComposeService is null ? "notCompose"
+        ComposeProject is null || ComposeService is null ? Recreate is null ? "agent" : Recreate == Contracts.RecreateState.Ok ? null : Recreate
         : ComposeFilesFound ? ComposeServiceMissing ? "noService" : null
         : (ComposeFiles ?? "").Split(',').Any(f => f.StartsWith("/data/compose/", StringComparison.Ordinal)) ? "portainer"
         : "noFile";

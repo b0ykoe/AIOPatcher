@@ -7,15 +7,14 @@ import {
 import { useTranslation } from "react-i18next";
 import { api, formatRelative, isActiveJob, type CachedCompose, type ComposeFile, type ComposeRead, type ContainerItem, type ContainerManageRequest, type ContainerManagement } from "../api";
 import { useCan } from "../App";
-import { useFeatures } from "../features";
+import { isRunning as running } from "../containers";
+import { FeatureOffHint, useFeatures } from "../features";
 import type { ContainerStack } from "./ContainerTable";
 import { errorText, notifyError, notifySuccess } from "./ui";
 import { PruneDialog } from "./PruneDialog";
 
 /** Seite mit der Anleitung (was es kann, warum es gefährlich ist, wie man es pro Host freischaltet). */
 export const MANAGER_HELP = "/help/container-management";
-
-const running = (c: ContainerItem) => ["running", "restarting", "paused"].includes((c.state ?? "").toLowerCase());
 
 /** Docker rechnet mit 1000er-Einheiten ("1.2 GB"). */
 export function formatBytes(bytes: number): string {
@@ -76,6 +75,9 @@ interface ConfirmState {
   request: ContainerManageRequest;
 }
 
+/** Was beim Löschen verschwindet und was bleibt: Nur ein Dienst mit Compose-Datei kommt mit "compose up" zurück. */
+const removeText = (c: ContainerItem) => (c.cleanup ? "manager.removeTextCleanup" : c.compose ? "manager.removeText" : "manager.removeTextSingle");
+
 /**
  * Mini-Docker-Manager im Containers-Reiter (Funktion "Container verwalten", nur Admins, Host muss es in seiner policy.json
  * erlauben): Menüs je Container und Stack, "Platz freigeben", "Neuer Stack", Compose-Editor mit Diff. Jede Aktion läuft als
@@ -131,6 +133,26 @@ export function useContainerManager(hostId: string | undefined, management: Cont
       </Alert>
     ) : null;
 
+  /** Warum sich hier nichts löschen lässt, mit dem Weg zur Freigabe; null = geht (für den Bereich "Aufräumen") */
+  const removeHint: ReactNode = active ? null
+    : !can.admin ? <Text size="xs" c="dimmed">{t("manager.adminOnly")}</Text>
+    : !isOn("ContainerManagement") ? <FeatureOffHint feature="ContainerManagement" />
+    : hint ?? <Text size="xs" c="dimmed">{t("manager.agentOld")}</Text>;
+
+  /** Container löschen: sagt vorher, was verschwindet und was bleibt. Volumes nur mit eigenem Haken. */
+  const remove = (list: ContainerItem[]) =>
+    ask({
+      title: list.length === 1 ? t("manager.removeTitle", { name: list[0].name }) : t("manager.removeManyTitle", { count: list.length }),
+      text: (
+        <>
+          {t(removeText(list.find((c) => c.cleanup) ?? list.find((c) => !c.compose) ?? list[0]))}
+          {list.length > 1 && <><br /><br /><b>{t("manager.removeList")}</b> {names(list)}</>}
+          {list.some(running) && <><br /><br /><b>{t("manager.removeRunning")}</b> {names(list.filter(running))}</>}
+        </>
+      ),
+      label: t("manager.remove"), danger: true, volumes: t("manager.removeVolumes"), request: { op: "remove", containers: list.map((c) => c.name) },
+    });
+
   const toolbar: ReactNode = active ? (
     <>
       <Button size="compact-xs" variant="light" color="orange" leftSection={<IconEraser size={12} />} onClick={() => setPrune(true)}>
@@ -157,9 +179,7 @@ export function useContainerManager(hostId: string | undefined, management: Cont
           <Menu.Item leftSection={<IconPlayerPlay size={14} />} onClick={() => lifecycle("start", [c], t("manager.startTitle", { name: c.name }))}>{t("manager.start")}</Menu.Item>
         )}
         <Menu.Divider />
-        <Menu.Item color="red" leftSection={<IconTrash size={14} />}
-          onClick={() => ask({ title: t("manager.removeTitle", { name: c.name }), text: t("manager.removeText"), label: t("manager.remove"), danger: true,
-            volumes: t("manager.removeVolumes"), request: { op: "remove", containers: [c.name] } })}>
+        <Menu.Item color="red" leftSection={<IconTrash size={14} />} onClick={() => remove([c])}>
           {t("manager.remove")}
         </Menu.Item>
       </Menu.Dropdown>
@@ -192,9 +212,7 @@ export function useContainerManager(hostId: string | undefined, management: Cont
               {t("manager.down")}
             </Menu.Item>
           ) : (
-            <Menu.Item color="red" leftSection={<IconTrash size={14} />}
-              onClick={() => ask({ title: t("manager.removeTitle", { name: names(stack.items) }), text: t("manager.removeText"), label: t("manager.remove"), danger: true,
-                volumes: t("manager.removeVolumes"), request: { op: "remove", containers: stack.items.map((c) => c.name) } })}>
+            <Menu.Item color="red" leftSection={<IconTrash size={14} />} onClick={() => remove(stack.items)}>
               {t("manager.remove")}
             </Menu.Item>
           )}
@@ -237,7 +255,7 @@ export function useContainerManager(hostId: string | undefined, management: Cont
     </>
   ) : null;
 
-  return { active, hint, toolbar, containerMenu, stackMenu, dialogs };
+  return { active, hint, removeHint, remove, toolbar, containerMenu, stackMenu, dialogs };
 }
 
 /**

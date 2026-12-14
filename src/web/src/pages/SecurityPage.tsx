@@ -10,7 +10,7 @@ import { api, formatDateTime } from "../api";
 import { useCan } from "../App";
 import { useFeatures } from "../features";
 import { confirmAction, EmptyState, notifyError, notifySuccess, PageHeader, StatCard } from "../components/ui";
-import { AckModal, type VulnContainer, type VulnHost } from "../components/VulnActions";
+import { AckModal, isActive, type VulnContainer, type VulnHost } from "../components/VulnActions";
 import { cvssColor, epssColor, pct } from "../severity";
 
 
@@ -36,16 +36,24 @@ interface Vulnerability {
   acknowledged: boolean;
   /** Debian stuft die Luecke fuer jedes betroffene Paket als unwichtig ein (KEV bleibt trotzdem sichtbar) */
   unimportant: boolean;
+  /** steckt nur in Containern, die nicht laufen: gerade nicht angreifbar, zählt nicht */
+  inactive?: boolean;
 }
 
-/** Betroffene Container, fuer die ein neueres Image bereitliegt: Die lassen sich sofort aktualisieren. */
+/** Container, die wirklich betroffen sind: laufende; bei einer Lücke, die nur in gestoppten steckt, eben diese. */
+const countingContainers = (v: Vulnerability): VulnContainer[] => (v.containers ?? []).filter((c) => v.inactive || isActive(c));
+
+/**
+ * Betroffene Container, fuer die ein neueres Image bereitliegt: Die lassen sich sofort aktualisieren. Gestoppte gehen dabei
+ * mit, allein wegen ihnen gibt es aber keinen Knopf.
+ */
 function updatableContainers(v: Vulnerability): VulnContainer[] {
-  return (v.containers ?? []).filter((c) => c.update);
+  return countingContainers(v).some((c) => c.update) ? (v.containers ?? []).filter((c) => c.update) : [];
 }
 
 /** Wer betroffen ist: erst Hosts, dann Container als „Name @ Host" (ohne Dopplungen). */
 function affectedNames(v: Vulnerability): string[] {
-  const names = v.hosts.map((h) => h.hostName).concat((v.containers ?? []).map((c) => `${c.name} @ ${c.hostName}`));
+  const names = v.hosts.map((h) => h.hostName).concat(countingContainers(v).map((c) => `${c.name} @ ${c.hostName}`));
   return names.filter((n, i, a) => a.indexOf(n) === i);
 }
 
@@ -72,6 +80,7 @@ export function SecurityPage() {
   const [query, setQuery] = useUrlText("q");
   const [showAcked, setShowAcked] = useUrlFlag("acked");
   const [showUnimportant, setShowUnimportant] = useUrlFlag("unimportant");
+  const [showInactive, setShowInactive] = useUrlFlag("stopped");
   const [ackFor, setAckFor] = useState<Vulnerability | null>(null);
   const [updating, setUpdating] = useState<string | null>(null);
   const { scoped, fresh } = useSiteScope();
@@ -120,6 +129,7 @@ export function SecurityPage() {
       (v) =>
         (showAcked || !v.acknowledged) &&
         (showUnimportant || !v.unimportant || v.isKev) &&
+        (showInactive || !v.inactive) &&
         (!onlyKev || v.isKev) &&
         (fixFilter === "all" || (fixFilter === "fix" ? v.fixAvailable : !v.fixAvailable)) &&
         (!q
@@ -127,13 +137,16 @@ export function SecurityPage() {
           || v.hosts.some((h) => h.hostName.toLowerCase().includes(q) || (h.fix ?? h.package ?? "").toLowerCase().includes(q))
           || (v.containers ?? []).some((c) => c.name.toLowerCase().includes(q) || c.hostName.toLowerCase().includes(q) || (c.package ?? "").toLowerCase().includes(q))),
     );
-  }, [items, fixFilter, onlyKev, query, showAcked, showUnimportant]);
+  }, [items, fixFilter, onlyKev, query, showAcked, showUnimportant, showInactive]);
 
-  // Kennzahlen ohne akzeptierte Lücken und ohne das, was Debian als unwichtig führt (KEV zählt immer mit)
+  // Kennzahlen ohne akzeptierte Lücken, ohne das, was Debian als unwichtig führt (KEV zählt immer mit), und ohne Lücken, die
+  // nur in gestoppten Containern stecken. Je Schalter die Zahl, die er zusätzlich einblendet.
+  const relevant = (v: Vulnerability) => !v.unimportant || v.isKev;
   const notAcked = (items ?? []).filter((v) => !v.acknowledged);
-  const ackedCount = (items ?? []).length - notAcked.length;
-  const unimportantCount = notAcked.filter((v) => v.unimportant && !v.isKev).length;
-  const all = notAcked.filter((v) => !v.unimportant || v.isKev);
+  const ackedCount = (items ?? []).filter((v) => v.acknowledged && !v.inactive).length;
+  const inactiveCount = notAcked.filter((v) => v.inactive && relevant(v)).length;
+  const unimportantCount = notAcked.filter((v) => !v.inactive && !relevant(v)).length;
+  const all = notAcked.filter((v) => !v.inactive && relevant(v));
   const kev = all.filter((v) => v.isKev).length;
   const high = all.filter((v) => (v.epss ?? 0) >= 0.1).length;
   const noFix = all.filter((v) => !v.fixAvailable).length;
@@ -172,6 +185,12 @@ export function SecurityPage() {
                   onChange={(e) => setShowUnimportant(e.currentTarget.checked)} />
               </Tooltip>
             )}
+            {inactiveCount > 0 && (
+              <Tooltip label={t("security.inactiveHint")} multiline w={320}>
+                <Switch size="xs" label={t("security.showInactive", { count: inactiveCount })} checked={showInactive}
+                  onChange={(e) => setShowInactive(e.currentTarget.checked)} />
+              </Tooltip>
+            )}
           </Group>
           {!items ? (
             <Loader m="md" />
@@ -179,7 +198,7 @@ export function SecurityPage() {
             (items ?? []).length > 0 && all.length > 0 ? (
               <EmptyState icon={<IconSearch size={28} />} title={t("hostsPage.noMatch")} text={t("hostsPage.noMatchText")} />
             ) : (
-              <Text px="md" pb="md" c="dimmed" size="sm">{(items ?? []).length === 0 ? t("security.empty") : t("vulns.allAcked")}</Text>
+              <Text px="md" pb="md" c="dimmed" size="sm">{(items ?? []).length === 0 ? t("security.empty") : inactiveCount > 0 ? t("security.noneActive") : t("vulns.allAcked")}</Text>
             )
           ) : (
             <Table.ScrollContainer minWidth={960}>
@@ -196,7 +215,7 @@ export function SecurityPage() {
                 </Table.Thead>
                 <Table.Tbody>
                   {shown.slice(0, 500).map((v) => (
-                    <Table.Tr key={v.cve} style={v.acknowledged ? { opacity: 0.55 } : undefined}>
+                    <Table.Tr key={v.cve} style={v.acknowledged || v.inactive ? { opacity: 0.55 } : undefined}>
                       <Table.Td>
                         <Anchor component={Link} to={`/cves/${v.cve}`} ff="monospace" size="sm" fw={600}>
                           {v.cve}
@@ -249,10 +268,11 @@ export function SecurityPage() {
                                 </Text>
                               ))}
                               {(v.containers ?? []).map((c, i) => (
-                                <Text key={`c${i}`} size="xs">
+                                <Text key={`c${i}`} size="xs" c={isActive(c) ? undefined : "dimmed"}>
                                   <Anchor component={Link} to={`/hosts/${c.hostId}?tab=containers`} size="xs">{c.name}</Anchor>
                                   {` · ${t("security.inContainer", { host: c.hostName })} · `}
-                                  {c.update ? t("cveLookup.imageUpdate") : `${t("security.noFix")}: ${c.package}`}
+                                  {c.cleanup ? t("containers.cleanupTitle") : c.update ? t("cveLookup.imageUpdate") : `${t("security.noFix")}: ${c.package}`}
+                                  {!isActive(c) && ` · ${t("security.inactive")}`}
                                   {c.acknowledged && ` · ${t("vulns.acknowledged")}`}
                                 </Text>
                               ))}
@@ -264,6 +284,10 @@ export function SecurityPage() {
                         {/* Steckt die Luecke in Images, fuer die es ein neueres gibt, ist das die Behebung - mit Knopf. */}
                         {v.acknowledged ? (
                           <Badge size="sm" color="gray" variant="outline" leftSection={<IconEyeOff size={10} />}>{t("vulns.acknowledged")}</Badge>
+                        ) : v.inactive ? (
+                          <Tooltip label={t("security.inactiveHint")} multiline w={300}>
+                            <Badge size="sm" color="gray" variant="outline">{t("security.inactive")}</Badge>
+                          </Tooltip>
                         ) : v.fixAvailable ? (
                           <Badge size="sm" color="teal">{t("security.fixAvailable")}</Badge>
                         ) : updatableContainers(v).length > 0 ? (

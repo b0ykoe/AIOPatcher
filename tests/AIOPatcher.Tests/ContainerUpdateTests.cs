@@ -58,16 +58,20 @@ public sealed class ContainerUpdateTests
     }
 
     [Theory]
-    [InlineData(null, null, false, null, "notCompose")]
+    [InlineData(null, null, false, null, "agent")]                                 // älterer Agent meldet nicht, ob es geht
+    [InlineData(null, null, false, null, null, false, RecreateState.Ok)]
+    [InlineData(null, null, false, null, "self", false, RecreateState.Self)]
+    [InlineData(null, null, false, null, "managed:Kubernetes", false, "managed:Kubernetes")]
     [InlineData("app", "web", true, "/srv/app/compose.yml", null)]
     [InlineData("app", "web", false, "/data/compose/3/docker-compose.yml", "portainer")]
     [InlineData("app", "web", false, "/srv/gone.yml", "noFile")]
     [InlineData("app", "web", true, "/srv/app/compose.yml", "noService", true)]
-    public void Server_UpdateBlocker(string? project, string? service, bool found, string? files, string? expected, bool serviceMissing = false)
+    public void Server_UpdateBlocker(string? project, string? service, bool found, string? files, string? expected, bool serviceMissing = false, string? recreate = null)
     {
         var container = new ContainerInfo
         {
             Name = "x", Image = "nginx", ComposeProject = project, ComposeService = service, ComposeFilesFound = found, ComposeFiles = files, ComposeServiceMissing = serviceMissing,
+            Recreate = recreate,
         };
         Assert.Equal(expected, container.UpdateBlocker);
     }
@@ -207,7 +211,8 @@ public sealed class ContainerUpdateTests
         var recipe = new AIOPatcher.Server.Endpoints.HostEndpoints.ContainerRecipeDto("mailcow", "update.sh", "mailcow", null, null, true);
         AIOPatcher.Server.Endpoints.HostEndpoints.ContainerDto C(string name, string? compose, bool update, string? blocker = null,
             AIOPatcher.Server.Endpoints.HostEndpoints.ContainerRecipeDto? r = null) =>
-            new(name, "img", "running", update, null, null, false, Compose: compose, UpdateBlocker: blocker, Recipe: r);
+            new(name, "img", "running", update && blocker is null && r is null, null, null, false, Compose: compose, UpdateBlocker: blocker, Recipe: r, NewImage: update,
+                Cleanup: blocker is "noFile" ? blocker : null);
         var containers = new[]
         {
             C("jellyfin", "jellyfin/jellyfin", true),
@@ -215,11 +220,13 @@ public sealed class ContainerUpdateTests
             C("db", "cloud/db", false),
             C("minecraft", "mc/server", true, "noFile"),
             C("postfix", "mailcow/postfix", true, r: recipe),
+            C("player", "media/player", true, "portainer"),
+            C("uptime", null, true),
         };
 
         var (all, skipped) = AIOPatcher.Server.Endpoints.HostEndpoints.UpdateAllSelection(containers, null);
-        Assert.Equal(["jellyfin", "kuma"], all);
-        Assert.Equal([("minecraft", "noFile"), ("postfix", "recipe")], skipped.Select(s => (s.Name, s.Reason)));
+        Assert.Equal(["jellyfin", "kuma", "uptime"], all);
+        Assert.Equal([("postfix", "recipe"), ("player", "portainer")], skipped.Select(s => (s.Name, s.Reason)));
 
         var (stack, _) = AIOPatcher.Server.Endpoints.HostEndpoints.UpdateAllSelection(containers, "kuma");
         Assert.Equal(["kuma"], stack);

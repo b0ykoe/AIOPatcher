@@ -10,6 +10,7 @@ import { useSiteScope } from "../siteScope";
 import { useUrlValue } from "../urlState";
 import { CardTitle, confirmAction, EmptyState, errorText, JobStatusBadge, notifyError, notifySuccess, StatCard } from "../components/ui";
 import { ContainerTable, containerStacks } from "../components/ContainerTable";
+import { countUpdates } from "../containers";
 
 const stateColor = { outdated: "blue", current: "teal", unknown: "gray" } as const;
 
@@ -51,7 +52,7 @@ export function StacksPage() {
     const agentStacks = (data?.hosts ?? []).flatMap((h) => containerStacks(h.containers));
     return {
       stacks: stacks.length + agentStacks.length,
-      outdated: stacks.filter((s) => s.updateState === "outdated").length + agentStacks.filter((s) => s.items.some((c) => c.updateAvailable)).length,
+      outdated: stacks.filter((s) => s.updateState === "outdated").length + agentStacks.filter((s) => countUpdates(s.items) > 0).length,
       containers: stacks.reduce((n, s) => n + s.containers.length, 0) + agentStacks.reduce((n, s) => n + s.items.length, 0),
       failed: (data?.servers ?? []).reduce((n, s) => n + s.stacks.filter((x) => x.lastJob?.status === "Failed").length, 0),
     };
@@ -120,7 +121,7 @@ export function StacksPage() {
       </Group>
 
       {/* Docker-Hosts mit Agent: dieselben Stack-Karten wie im Containers-Reiter, je Host mit Überschrift und Link */}
-      {hosts.filter((h) => filter === "all" || h.containers.some((c) => c.updateAvailable)).map((h) => (
+      {hosts.filter((h) => filter === "all" || countUpdates(h.containers) > 0).map((h) => (
         <ContainerTable key={h.id} containers={h.containers} hostId={h.id} host={{ name: h.name, siteName: h.siteName }} management={h.containerManagement}
           onlyOutdated={filter === "outdated"} onRechecked={load} />
       ))}

@@ -33,8 +33,21 @@ public sealed partial class CveLookupService(
 
     /// <summary>Ein Container, dessen Image diese Luecke hat (der Host selbst kann sauber sein).</summary>
     /// <param name="Package">Betroffenes Paket im Image, mit Version.</param>
-    /// <param name="Update">In der Registry liegt ein neueres Image: Aktualisieren hilft sofort.</param>
-    public sealed record AffectedContainer(Guid HostId, string HostName, string Name, string Image, string? Package, bool Update, bool Acknowledged = false);
+    /// <param name="Update">In der Registry liegt ein neueres Image, das sich hier einspielen lässt: Aktualisieren hilft sofort.</param>
+    /// <param name="Running">Läuft er? Nur dann ist die Lücke gerade angreifbar; gestoppte zählen nicht als Befund, stehen aber daneben.</param>
+    /// <param name="Cleanup">Überbleibsel ("noFile", "noService", "backup", siehe <see cref="ContainerRules.Cleanup"/>): Entfernen statt aktualisieren.</param>
+    /// <param name="Blocker">Es gibt ein neues Image, es lässt sich aber nicht von hier einspielen (z. B. "portainer", "recipe"); sonst null.</param>
+    /// <param name="StoppedAt">Seit wann er steht; null, wenn er läuft oder nie gelaufen ist.</param>
+    public sealed record AffectedContainer(Guid HostId, string HostName, string Name, string Image, string? Package, bool Update, bool Acknowledged = false,
+        bool Running = true, string? Cleanup = null, string? Blocker = null, DateTime? StoppedAt = null)
+    {
+        public static AffectedContainer Of(ContainerInfo c, string hostName, string? package, string? remoteDigest)
+        {
+            var (running, cleanup) = (ContainerRules.IsRunning(c), ContainerRules.Cleanup(c));
+            return new AffectedContainer(c.HostId, hostName, c.Name, c.Image, package, ContainerRules.IsUpdate(c, remoteDigest), false, running, cleanup,
+                cleanup is null && ContainerRules.HasNewImage(c, remoteDigest) ? ContainerRules.Blocker(c) : null, running ? null : c.FinishedAt);
+        }
+    }
 
     public sealed record CveDetails(
         string Id,
@@ -260,34 +273,33 @@ public sealed partial class CveLookupService(
     /// <summary>
     /// Eigene Container, deren Image diese CVE hat. Wichtig neben den Hosts: Ein Image bringt seine eigenen Pakete
     /// mit, der Host darunter kann längst gepatcht sein – „keiner deiner Hosts betroffen“ hieße sonst Entwarnung,
-    /// während die Lücke im laufenden Container steckt.
+    /// während die Lücke im laufenden Container steckt. Laufende zuerst; gestoppte sind gekennzeichnet.
     /// </summary>
     public static async Task<List<AffectedContainer>> AffectedContainersAsync(string id, AppDbContext db, CancellationToken ct)
     {
         var rows = await db.ImageVulnerabilities
             .Where(v => v.CveId == id)
             .Join(db.Containers.Where(c => !c.Host!.IsRevoked), v => v.ImageId, c => c.ImageId,
-                (v, c) => new { c.HostId, HostName = c.Host!.Name, c.Name, c.Image, c.Reference, c.LocalDigest, v.Package, v.InstalledVersion })
+                (v, c) => new { Container = c, HostName = c.Host!.Name, v.Package, v.InstalledVersion })
+            .AsNoTracking()
             .ToListAsync(ct);
         if (rows.Count == 0)
         {
             return [];
         }
 
-        var references = rows.Select(r => r.Reference).OfType<string>().Distinct().ToList();
-        var remote = await db.ImageChecks.Where(i => references.Contains(i.Reference) && i.RemoteDigest != null)
-            .ToDictionaryAsync(i => i.Reference, i => i.RemoteDigest!, ct);
+        var remote = await ContainerRules.RemoteDigestsAsync(db, rows.Select(r => r.Container), ct);
         var now = DateTime.UtcNow;
         var acks = await db.VulnerabilityAcks.AsNoTracking().Where(a => a.CveId == id).ToListAsync(ct);
 
         return rows
-            .Select(r => new AffectedContainer(r.HostId, r.HostName, r.Name, r.Image, $"{r.Package} {r.InstalledVersion}".Trim(),
-                r.Reference is { } reference && remote.TryGetValue(reference, out var digest) && r.LocalDigest is { } local && !local.Split(' ').Contains(digest))
+            .Select(r => AffectedContainer.Of(r.Container, r.HostName, $"{r.Package} {r.InstalledVersion}".Trim(), remote.Remote(r.Container)) with
             {
-                Acknowledged = acks.Any(a => a.Covers(r.HostId, now)),
+                Acknowledged = acks.Any(a => a.Covers(r.Container.HostId, now)),
             })
             .DistinctBy(c => (c.HostId, c.Name, c.Package))
-            .OrderByDescending(c => c.Update)
+            .OrderByDescending(c => c.Running)
+            .ThenByDescending(c => c.Update)
             .ThenBy(c => c.HostName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();

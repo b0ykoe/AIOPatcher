@@ -100,7 +100,10 @@ public static class HostEndpoints
     public sealed record UpdateDto(string Name, string? CurrentVersion, string? AvailableVersion, bool IsSecurity, string? Classification, DateTime FirstSeenAt, bool IsHeld,
         string? Cves, bool IsKev, double? MaxEpss, double? MaxCvss, int FailedAttempts = 0, string? LastFailureCode = null, DateTime? LastFailureAt = null);
 
-    /// <param name="UpdateBlocker">Warum "Aktualisieren" nicht geht: "notCompose", "portainer", "noFile", "noService" (übrig geblieben), "agent" (Agent zu alt); null = geht.</param>
+    /// <param name="UpdateAvailable">Zählt als Update: neues Image, das der Agent hier einspielen kann (<see cref="ContainerRules"/>). Apps mit Update-Skript: siehe <paramref name="Recipe"/>.</param>
+    /// <param name="NewImage">In der Registry liegt ein neues Image, auch wenn es sich hier nicht einspielen lässt (dann sagt <paramref name="UpdateBlocker"/>, warum).</param>
+    /// <param name="Cleanup">Fall zum Aufräumen: "noFile" (Compose-Datei fehlt), "noService" (übrig geblieben) oder "backup" (alter Stand eines abgebrochenen Updates).</param>
+    /// <param name="UpdateBlocker">Warum "Aktualisieren" nicht geht: "portainer", "noFile", "noService", "agent" (Agent zu alt) oder ein Grund aus <see cref="RecreateState"/>; null = geht.</param>
     /// <param name="Recipe">Update-Rezept des Compose-Projekts (z. B. mailcow update.sh): ersetzt "Aktualisieren" durch das Skript der App.</param>
     /// <param name="LocalImage">Image aus keiner Registry (selbst gebaut); ohne <paramref name="BaseImage"/> nicht prüfbar.</param>
     /// <param name="BaseImage">Selbst gebaut per Compose: Basis-Image; UpdateAvailable bezieht sich dann darauf (Update = neu bauen).</param>
@@ -108,7 +111,7 @@ public static class HostEndpoints
     public sealed record ContainerDto(string Name, string Image, string? State, bool UpdateAvailable, DateTime? CheckedAt, string? CheckError, bool Pinned, DateTime? SeenAt = null,
         string? Compose = null, string? UpdateBlocker = null, int? ExitCode = null, DateTime? StartedAt = null, DateTime? FinishedAt = null, string? Health = null,
         string? RestartPolicy = null, bool LocalImage = false, string? BaseImage = null, ContainerVulnsDto? Vulns = null, ContainerRecipeDto? Recipe = null,
-        string? ComposeFiles = null);
+        string? ComposeFiles = null, bool NewImage = false, string? Cleanup = null);
 
     /// <param name="Allowed">Lokale Policy des Hosts erlaubt es (allowUpdateRecipes).</param>
     /// <param name="Note">Hinweis für den Bestätigungsdialog in der Sprache der Anfrage.</param>
@@ -286,7 +289,7 @@ public static class HostEndpoints
         op.MapDelete("/enrollment-tokens/{id:guid}", DeleteEnrollmentToken);
     }
 
-    private static IQueryable<HostSummaryDto> ProjectSummaries(IQueryable<ManagedHost> hosts, IQueryable<ImageCheck> images, DateTime onlineSince) =>
+    private static IQueryable<HostSummaryDto> ProjectSummaries(IQueryable<ManagedHost> hosts, DateTime onlineSince) =>
         hosts.Select(h => new HostSummaryDto(
             h.Id,
             h.SiteId,
@@ -311,12 +314,12 @@ public static class HostEndpoints
             null,
             h.Tags,
             h.PendingUpdates.Count(u => u.IsKev),
-            h.Containers.Count(c => c.LocalDigest != null && images.Any(i => i.Reference == c.Reference && i.RemoteDigest != null && !c.LocalDigest.Contains(i.RemoteDigest))),
+            0, // Container-Updates: ContainerRules, siehe EnrichAsync
             h.IntegrationId != null && h.ExternalId != null));
 
     /// <summary>
     /// Nach dem Laden ergänzen, was sich nicht in SQL rechnen lässt: Patch-Plan des Hosts (ausgewählt, per Regel oder
-    /// "alle übrigen") samt nächstem Fenster, und die letzte Auslastung.
+    /// "alle übrigen") samt nächstem Fenster, Container-Updates und die letzte Auslastung.
     /// </summary>
     public static async Task<List<HostSummaryDto>> EnrichAsync(AppDbContext db, IReadOnlyList<HostSummaryDto> summaries, ServerClock clock, CancellationToken ct)
     {
@@ -335,6 +338,7 @@ public static class HostEndpoints
         var excluded = (await db.Hosts.AsNoTracking().Where(h => ids.Contains(h.Id) && h.PlanExcluded).Select(h => h.Id).ToListAsync(ct)).ToHashSet();
         var policies = await db.Hosts.AsNoTracking().Where(h => ids.Contains(h.Id) && h.ReportedPolicy != null)
             .Select(h => new { h.Id, h.ReportedPolicy }).ToDictionaryAsync(h => h.Id, h => PolicyReport.Parse(h.ReportedPolicy), ct);
+        var containerUpdates = await ContainerRules.CountUpdatesAsync(db, ids, ct);
         var latestAgent = AgentDownloads.AgentVersion;
         var blockedAgents = await db.Hosts.AsNoTracking().Where(h => ids.Contains(h.Id) && h.AgentUpdateBlockedVersion == latestAgent)
             .Select(h => h.Id).ToListAsync(ct);
@@ -344,7 +348,7 @@ public static class HostEndpoints
         return summaries.Select(s =>
         {
             // Weg des Agents: direkt (intern) oder über den Reverse Proxy
-            s = s with { Channel = channels.GetValueOrDefault(s.Id), Mapping = mappings.GetValueOrDefault(s.Id), Policy = policies.GetValueOrDefault(s.Id), PlanExcluded = excluded.Contains(s.Id) };
+            s = s with { Channel = channels.GetValueOrDefault(s.Id), Mapping = mappings.GetValueOrDefault(s.Id), Policy = policies.GetValueOrDefault(s.Id), PlanExcluded = excluded.Contains(s.Id), ContainerUpdates = containerUpdates.GetValueOrDefault(s.Id) };
 
             // Sicherheitsunterstützung des Releases: aus den gemeldeten Systemdaten, ohne Abfrage und ohne Schalter.
             s = s with { Support = DistroSupport.Status(s.OsName, s.OsVersion, null, today) };
@@ -382,7 +386,7 @@ public static class HostEndpoints
     /// <summary>Mit siteId nur Hosts, Jobs und Patch-Pausen dieser Site (globale Pausen gelten mit); die Zahl der Sites bleibt gesamt.</summary>
     private static async Task<IResult> GetOverview(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, CancellationToken ct)
     {
-        var hosts = await EnrichAsync(db, await ProjectSummaries(db.Hosts.Where(h => !h.IsRevoked && (siteId == null || h.SiteId == siteId)), db.ImageChecks,
+        var hosts = await EnrichAsync(db, await ProjectSummaries(db.Hosts.Where(h => !h.IsRevoked && (siteId == null || h.SiteId == siteId)),
             DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, ct);
         return Results.Ok(new OverviewDto(
             Sites: await db.Sites.CountAsync(ct),
@@ -443,7 +447,7 @@ public static class HostEndpoints
             query = query.Where(h => h.SiteId == siteId);
         }
 
-        var hosts = await EnrichAsync(db, await ProjectSummaries(query, db.ImageChecks, DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, ct);
+        var hosts = await EnrichAsync(db, await ProjectSummaries(query, DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, ct);
         return Results.Ok(hosts.OrderBy(h => h.SiteName).ThenBy(h => h.Name, StringComparer.OrdinalIgnoreCase));
     }
 
@@ -486,7 +490,7 @@ public static class HostEndpoints
             query = query.Where(h => h.SiteId == siteId);
         }
 
-        var hosts = (await EnrichAsync(db, await ProjectSummaries(query, db.ImageChecks, DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, ct))
+        var hosts = (await EnrichAsync(db, await ProjectSummaries(query, DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, ct))
             .OrderBy(h => h.SiteName).ThenBy(h => h.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -557,7 +561,7 @@ public static class HostEndpoints
     private static async Task<IResult> GetHost(Guid id, AppDbContext db, AIOPatcherOptions options, ServerClock clock, FeatureFlags features, AgentDownloads downloads,
         ScanSchedule schedule, CancellationToken ct)
     {
-        var summary = await ProjectSummaries(db.Hosts.Where(h => h.Id == id), db.ImageChecks, DateTime.UtcNow - options.OfflineAfter).SingleOrDefaultAsync(ct);
+        var summary = await ProjectSummaries(db.Hosts.Where(h => h.Id == id), DateTime.UtcNow - options.OfflineAfter).SingleOrDefaultAsync(ct);
         if (summary is null)
         {
             return Results.NotFound();
@@ -908,16 +912,7 @@ public static class HostEndpoints
 
         if (container.UpdateBlocker is { } blocker)
         {
-            return Results.Problem(blocker switch
-            {
-                "portainer" => L.T("Der Container gehört zu einem Portainer-Stack. Bitte in Portainer „Pull and redeploy“ verwenden.",
-                    "The container belongs to a Portainer stack. Please use \"Pull and redeploy\" in Portainer."),
-                "noFile" => L.T("Die Compose-Datei des Containers liegt nicht (mehr) auf dem Host.", "The container's compose file is no longer on the host."),
-                "noService" => L.T($"Der Dienst {container.ComposeService} steht nicht mehr in der Compose-Datei ({container.ComposeFiles}). Der Container ist übrig geblieben; wird er nicht mehr gebraucht, kann er gelöscht werden.",
-                    $"The service {container.ComposeService} is no longer in the compose file ({container.ComposeFiles}). The container is a leftover; remove it if it is no longer needed."),
-                _ => L.T("Der Container wurde nicht per Docker Compose gestartet; bitte mit dem Werkzeug aktualisieren, das ihn angelegt hat.",
-                    "The container was not started with Docker Compose; please update it with the tool that created it."),
-            }, statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(ContainerRules.Explain(container, blocker), statusCode: StatusCodes.Status409Conflict);
         }
 
         if (await db.Jobs.AnyAsync(j => j.HostId == id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct))
@@ -943,7 +938,7 @@ public static class HostEndpoints
         return Results.Ok(new { job.Id });
     }
 
-    /// <param name="Project">Nur dieses Compose-Projekt ("Stack aktualisieren"); null = alle Container des Hosts.</param>
+    /// <param name="Project">Nur dieses Compose-Projekt ("Stack aktualisieren"); null = alle Container des Hosts, auch die ohne Compose.</param>
     public sealed record ContainerUpdateAllRequest(string? Project = null);
 
     /// <param name="Skipped">Container mit neuem Image, die nicht dabei sind, mit Grund (Blocker-Schlüssel wie in <see cref="ContainerDto"/> oder "recipe").</param>
@@ -952,26 +947,23 @@ public static class HostEndpoints
     public sealed record ContainerSkipDto(string Name, string Reason);
 
     /// <summary>
-    /// Welche Container "Alle aktualisieren" bzw. "Stack aktualisieren" mitnimmt: neues Image, per Compose aktualisierbar, kein
-    /// Update-Rezept (das läuft für sich). Gestoppte sind dabei; der Agent legt sie neu an, startet sie aber nicht.
+    /// Welche Container "Alle aktualisieren" bzw. "Stack aktualisieren" mitnimmt: alles, was als Update zählt (<see cref="ContainerRules"/>).
+    /// Apps mit Update-Skript laufen für sich, Fälle zum Aufräumen sind keine Updates. Gestoppte sind dabei; der Agent legt sie neu
+    /// an, startet sie aber nicht.
     /// </summary>
     public static (List<string> Update, List<ContainerSkipDto> Skipped) UpdateAllSelection(IEnumerable<ContainerDto> containers, string? project)
     {
         var update = new List<string>();
         var skipped = new List<ContainerSkipDto>();
-        foreach (var c in containers.Where(c => c.UpdateAvailable && (project is null || c.Compose?.Split('/')[0] == project)))
+        foreach (var c in containers.Where(c => project is null || c.Compose?.Split('/')[0] == project))
         {
-            if (c.UpdateBlocker is { } blocker)
-            {
-                skipped.Add(new ContainerSkipDto(c.Name, blocker));
-            }
-            else if (c.Recipe is not null)
-            {
-                skipped.Add(new ContainerSkipDto(c.Name, "recipe"));
-            }
-            else
+            if (c.UpdateAvailable)
             {
                 update.Add(c.Name);
+            }
+            else if (c.NewImage && c.Cleanup is null)
+            {
+                skipped.Add(new ContainerSkipDto(c.Name, c.UpdateBlocker ?? "recipe"));
             }
         }
 
@@ -1288,10 +1280,10 @@ public static class HostEndpoints
         return containers.Select(c =>
         {
             var check = c.Reference is null ? null : checks.GetValueOrDefault(c.Reference);
-            var update = check?.RemoteDigest is { } remote && c.LocalDigest is not null && !c.HasDigest(remote);
-            return new ContainerDto(c.Name, c.Image, c.State, update, check?.CheckedAt, check?.Error, c.Reference is null && !c.LocalImage, c.SeenAt,
+            return new ContainerDto(c.Name, c.Image, c.State, agentCan && ContainerRules.IsUpdate(c, check?.RemoteDigest), check?.CheckedAt, check?.Error, c.Reference is null && !c.LocalImage, c.SeenAt,
                 c.ComposeProject is null ? null : $"{c.ComposeProject}/{c.ComposeService}", agentCan ? c.UpdateBlocker : "agent",
-                c.ExitCode, c.StartedAt, c.FinishedAt, c.Health, c.RestartPolicy, c.LocalImage, c.BaseImage, Vulns(c), Recipe(c), c.ComposeFiles);
+                c.ExitCode, c.StartedAt, c.FinishedAt, c.Health, c.RestartPolicy, c.LocalImage, c.BaseImage, Vulns(c), Recipe(c), c.ComposeFiles,
+                ContainerRules.HasNewImage(c, check?.RemoteDigest), ContainerRules.Cleanup(c));
         }).ToList();
     }
 

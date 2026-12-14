@@ -348,7 +348,7 @@ export function OverviewPage() {
       {!simple && o && (
         <SimpleGrid cols={{ base: 2, md: 3, xl: 6 }} spacing="md">
           <StatCard label={t("overview.online")} value={`${o.online} / ${o.hosts}`} icon={<IconHeartbeat size={20} />} color="teal" hint={o.offline > 0 ? t("overview.offlineCount", { count: o.offline }) : undefined} />
-          <StatCard label={t("overview.pendingUpdates")} value={o.pendingUpdates} icon={<IconPackage size={20} />} color="cyan" />
+          <StatCard label={t("overview.pendingUpdates")} value={o.pendingUpdates} icon={<IconPackage size={20} />} color="cyan" hint={o.containerUpdates > 0 ? t("overview.plusContainers", { count: o.containerUpdates }) : undefined} />
           <StatCard label={t("overview.securityUpdates")} value={o.securityUpdates} icon={<IconShieldExclamation size={20} />} color="pink" hint={o.hostsWithSecurityUpdates > 0 ? t("overview.onHosts", { count: o.hostsWithSecurityUpdates }) : undefined} />
           <StatCard label={t("overview.kev")} value={o.kevUpdates} icon={<IconBug size={20} />} color="red" hint={o.kevHosts > 0 ? t("overview.onHosts", { count: o.kevHosts }) : undefined} />
           <StatCard label={t("overview.rebootRequired")} value={o.rebootRequired} icon={<IconRefresh size={20} />} color="yellow" />
@@ -407,7 +407,10 @@ function HostTile({ host: h }: { host: HostSummary }) {
       <Group gap="xs" mt="xs" wrap="wrap">
         {h.pendingUpdates > 0
           ? <Badge size="xs" color={h.kevUpdates > 0 ? "red" : h.securityUpdates > 0 ? "pink" : "gray"}>{h.pendingUpdates} Updates{h.securityUpdates > 0 ? ` · ${h.securityUpdates} Sec` : ""}</Badge>
-          : <Badge size="xs" color="teal">{t("overview.upToDate")}</Badge>}
+          : h.containerUpdates === 0 && <Badge size="xs" color="teal">{t("overview.upToDate")}</Badge>}
+        {h.containerUpdates > 0 && (
+          <Badge size="xs" color="blue" component={Link} to={`/hosts/${h.id}?tab=containers`} style={{ cursor: "pointer" }}>{t("security.containerBadge", { count: h.containerUpdates })}</Badge>
+        )}
         {h.rebootRequired && <Badge size="xs" color="yellow">{t("overview.rebootRequired")}</Badge>}
       </Group>
       <Tooltip label={u ? t("metrics.measured", { when: formatRelative(u.at) }) : t("overview.noUsage")}>

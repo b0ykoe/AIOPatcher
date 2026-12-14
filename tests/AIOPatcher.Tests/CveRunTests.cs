@@ -137,7 +137,7 @@ public sealed class CveRunTests : IDisposable
         _db.Containers.Add(new ContainerInfo
         {
             Host = host, Name = "npm", Image = "jc21/nginx-proxy-manager:latest", Reference = "docker.io/jc21/nginx-proxy-manager:latest",
-            ImageId = "sha256:npm", LocalDigest = "sha256:old", State = "running",
+            ImageId = "sha256:npm", LocalDigest = "sha256:old", State = "running", Recreate = RecreateState.Ok,
         });
         _db.ImageChecks.Add(new ImageCheck { Reference = "docker.io/jc21/nginx-proxy-manager:latest", RemoteDigest = "sha256:new", CheckedAt = DateTime.UtcNow });
         _db.ImageVulnerabilities.Add(new ImageVulnerability
@@ -152,6 +152,7 @@ public sealed class CveRunTests : IDisposable
         var npm = Assert.Single(containers);
         Assert.Equal(("npm", "docker1", "nodejs 26.13.1-1nodesource1"), (npm.Name, npm.HostName, npm.Package));
         Assert.True(npm.Update);
+        Assert.True(npm.Running);
 
         // Sicherheitsseite: die CVE taucht ueberhaupt auf, obwohl kein Host-Paket betroffen ist
         var list = await VulnerabilityEndpoints.ListAsync(null, _db, new CveService(null!, new StubFactory(new StubHandler(Respond)), new AIOPatcherOptions(),

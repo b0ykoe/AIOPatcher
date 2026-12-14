@@ -291,6 +291,18 @@ tested against real systems, but against mocked APIs and unit tests):
   *Scan intervals* below); *Check again* in
   the Containers tab queries both right away. A container is up to date when one of the local digests of its image
   (also pulled via other tags) matches the digest of the tag in the registry.
+  - **What counts as an update:** a new image the agent can really install here, i.e. for services of a Compose stack
+    whose file is on the host and for single containers (`docker run`), running or stopped. An app with its own
+    [update script](#container-update-recipes-mailcow--co) counts once, and only if there is a new version. The overview,
+    the hosts list, the Containers tab, *Update all*, notifications and plans all use this one rule.
+  - **Single containers** are recreated with the same settings (ports, volumes, networks, variables, limits …) on the new
+    image. The old container is kept until the new one runs; if it does not come up, the old one is put back. Files
+    changed inside the container outside of volumes are lost, as with any recreation. Left alone, with the reason next to
+    them: containers started with `--rm`, pinned to a digest, whose network other containers use, AIOPatcher
+    itself, and those managed by another tool (Portainer, Kubernetes, Swarm …).
+  - **Clean up:** containers whose Compose file is gone or whose service is no longer in it are listed separately at the end
+    of the tab. They are not updates. With [container management](docs/CONTAINER-MANAGEMENT.md) allowed on the host, they
+    can be deleted there; volumes only if you tick the box.
   - **Status:** running, stopped (with exit code), restarting or unhealthy, also for stopped containers. A notification
     (*Container stopped or unhealthy*) is sent when a running container stops or its health check turns unhealthy;
     a clean exit (code 0) without a restart policy (one-off jobs) is not reported.
@@ -298,7 +310,8 @@ tested against real systems, but against mocked APIs and unit tests):
     `/etc/os-release` and the dpkg/apk database into a temporary folder; nothing runs inside the container). The server
     matches it with OSV like the packages of a host and shows relevant vulnerabilities (KEV or EPSS of 5 % or more) per
     container. Supported: Debian, Ubuntu and Alpine based images; language packages (npm, pip, Go, Java) are not covered.
-    New KEV findings are reported like on hosts.
+    New KEV findings are reported like on hosts. A vulnerability that is only in stopped containers cannot be attacked right
+    now: it does not count under *Security*, sends no notification and is shown separately.
   - **Self-built images** (Compose with `build:`): the agent reads `docker compose config` and the `FROM` lines of the
     Dockerfile; the server checks the base image of the last stage against the registry (*New base image*), and *Rebuild*
     runs `docker compose build --pull` and recreates the service. Images without a registry and without Compose build
@@ -487,8 +500,8 @@ and [reactive plans](#reactive-plans) come on top of it.
 
 ### Plans for Docker containers
 
-Choose *Docker containers* under *What to update*. The plan then pulls the new image for every matching Compose container
-and recreates it, with the same groups, approval, snapshot and backup check as any other plan.
+Choose *Docker containers* under *What to update*. The plan then pulls the new image for every matching container, from a
+Compose stack or started on its own, and recreates it, with the same groups, approval, snapshot and backup check as any other plan.
 
 - **Which containers:** by default all with a new image. *Only these* and *Never these* narrow it down by container name,
   image or stack, with `*` as wildcard (`immich`, `*postgres*`). The *Containers weekly* template leaves databases out,
@@ -497,7 +510,8 @@ and recreates it, with the same groups, approval, snapshot and backup check as a
   [update recipe](#container-update-recipes-mailcow--co) of apps such as mailcow, but only if there is a new version. Off by
   default, because the whole app restarts. The patterns above apply to such an app as a whole (`mailcow` or the stack name),
   so leaving out `*mariadb*` does not hold back mailcow. At most one app per host and run.
-- **Not included:** containers without Compose and Portainer stacks.
+- **Not included:** Portainer stacks, leftovers of old stacks and single containers that cannot be recreated safely (the run
+  names them with the reason).
 - A host can be in one scheduled container plan in addition to its patch plan.
 - Needs the *Program and container updates* switch (off by default) and `allowAppUpdates` in the host's `policy.json`.
 
@@ -660,7 +674,7 @@ Every function is a **module** with fixed actions. The agent rejects any other t
 | `system` | `describe`: OS, IPs, reboot required, modules, result of the last self-update |
 | `updates` | `scan`, `install`, `reboot` (apt or Windows Update), `change` (own automatic updates on/off), `changelog` (release notes of pending apt updates, read-only), `cleanup` (apt: remove what the old release left behind and the old kernels; needs `allowSystemChanges`) |
 | `software` | `inventory`, `appupdate` (winget) |
-| `docker` | `inventory` (all containers with status), `packages` (package list of an image for the CVE check), `appupdate` (move a Compose container to a new image or rebuild it), `recipe` (run an app's own update script, see [update recipes](#container-update-recipes-mailcow--co)) |
+| `docker` | `inventory` (all containers with status), `packages` (package list of an image for the CVE check), `appupdate` (move a container to a new image or rebuild it), `recipe` (run an app's own update script, see [update recipes](#container-update-recipes-mailcow--co)) |
 | `services` | `list`: running autostart services and containers (before/after reboot comparison) |
 | `metrics` | `sample`: CPU, RAM, disks, container utilization |
 | `firewall`, `remoteaccess` | `status`, `change` |
@@ -817,7 +831,7 @@ list (`cmk-agent-ctl` only reads it from the command line or interactively).
 Normally *Update* on a container pulls the new image and recreates only that service (`docker compose pull` and
 `up -d`). Some apps must not be updated that way: they ship their own update script that also updates code,
 configuration and all containers together. For those, AIOPatcher has **update recipes**. When the agent recognizes
-such an app, the recipe takes precedence: the containers tab shows a notice *mailcow: dockerized detected* with the
+such an app, the recipe takes precedence: the stack in the Containers tab shows its version and the
 button **Update via mailcow update.sh**, and pulling single containers of that project is refused.
 
 Recipes shipped so far:

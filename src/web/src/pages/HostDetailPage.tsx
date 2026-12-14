@@ -358,7 +358,9 @@ export function HostDetailPage() {
             <Tabs.Tab value="containers" leftSection={<IconBrandDocker size={16} />}>
               <Group gap={6} wrap="nowrap">
                 {t("security.containers")}
-                <Badge size="sm" color={h.containerUpdates > 0 ? "blue" : "gray"}>{host.containers.length}</Badge>
+                {h.containerUpdates > 0 && (
+                  <Tooltip label={t("security.containerBadge", { count: h.containerUpdates })}><Badge size="sm" color="blue">{h.containerUpdates}</Badge></Tooltip>
+                )}
               </Group>
             </Tabs.Tab>
           )}

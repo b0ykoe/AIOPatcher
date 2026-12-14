@@ -199,8 +199,10 @@ public sealed class ContainerUpdateService(
         {
             var outdated = await db.Containers
                 .Include(c => c.Host)
-                .Where(c => c.Reference == check.Reference && c.LocalDigest != null && !c.LocalDigest.Contains(check.RemoteDigest!))
+                .Where(c => c.Reference == check.Reference && c.LocalDigest != null)
                 .ToListAsync(ct);
+            // Nur was sich auch aktualisieren lässt: keine Reste alter Stacks, Apps mit Update-Skript melden ihre Version selbst
+            outdated = outdated.Where(c => ContainerRules.IsUpdate(c, check.RemoteDigest)).ToList();
             if (outdated.Count == 0)
             {
                 continue;
@@ -326,6 +328,7 @@ public sealed class ContainerUpdateService(
                 BaseImage = baseImage is null ? null : Cut(baseImage, 300),
                 UpdateRecipe = report.Recipe?.Id is { } recipe ? Cut(recipe, 40) : null,
                 UpdateRecipeAllowed = report.Recipe?.Allowed == true,
+                Recreate = report.Recreate is null ? null : Cut(report.Recreate, 60),
                 UpdateRecipeVersion = report.Recipe?.Version?.Installed is { } installed ? Cut(installed, 60) : null,
                 UpdateRecipeAvailable = report.Recipe?.Version?.Available is { } available ? Cut(available, 60) : null,
                 UpdateRecipeError = report.Recipe?.Version?.Error is { } error ? Cut(error, 300) : null,

@@ -817,7 +817,10 @@ public sealed class CveService(
         return map;
     }
 
-    /// <summary>Neue KEV-Treffer in einem Image melden (einmal je CVE und Image), mit den Containern, die es nutzen.</summary>
+    /// <summary>
+    /// Neue KEV-Treffer in einem Image melden (einmal je CVE und Image), mit den laufenden Containern, die es nutzen. Läuft
+    /// keiner, bleibt der Treffer offen: Gemeldet wird er, sobald einer wieder läuft.
+    /// </summary>
     private async Task NotifyImageKevAsync(AppDbContext db, List<ImagePackageSet> sets, CancellationToken ct)
     {
         var imageIds = sets.Select(s => s.ImageId).ToList();
@@ -832,7 +835,12 @@ public sealed class CveService(
             var fresh = current.Where(h => !notified.Contains(h.CveId)).ToList();
             if (fresh.Count > 0)
             {
-                var containers = await db.Containers.Include(c => c.Host).Where(c => c.ImageId == set.ImageId).ToListAsync(ct);
+                var containers = (await db.Containers.Include(c => c.Host).Where(c => c.ImageId == set.ImageId).ToListAsync(ct)).Where(ContainerRules.IsRunning).ToList();
+                if (containers.Count == 0)
+                {
+                    current = current.Except(fresh).ToList();
+                }
+
                 var details = string.Join("; ", fresh.Take(5).Select(h => $"{h.CveId} ({h.KevName})")) + (fresh.Count > 5 ? " …" : "");
                 foreach (var site in containers.GroupBy(c => c.Host!.SiteId))
                 {

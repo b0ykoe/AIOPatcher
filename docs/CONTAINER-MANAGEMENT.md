@@ -17,6 +17,9 @@ The same guide is in the dashboard under **Getting started → Discover more →
 | High | Edit a stack's compose file, create a new stack | `allowContainerManagement` **and** `allowComposeEdit` |
 
 - Volumes are never deleted unless you tick the extra box (with a warning) in the dialog.
+- Leftovers of old stacks (compose file gone, or the service is no longer in it) are listed under **Clean up** at the end
+  of the Containers tab. Stopped ones can be deleted in one go there; the dialog names every container, and running ones
+  are never part of it.
 - "Reclaim space" shows how much can be freed (from `docker system df` in the last container report).
 - Compose editing: the dashboard reads the file from the host, shows a diff before saving, and the agent checks the new
   file with `docker compose config`. Only if that passes does it keep a backup (`<file>.bak-<timestamp>`) and replace

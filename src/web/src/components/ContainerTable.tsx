@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { ActionIcon, Alert, Anchor, Badge, Box, Button, Card, Group, Loader, Modal, Select, Stack, Switch, Table, Text, Tooltip, UnstyledButton } from "@mantine/core";
-import { IconAlertTriangle, IconArrowRight, IconArrowsSort, IconBox, IconDownload, IconHammer, IconInfoCircle, IconRefresh, IconScript, IconServer, IconStack2 } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowRight, IconArrowsSort, IconBox, IconDownload, IconEraser, IconHammer, IconInfoCircle, IconRefresh, IconScript, IconServer, IconStack2, IconTrash } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, formatDateTime, formatRelative, type ContainerItem, type ContainerManagement, type ContainerRecipe, type ContainerVulnList } from "../api";
 import { useCan } from "../App";
+import { blockerLong, blockerShort, countUpdates, isRunning, projectOf } from "../containers";
 import { FeatureOffHint, useFeatures } from "../features";
 import { t as tGlobal } from "../i18n";
 import { CardTitle, confirmAction, errorText, notifyError, notifySuccess } from "./ui";
@@ -13,13 +14,23 @@ import { RecipeState } from "./RecipeState";
 
 type SortKey = "name" | "image" | "state" | "registry" | "cves";
 
-/** Registry-Spalte: neues Image zuerst, dann Probleme, dann der Rest. */
-const registryRank = (c: ContainerItem) => (c.pinned || (c.localImage && !c.baseImage) ? 4 : c.checkError ? 1 : c.updateAvailable ? 0 : c.checkedAt ? 3 : 2);
+/** Registry-Spalte: neues Image zuerst (App mit Update-Skript: neue Version), dann Probleme, dann der Rest. */
+const registryRank = (c: ContainerItem) => (c.updateAvailable || c.recipe?.available ? 0 : c.pinned || (c.localImage && !c.baseImage) ? 4 : c.checkError ? 1 : c.checkedAt ? 3 : 2);
 
-/** Status: Auffälliges zuerst (abgestürzt, ungesund, startet neu), dann laufende, zuletzt sauber beendete. */
+/** So lange gilt ein Absturz als aktuell. Was seit Wochen mit Exit 137 steht, hat jemand gestoppt und vergessen: kein Alarm. */
+const CRASH_DAYS = 7;
+
+/** Vor Kurzem mit Fehler beendet. */
+const crashed = (c: ContainerItem) => ["exited", "dead"].includes((c.state ?? "").toLowerCase()) && c.exitCode !== 0
+  && (!c.finishedAt || Date.now() - new Date(c.finishedAt).getTime() < CRASH_DAYS * 86_400_000);
+
+/** Braucht einen Blick: abgestürzt, ungesund oder startet immer wieder neu. */
+const troubled = (c: ContainerItem) => crashed(c) || c.state === "restarting" || (c.state === "running" && c.health === "unhealthy");
+
+/** Status: Auffälliges zuerst (abgestürzt, ungesund, startet neu), dann laufende, zuletzt gestoppte. */
 const stateRank = (c: ContainerItem) => {
   const state = (c.state ?? "").toLowerCase();
-  if ((state === "exited" || state === "dead") && c.exitCode !== 0) return 0;
+  if (crashed(c)) return 0;
   if (state === "running" && c.health === "unhealthy") return 1;
   if (state === "restarting") return 2;
   if (state === "running") return 3;
@@ -27,8 +38,8 @@ const stateRank = (c: ContainerItem) => {
   return 5;
 };
 
-/** CVEs: aktiv ausgenutzte zuerst, dann nach Anzahl. */
-const cveRank = (c: ContainerItem) => (c.vulns?.state === "ok" ? -(c.vulns.kev * 1000 + c.vulns.count) : 1);
+/** CVEs: aktiv ausgenutzte zuerst, dann nach Anzahl; was nicht läuft, ist nicht angreifbar und kommt danach. */
+const cveRank = (c: ContainerItem) => (c.vulns?.state !== "ok" ? 1 : -(c.vulns.kev * 1000 + c.vulns.count) * (isRunning(c) ? 1000 : 1));
 
 const compare: Record<SortKey, (a: ContainerItem, b: ContainerItem) => number> = {
   name: (a, b) => a.name.localeCompare(b.name),
@@ -51,13 +62,13 @@ const stateLabel = {
 /** Wann ein Container, der nicht läuft, zuletzt lief; null, wenn er läuft oder es nicht bekannt ist. */
 const lastRan = (c: ContainerItem) => (["exited", "dead", "created"].includes((c.state ?? "").toLowerCase()) ? c.finishedAt : null);
 
-/** Status mit Farbe: läuft (grün), ungesund (orange), abgestürzt (rot), sauber beendet (grau); darunter seit wann bzw. letzter Lauf und Exit-Code. */
+/** Status mit Farbe: läuft (grün), ungesund (orange), abgestürzt (rot), sonst beendet (grau); darunter seit wann bzw. letzter Lauf und Exit-Code. */
 function StateCell({ c }: { c: ContainerItem }) {
   const { t } = useTranslation();
   const state = (c.state ?? "").toLowerCase();
   const stopped = state === "exited" || state === "dead";
   const color = state === "running" ? (c.health === "unhealthy" ? "orange" : "teal")
-    : stopped ? (c.exitCode !== 0 ? "red" : "gray")
+    : stopped ? (crashed(c) ? "red" : "gray")
     : state === "restarting" ? "yellow" : "gray";
   const label = state === "running" && c.health === "unhealthy" ? t("containers.unhealthy")
     : state in stateLabel ? t(stateLabel[state as keyof typeof stateLabel]) : (c.state ?? "–");
@@ -81,6 +92,14 @@ function StateCell({ c }: { c: ContainerItem }) {
 
 function RegistryCell({ c }: { c: ContainerItem }) {
   const { t } = useTranslation();
+  // App mit eigenem Update-Skript: Das Skript aktualisiert alle zusammen, der Stand steht im Kopf des Stacks
+  if (c.recipe) {
+    return (
+      <Tooltip label={t("containers.recipeRowHint", { app: c.recipe.app, name: c.recipe.name })} multiline w={300}>
+        <Text size="xs" c="dimmed" style={{ cursor: "help" }}>{t("containers.recipeRow", { name: c.recipe.name })}</Text>
+      </Tooltip>
+    );
+  }
   if (c.localImage && !c.baseImage) {
     return (
       <Tooltip label={t("containers.localBuildHint")} multiline w={300}>
@@ -88,7 +107,7 @@ function RegistryCell({ c }: { c: ContainerItem }) {
       </Tooltip>
     );
   }
-  if (c.pinned) return <Text size="xs" c="dimmed">{t("security.pinned")}</Text>;
+  if (c.pinned || c.updateBlocker === "pinned") return <Text size="xs" c="dimmed">{t("security.pinned")}</Text>;
   if (c.checkError) {
     return (
       <Tooltip label={c.checkError} multiline w={300}>
@@ -104,6 +123,8 @@ function RegistryCell({ c }: { c: ContainerItem }) {
       </Tooltip>
     );
   }
+  // Neues Image da, aber nicht von hier aus: kein Update, das jemand hier erledigen könnte (grau; der Grund steht daneben)
+  if (c.newImage && c.updateBlocker) return <Badge size="sm" color="gray">{t("security.newImage")}</Badge>;
   if (c.checkedAt) {
     return (
       <Tooltip label={[base, t("security.checked", { when: formatRelative(c.checkedAt) })].filter(Boolean).join(" ")} multiline w={300}>
@@ -114,7 +135,10 @@ function RegistryCell({ c }: { c: ContainerItem }) {
   return <Text size="xs" c="dimmed">…</Text>;
 }
 
-/** CVE-Spalte: Anzahl relevanter Lücken im Image (KEV rot), sonst warum es (noch) keine Angabe gibt. */
+/**
+ * CVE-Spalte: Anzahl relevanter Lücken im Image (KEV rot), sonst warum es (noch) keine Angabe gibt. Läuft der Container nicht,
+ * ist die Lücke gerade nicht angreifbar: gleiche Angabe, aber grau.
+ */
 function VulnCell({ c, onOpen }: { c: ContainerItem; onOpen: () => void }) {
   const { t } = useTranslation();
   const v = c.vulns;
@@ -126,9 +150,11 @@ function VulnCell({ c, onOpen }: { c: ContainerItem; onOpen: () => void }) {
       </Tooltip>
     ) : (
       <UnstyledButton onClick={onOpen} aria-label={t("containers.vulnTitle", { name: c.name })}>
-        <Badge size="sm" color={v.kev > 0 ? "red" : "orange"} style={{ cursor: "pointer" }}>
-          {t("security.cveCount", { count: v.count })}{v.kev > 0 ? " · KEV" : ""}
-        </Badge>
+        <Tooltip label={t("containers.cvesIdleHint")} disabled={isRunning(c)} multiline w={300}>
+          <Badge size="sm" color={!isRunning(c) ? "gray" : v.kev > 0 ? "red" : "orange"} style={{ cursor: "pointer" }}>
+            {t("security.cveCount", { count: v.count })}{v.kev > 0 ? " · KEV" : ""}
+          </Badge>
+        </Tooltip>
       </UnstyledButton>
     );
   }
@@ -229,15 +255,7 @@ const STACK = "__stack:";
 /** Container-Namen beginnen unter dem Stack-Namen (Kartenrand + Icon + Abstand). */
 const STACK_INDENT = 40;
 
-const projectOf = (c: ContainerItem) => c.compose?.split("/")[0] ?? null;
 const serviceOf = (c: ContainerItem) => c.compose?.split("/").slice(1).join("/") || null;
-/** Läuft vorher (wird nach dem Update wieder gestartet); gestoppte bekommen das neue Image, bleiben aber aus. */
-const wasRunning = (c: ContainerItem) => ["running", "restarting", "paused"].includes((c.state ?? "").toLowerCase());
-/** Geht bei "Alle aktualisieren" mit: neues Image, per Compose aktualisierbar, kein eigenes Update-Skript. */
-const updatable = (c: ContainerItem) => c.updateAvailable && !c.updateBlocker && !c.recipe;
-
-/** Compose-Datei weg oder Dienst nicht mehr darin: steht als Badge am Namen, auch wenn es gerade kein neues Image gibt. */
-const isLeftover = (c: ContainerItem) => c.updateBlocker === "noFile" || c.updateBlocker === "noService";
 
 /** Ein Stack: Compose-Projekt, oder ein einzelner Container ohne Compose (eigene Einheit mit einem Container). */
 export interface ContainerStack {
@@ -247,9 +265,12 @@ export interface ContainerStack {
   items: ContainerItem[];
 }
 
-/** Je Compose-Projekt ein Stack, ein Container ohne Compose ist ein Stack für sich; Reihenfolge nach dem ersten Container. */
+/**
+ * Je Compose-Projekt ein Stack, ein Container ohne Compose ist ein Stack für sich; Reihenfolge nach dem ersten Container. Was
+ * übrig geblieben ist (cleanup), gehört zu keinem Stack mehr und steht im Bereich "Aufräumen".
+ */
 export function containerStacks(containers: ContainerItem[]): ContainerStack[] {
-  return containers.reduce<ContainerStack[]>((acc, c) => {
+  return containers.filter((c) => !c.cleanup).reduce<ContainerStack[]>((acc, c) => {
     const project = projectOf(c);
     const key = project ? `compose:${project}` : `single:${c.name}`;
     const stack = acc.find((s) => s.key === key);
@@ -259,13 +280,37 @@ export function containerStacks(containers: ContainerItem[]): ContainerStack[] {
   }, []);
 }
 
+/** Tabelle mit festen Spaltenbreiten: in allen Karten gleich, die Spalten fluchten. Am Telefon stattdessen die Liste. */
+function ContainerRows({ showCves, actionColumn, mobile, children }: { showCves: boolean; actionColumn: boolean; mobile: ReactNode; children: ReactNode }) {
+  return (
+    <Box style={{ borderTop: "1px solid var(--mantine-color-default-border)" }}>
+      <Table.ScrollContainer minWidth={720} visibleFrom="sm">
+        <Table layout="fixed">
+          <colgroup>
+            <col />
+            <col />
+            <col style={{ width: 160 }} />
+            <col style={{ width: 130 }} />
+            {showCves && <col style={{ width: 110 }} />}
+            {actionColumn && <col style={{ width: 176 }} />}
+          </colgroup>
+          <Table.Tbody>{children}</Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
+      <Box hiddenFrom="sm">{mobile}</Box>
+    </Box>
+  );
+}
+
 /**
- * Karte eines Stacks (wie Portainer): Kopf mit Name, Status, Anzahl und Compose-Datei, neuen Images und "Stack aktualisieren",
- * darunter die Container. Am Desktop eine Tabelle mit festen Spaltenbreiten (in allen Karten gleich, die Spalten fluchten),
+ * Karte eines Stacks (wie Portainer): Kopf mit Name, Status, Anzahl und Compose-Datei, neuen Images und "Stack aktualisieren"
+ * (Apps mit eigenem Update-Skript: Version und Knopf für das Skript), darunter die Container. Am Desktop eine Tabelle mit festen Spaltenbreiten (in allen Karten gleich, die Spalten fluchten),
  * am Telefon eine Liste.
  */
-function StackCard({ stack, showCves, canUpdate, loading, onUpdate, children, mobile, link, menu, actionColumn }: {
+function StackCard({ stack, showCves, canUpdate, loading, onUpdate, onRecipe, children, mobile, link, menu, actionColumn }: {
   stack: ContainerStack; showCves: boolean; canUpdate: boolean; loading: boolean; onUpdate: () => void; children: ReactNode; mobile: ReactNode;
+  /** Update-Skript der App starten */
+  onRecipe: (recipe: ContainerRecipe, container: ContainerItem) => void;
   /** Mini-Docker-Manager: Menü des Stacks (null = aus) */
   menu: ReactNode;
   /** letzte Spalte (Update-Knopf, Menü) vorhanden */
@@ -276,12 +321,18 @@ function StackCard({ stack, showCves, canUpdate, loading, onUpdate, children, mo
   const { t } = useTranslation();
   const { project, items } = stack;
   const running = items.filter((c) => (c.state ?? "").toLowerCase() === "running").length;
-  const crashed = items.some((c) => ["exited", "dead"].includes((c.state ?? "").toLowerCase()) && c.exitCode !== 0);
   const [color, label] = running === items.length ? ["teal", t("containers.state_running")]
-    : running === 0 ? [crashed ? "red" : "gray", t("containers.stackStopped")]
+    : running === 0 ? [items.some(crashed) ? "red" : "gray", t("containers.stackStopped")]
     : ["orange", t("containers.stackPartial", { running, count: items.length })];
   const fresh = items.filter((c) => c.updateAvailable).length;
-  const todo = items.filter(updatable).length;
+  const withRecipe = items.find((c) => c.recipe);
+  const recipe = withRecipe?.recipe;
+  // Am Telefon ist neben dem Namen kein Platz für den langen Knopf, dort steht er bei der Version
+  const recipeButton = canUpdate && withRecipe && recipe?.allowed && (
+    <Button size="compact-xs" variant="light" leftSection={<IconScript size={12} />} loading={loading} onClick={() => onRecipe(recipe, withRecipe)}>
+      {t("containers.recipeUpdate", { name: recipe.name })}
+    </Button>
+  );
   const files = items.find((c) => c.composeFiles)?.composeFiles?.split(",") ?? [];
   const Icon = project ? IconStack2 : IconBox;
   const description = (
@@ -301,14 +352,15 @@ function StackCard({ stack, showCves, canUpdate, loading, onUpdate, children, mo
     <Card p={0}>
       <CardTitle inset icon={<Icon size={18} style={{ flexShrink: 0 }} opacity={0.7} />} badge={<Badge size="sm" color={color} style={{ flexShrink: 0 }}>{label}</Badge>}
         description={description}
-        actions={(fresh > 0 || (canUpdate && project && todo > 0) || link || menu) && (
+        actions={(fresh > 0 || (canUpdate && recipe?.allowed) || link || menu) && (
           <>
             {fresh > 0 && <Badge size="sm" color="blue" visibleFrom="sm">{t("containers.stackNew", { count: fresh })}</Badge>}
-            {canUpdate && project && todo > 0 && (
+            {canUpdate && project && fresh > 0 && (
               <Button size="compact-xs" variant="light" leftSection={<IconDownload size={12} />} loading={loading} onClick={onUpdate}>
                 {t("containers.updateStack")}
               </Button>
             )}
+            {recipeButton && <Box visibleFrom="sm">{recipeButton}</Box>}
             {link && (
               <Tooltip label={t("containers.openOnHost")}>
                 <ActionIcon component={Link} to={link} variant="light" size="sm" aria-label={t("containers.openOnHost")}>
@@ -321,22 +373,13 @@ function StackCard({ stack, showCves, canUpdate, loading, onUpdate, children, mo
         )}>
         {stack.title}
       </CardTitle>
-      <Box style={{ borderTop: "1px solid var(--mantine-color-default-border)" }}>
-        <Table.ScrollContainer minWidth={720} visibleFrom="sm">
-          <Table layout="fixed">
-            <colgroup>
-              <col />
-              <col />
-              <col style={{ width: 160 }} />
-              <col style={{ width: 130 }} />
-              {showCves && <col style={{ width: 110 }} />}
-              {actionColumn && <col style={{ width: 160 }} />}
-            </colgroup>
-            <Table.Tbody>{children}</Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
-        <Box hiddenFrom="sm">{mobile}</Box>
-      </Box>
+      {recipe && (
+        <Stack gap="xs" px="md" pb="sm" align="flex-start">
+          <RecipeState recipe={recipe} />
+          {recipeButton && <Box hiddenFrom="sm">{recipeButton}</Box>}
+        </Stack>
+      )}
+      <ContainerRows showCves={showCves} actionColumn={actionColumn} mobile={mobile}>{children}</ContainerRows>
     </Card>
   );
 }
@@ -349,15 +392,16 @@ const sortLabels = {
 } as const satisfies Record<Exclude<SortKey, "image">, string>;
 
 /**
- * Container eines Hosts, je Stack eine Karte (Compose-Projekt oder einzelner Container ohne Compose): Status (auch gestoppte),
- * neuere Images in der Registry bzw. neues Basis-Image bei selbst gebauten, relevante Lücken im Image. Sortierung oben
- * (Standard: Auffälliges zuerst), die Stacks folgen ihrem ersten Container. Bringt seine Karten selbst mit.
+ * Container eines Hosts. Oben auf einen Blick: wie viele Updates, was läuft, was klemmt, was weg kann. Darunter je Stack eine
+ * Karte (Compose-Projekt oder einzelner Container ohne Compose): Status (auch gestoppte), neuere Images in der Registry bzw.
+ * neues Basis-Image bei selbst gebauten, relevante Lücken im Image. Sortierung oben (Standard: Auffälliges zuerst), die Stacks
+ * folgen ihrem ersten Container. Überbleibsel alter Stacks stehen getrennt am Ende ("Aufräumen"). Bringt seine Karten selbst mit.
  */
 export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutdated = false, management }: {
   containers: ContainerItem[]; hostId?: string; onRechecked?: () => void;
   /** Inventar → Stacks: Host als Überschrift (Link auf seinen Containers-Reiter), je Stack ein Link dorthin. */
   host?: { name: string; siteName: string | null };
-  /** nur Stacks mit neuem Image */
+  /** nur Stacks mit Updates, ohne Aufräumen */
   onlyOutdated?: boolean;
   /** Mini-Docker-Manager: was Agent und lokale Policy des Hosts erlauben */
   management?: ContainerManagement | null;
@@ -391,7 +435,7 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
   const [updating, setUpdating] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  // Ein Compose-Container: Image ziehen bzw. neu bauen, nur diesen Dienst neu erstellen (Job mit Log)
+  // Ein Container: Image ziehen bzw. neu bauen, nur diesen Dienst neu erstellen bzw. ohne Compose neu anlegen (Job mit Log)
   const update = (c: ContainerItem) =>
     confirmAction({
       title: c.baseImage ? t("containers.rebuildTitle", { name: c.name }) : t("containers.updateTitle", { name: c.name }),
@@ -399,8 +443,8 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
         <>
           {c.baseImage
             ? t("containers.rebuildText", { image: c.baseImage, compose: c.compose ?? "" })
-            : t("containers.updateText", { image: c.image, compose: c.compose ?? "" })}
-          {!wasRunning(c) && <><br /><br />{t("containers.updateStoppedNote")}{lastRan(c) && ` (${t("containers.lastRan", { when: formatRelative(lastRan(c)) })})`}</>}
+            : c.compose ? t("containers.updateText", { image: c.image, compose: c.compose }) : t("containers.updateSingleText", { image: c.image })}
+          {!isRunning(c) && <><br /><br />{t("containers.updateStoppedNote")}{lastRan(c) && ` (${t("containers.lastRan", { when: formatRelative(lastRan(c)) })})`}</>}
         </>
       ),
       confirmLabel: c.baseImage ? t("containers.rebuild") : t("containers.update"),
@@ -418,29 +462,19 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
       },
     });
   // App mit eigenem Update-Skript (Update-Rezept, z. B. mailcow): ein Ablauf für das ganze Compose-Projekt
-  const recipeProjects = Object.values(
-    containers.reduce<Record<string, { recipe: ContainerRecipe; project: string; first: ContainerItem; count: number }>>((acc, c) => {
-      if (!c.recipe) return acc;
-      const project = c.compose?.split("/")[0] ?? c.name;
-      const key = `${c.recipe.id}|${project}`;
-      acc[key] = acc[key] ? { ...acc[key], count: acc[key].count + 1 } : { recipe: c.recipe, project, first: c, count: 1 };
-      return acc;
-    }, {}),
-  );
-
-  const updateViaRecipe = (recipe: ContainerRecipe, project: string, c: ContainerItem) =>
+  const updateViaRecipe = (recipe: ContainerRecipe, c: ContainerItem) =>
     confirmAction({
       title: t("containers.recipeTitle", { app: recipe.app }),
       message: (
         <>
-          {t("containers.recipeText", { name: recipe.name, project })}
+          {t("containers.recipeText", { name: recipe.name, project: projectOf(c) ?? c.name })}
           {recipe.note && <><br /><br />{recipe.note}</>}
           {recipe.docs && <><br /><br /><Anchor href={recipe.docs} target="_blank" rel="noreferrer" size="sm">{t("containers.recipeDocs")}</Anchor></>}
         </>
       ),
       confirmLabel: t("containers.recipeUpdate", { name: recipe.name }),
       onConfirm: async () => {
-        setUpdating(c.name);
+        setUpdating(`${STACK}${projectOf(c)}`);
         try {
           const job = await api.post<{ id: string }>(`/api/hosts/${hostId}/containers/${encodeURIComponent(c.name)}/update`);
           notifySuccess(t("containers.recipeStarted", { name: recipe.name }));
@@ -456,9 +490,12 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
   // Alle (bzw. alle eines Stacks) mit neuem Image in einem Job; der Agent bündelt je Compose-Projekt. Gestoppte bleiben gestoppt.
   const updateMany = (project: string | null) => {
     const scope = project === null ? containers : containers.filter((c) => projectOf(c) === project);
-    const todo = scope.filter(updatable);
-    const skipped = scope.filter((c) => c.updateAvailable && !updatable(c));
-    const stopped = todo.filter((c) => !wasRunning(c));
+    const todo = scope.filter((c) => c.updateAvailable);
+    const single = todo.filter((c) => !c.compose);
+    // Neues Image, aber nicht von hier aus; Apps mit Update-Skript nur, wenn es auch eine neue Version gibt (einmal je App)
+    const skipped = scope.filter((c) => c.newImage && c.updateBlocker && !c.cleanup && !c.recipe).map((c) => `${c.name} (${blockerShort(c.updateBlocker!)})`)
+      .concat([...new Set(scope.filter((c) => c.recipe?.available).map((c) => `${c.recipe!.app} (${blockerShort("recipe")})`))]);
+    const stopped = todo.filter((c) => !isRunning(c));
     const names = (list: ContainerItem[]) => list.map((c) => c.name).join(", ");
     confirmAction({
       title: project === null ? t("containers.updateAllTitle", { count: todo.length }) : t("containers.updateStackTitle", { project }),
@@ -470,8 +507,9 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
           {stopped.length > 0 && <><br /><b>{t("containers.updateAllStopped")}</b> {stopped
             .map((c) => (lastRan(c) ? `${c.name} (${t("containers.lastRan", { when: formatRelative(lastRan(c)) })})` : c.name)).join(", ")}</>}
           {skipped.length > 0 && (
-            <><br /><b>{t("containers.updateAllSkipped")}</b> {skipped.map((c) => `${c.name} (${skipReason(c)})`).join(", ")}</>
+            <><br /><b>{t("containers.updateAllSkipped")}</b> {skipped.join(", ")}</>
           )}
+          {single.length > 0 && <><br /><br />{t("containers.updateAllSingle", { names: names(single) })}</>}
         </>
       ),
       confirmLabel: project === null ? t("containers.updateAll", { count: todo.length }) : t("containers.updateStack"),
@@ -489,52 +527,70 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
       },
     });
   };
-  const skipReason = (c: ContainerItem) => (c.recipe ? t("containers.blockerShort.recipe") : t(`containers.blockerShort.${c.updateBlocker ?? "agent"}`));
-  const updatableCount = containers.filter(updatable).length;
+  const updatableCount = containers.filter((c) => c.updateAvailable).length;
+  const updates = countUpdates(containers);
 
   const [sort, setSort] = useState<Exclude<SortKey, "image">>("state");
   const sorted = [...containers].sort((a, b) =>
     compare[sort](a, b) || (sort === "state" ? registryRank(a) - registryRank(b) : 0) || a.name.localeCompare(b.name));
   // Je Compose-Projekt ein Stack, ein Container ohne Compose ist ein Stack für sich; Reihenfolge nach dem ersten Container
-  const stacks = containerStacks(sorted).filter((s) => !onlyOutdated || s.items.some((c) => c.updateAvailable));
+  const stacks = containerStacks(sorted).filter((s) => !onlyOutdated || countUpdates(s.items) > 0);
+  // Überbleibsel: nach Stack zusammen, sonst nach Name
+  const cleanup = onlyOutdated ? [] : containers.filter((c) => c.cleanup)
+    .sort((a, b) => (projectOf(a) ?? a.name).localeCompare(projectOf(b) ?? b.name) || a.name.localeCompare(b.name));
+  const idleCleanup = cleanup.filter((c) => !isRunning(c));
+  const cleanupButton = manager.active && idleCleanup.length > 1 && (
+    <Button size="compact-xs" variant="light" color="red" leftSection={<IconTrash size={12} />} onClick={() => manager.remove(idleCleanup)}>
+      {t("containers.cleanupAll", { count: idleCleanup.length })}
+    </Button>
+  );
+  const live = containers.filter((c) => !c.cleanup);
+  // Auf einen Blick: erst, was zu tun ist, dann der Rest
+  const summary = [
+    { color: "red", label: t("containers.sumTrouble", { count: live.filter(troubled).length }), show: live.some(troubled) },
+    { color: "blue", label: t("containers.sumUpdates", { count: updates }), show: updates > 0 },
+    { color: "teal", label: t("containers.sumCurrent"), show: updates === 0 && live.some((c) => c.checkedAt) },
+    { color: "teal", label: t("containers.sumRunning", { count: live.filter(isRunning).length }), show: live.some(isRunning) },
+    { color: "gray", label: t("containers.sumStopped", { count: live.filter((c) => !isRunning(c)).length }), show: live.some((c) => !isRunning(c)) },
+    { color: "gray", label: t("containers.sumCleanup", { count: cleanup.length }), show: cleanup.length > 0 },
+  ].filter((s) => s.show);
   const hostLink = hostId ? `/hosts/${hostId}?tab=containers` : null;
 
-  const blockerHint = (c: ContainerItem) =>
-    t(`containers.blocker.${c.updateBlocker ?? "agent"}`, { service: serviceOf(c) ?? "", files: c.composeFiles?.split(",").join(", ") || "Compose" });
+  const blockerHint = (c: ContainerItem, blocker: string) => blockerLong(blocker, serviceOf(c) ?? "", c.composeFiles?.split(",").join(", ") || "Compose");
 
-  /** Letzte Spalte: Update-Knopf, sonst warum nicht (Update-Skript, kein Compose …); Übriggebliebene tragen den Grund am Namen. */
-  const action = (c: ContainerItem) => c.updateAvailable && (c.recipe ? (
-    <Tooltip label={t("containers.recipeRowHint", { app: c.recipe.app, name: c.recipe.name })} multiline w={300}>
-      <Group gap={4} wrap="nowrap" c="dimmed" style={{ cursor: "help" }}>
-        <IconScript size={14} />
-        <Text size="xs">{t("containers.recipeRow", { name: c.recipe.name })}</Text>
+  /** Letzte Spalte: Update-Knopf; gibt es ein neues Image, das sich hier nicht einspielen lässt, steht dort, warum. */
+  const action = (c: ContainerItem) => c.newImage && !c.recipe && c.updateBlocker ? (
+    <Tooltip label={blockerHint(c, c.updateBlocker)} multiline w={300}>
+      <Group gap={4} wrap="nowrap" c="dimmed" style={{ cursor: "help", minWidth: 0 }}>
+        <IconInfoCircle size={14} style={{ flexShrink: 0 }} />
+        <Text size="xs" truncate>{blockerShort(c.updateBlocker)}</Text>
       </Group>
     </Tooltip>
-  ) : isLeftover(c) ? null : c.updateBlocker ? (
-    <Tooltip label={blockerHint(c)} multiline w={300}>
-      <Group gap={4} wrap="nowrap" c="dimmed" style={{ cursor: "help" }}>
-        <IconInfoCircle size={14} />
-        <Text size="xs">{t(`containers.blockerShort.${c.updateBlocker}`)}</Text>
-      </Group>
-    </Tooltip>
-  ) : (
+  ) : c.updateAvailable && (
     <Button size="compact-xs" variant="light" leftSection={c.baseImage ? <IconHammer size={12} /> : <IconDownload size={12} />}
       loading={updating === c.name} onClick={() => update(c)}>
       {c.baseImage ? t("containers.rebuild") : t("containers.update")}
     </Button>
-  ));
+  );
+
+  /** Warum der Container zum Aufräumen gehört. */
+  const reason = (c: ContainerItem) => c.cleanup && (
+    <Tooltip label={blockerHint(c, c.cleanup)} multiline w={320}>
+      <Badge size="sm" color="gray" style={{ cursor: "help" }}>{blockerShort(c.cleanup)}</Badge>
+    </Tooltip>
+  );
+  const removeButton = (c: ContainerItem) => (
+    <Tooltip label={t("manager.remove")}>
+      <ActionIcon color="red" size="sm" aria-label={t("manager.removeTitle", { name: c.name })} onClick={() => manager.remove([c])}><IconTrash size={14} /></ActionIcon>
+    </Tooltip>
+  );
 
   const nameBlock = (c: ContainerItem) => (
     <>
-      <Group gap={6}>
-        <Text size="sm" fw={600} style={{ overflowWrap: "anywhere" }}>{c.name}</Text>
-        {isLeftover(c) && (
-          <Tooltip label={blockerHint(c)} multiline w={320}>
-            <Badge size="sm" color="orange" style={{ cursor: "help", flexShrink: 0 }}>{t(`containers.blockerShort.${c.updateBlocker ?? "agent"}`)}</Badge>
-          </Tooltip>
-        )}
-      </Group>
-      {serviceOf(c) && serviceOf(c) !== c.name && <Text size="xs" c="dimmed">{t("containers.service", { service: serviceOf(c) })}</Text>}
+      <Text size="sm" fw={600} style={{ overflowWrap: "anywhere" }}>{c.name}</Text>
+      {c.cleanup
+        ? projectOf(c) && <Text size="xs" c="dimmed">{t("containers.fromStack", { project: projectOf(c) })}</Text>
+        : serviceOf(c) && serviceOf(c) !== c.name && <Text size="xs" c="dimmed">{t("containers.service", { service: serviceOf(c) })}</Text>}
     </>
   );
   const imageBlock = (c: ContainerItem) => (
@@ -554,9 +610,14 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
             </CardTitle>
           )}
           <Group justify="space-between" gap="xs" wrap="wrap">
-            <Text size="xs" c="dimmed">
-              {tGlobal("security.freshness", { seen: formatRelative(seen), checked: formatRelative(checked) })}
-            </Text>
+            <Stack gap={6}>
+              <Group gap="xs" wrap="wrap">
+                {summary.map((s) => <Badge key={s.label} size="sm" color={s.color}>{s.label}</Badge>)}
+              </Group>
+              <Text size="xs" c="dimmed">
+                {tGlobal("security.freshness", { seen: formatRelative(seen), checked: formatRelative(checked) })}
+              </Text>
+            </Stack>
             {/* Karten-Aktionen (Styleguide 9: compact-xs light); "Alle aktualisieren" rechts außen */}
             <Group gap="xs" wrap="wrap">
               <Select size="xs" w={170} aria-label={t("containers.sortBy")} leftSection={<IconArrowsSort size={14} />} allowDeselect={false}
@@ -572,30 +633,15 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
               )}
             </Group>
           </Group>
-          {can.operate && !isOn("AppUpdates") && containers.some((c) => c.updateAvailable && !c.updateBlocker) && <Box mt="sm"><FeatureOffHint feature="AppUpdates" /></Box>}
-          {manager.hint}
-          {recipeProjects.map(({ recipe, project, first, count }) => (
-            <Alert key={`${recipe.id}|${project}`} mt="sm" color="blue" icon={<IconScript size={16} />}>
-              <Group justify="space-between" gap="xs" wrap="wrap">
-                <Stack gap={4} style={{ flex: "1 1 260px" }}>
-                  <Text size="sm">{t("containers.recipeDetected", { app: recipe.app, project, count })}</Text>
-                  <RecipeState recipe={recipe} />
-                </Stack>
-                {canUpdate && recipe.allowed && (
-                  <Button size="compact-xs" variant="light" leftSection={<IconScript size={12} />}
-                    loading={updating === first.name} onClick={() => updateViaRecipe(recipe, project, first)}>
-                    {t("containers.recipeUpdate", { name: recipe.name })}
-                  </Button>
-                )}
-              </Group>
-            </Alert>
-          ))}
+          {can.operate && !isOn("AppUpdates") && updates > 0 && <Box mt="sm"><FeatureOffHint feature="AppUpdates" /></Box>}
+          {/* Gibt es etwas aufzuräumen, steht der Hinweis zur Freigabe dort, wo er gebraucht wird */}
+          {cleanup.length === 0 && manager.hint}
         </Card>
       )}
       {stacks.map((stack) => (
         <StackCard key={stack.key} stack={stack} showCves={showCves} canUpdate={canUpdate} link={host ? hostLink : null}
           menu={manager.stackMenu(stack)} actionColumn={actionColumn}
-          loading={updating === `${STACK}${stack.project}`} onUpdate={() => updateMany(stack.project)}
+          loading={updating === `${STACK}${stack.project}`} onUpdate={() => updateMany(stack.project)} onRecipe={updateViaRecipe}
           mobile={stack.items.map((c) => (
             <Group key={c.name} className="mobile-row" justify="space-between" align="flex-start" wrap="nowrap" gap="sm" style={{ cursor: "default" }}>
               <Stack gap={6} style={{ minWidth: 0, flex: 1 }}>
@@ -628,6 +674,47 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
           ))}
         </StackCard>
       ))}
+      {cleanup.length > 0 && (
+        <Card p={0}>
+          <CardTitle inset icon={<IconEraser size={18} style={{ flexShrink: 0 }} opacity={0.7} />} badge={<Badge size="sm" color="gray">{cleanup.length}</Badge>}
+            description={t("containers.cleanupText")}
+            actions={cleanupButton && <Box visibleFrom="sm">{cleanupButton}</Box>}>
+            {t("containers.cleanupTitle")}
+          </CardTitle>
+          {cleanupButton && <Box px="md" pb="sm" hiddenFrom="sm">{cleanupButton}</Box>}
+          {manager.removeHint && <Box px="md" pb="sm">{manager.removeHint}</Box>}
+          <ContainerRows showCves={showCves} actionColumn={actionColumn}
+            mobile={cleanup.map((c) => (
+              <Group key={c.name} className="mobile-row" justify="space-between" align="flex-start" wrap="nowrap" gap="sm" style={{ cursor: "default" }}>
+                <Stack gap={6} style={{ minWidth: 0, flex: 1 }}>
+                  <div>
+                    {nameBlock(c)}
+                    {imageBlock(c)}
+                  </div>
+                  <Group gap="xs" align="flex-start" wrap="wrap">
+                    <StateCell c={c} />
+                    {reason(c)}
+                    {showCves && <VulnCell c={c} onOpen={() => setVulnsOf(c.name)} />}
+                  </Group>
+                </Stack>
+                {manager.active && <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>{removeButton(c)}{manager.containerMenu(c)}</Group>}
+              </Group>
+            ))}>
+            {cleanup.map((c) => (
+              <Table.Tr key={c.name}>
+                <Table.Td pl={STACK_INDENT}>{nameBlock(c)}</Table.Td>
+                <Table.Td>{imageBlock(c)}</Table.Td>
+                <Table.Td><StateCell c={c} /></Table.Td>
+                <Table.Td>{reason(c)}</Table.Td>
+                {showCves && <Table.Td><VulnCell c={c} onOpen={() => setVulnsOf(c.name)} /></Table.Td>}
+                {actionColumn && (
+                  <Table.Td>{manager.active && <Group gap={6} wrap="nowrap" justify="flex-end">{removeButton(c)}{manager.containerMenu(c)}</Group>}</Table.Td>
+                )}
+              </Table.Tr>
+            ))}
+          </ContainerRows>
+        </Card>
+      )}
       {hostId && <ContainerVulnModal hostId={hostId} name={vulnsOf} onClose={() => setVulnsOf(null)} />}
       {manager.dialogs}
     </Stack>

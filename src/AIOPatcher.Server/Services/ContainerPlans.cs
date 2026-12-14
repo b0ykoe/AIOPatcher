@@ -6,7 +6,7 @@ namespace AIOPatcher.Server.Services;
 
 /// <summary>
 /// Container-Auswahl für Patch-Pläne: welche Container eines Hosts ein neues Image haben, zu den Mustern der Gruppe passen
-/// und sich per Compose aktualisieren lassen.
+/// und sich aktualisieren lassen (<see cref="ContainerRules"/>).
 /// </summary>
 public static class ContainerPlans
 {
@@ -16,8 +16,8 @@ public static class ContainerPlans
     private const int MaxPatterns = 30;
     private const int MaxPatternsLength = 1000;
 
-    /// <summary>Container mit neuem Image in der Registry.</summary>
-    /// <param name="Blocker">Warum er sich nicht über einen Plan aktualisieren lässt ("portainer", "noFile", "noService", "notCompose", "recipe"); null = geht.</param>
+    /// <summary>Container mit neuem Image in der Registry; Fälle zum Aufräumen sind nie dabei.</summary>
+    /// <param name="Blocker">Warum er sich nicht über einen Plan aktualisieren lässt (<see cref="ContainerRules.Blocker"/>); null = geht.</param>
     public sealed record Candidate(ContainerInfo Container, string RemoteDigest, string? Blocker);
 
     public static async Task<ILookup<Guid, Candidate>> CandidatesAsync(AppDbContext db, IReadOnlyCollection<Guid> hostIds, CancellationToken ct)
@@ -25,15 +25,12 @@ public static class ContainerPlans
         var containers = await db.Containers.AsNoTracking()
             .Where(c => hostIds.Contains(c.HostId) && c.Reference != null && c.LocalDigest != null)
             .ToListAsync(ct);
-        var references = containers.Select(c => c.Reference!).Distinct().ToList();
-        var digests = await db.ImageChecks.AsNoTracking()
-            .Where(i => references.Contains(i.Reference) && i.RemoteDigest != null)
-            .ToDictionaryAsync(i => i.Reference, i => i.RemoteDigest!, ct);
+        var digests = await ContainerRules.RemoteDigestsAsync(db, containers, ct);
         return containers
-            .Where(c => digests.TryGetValue(c.Reference!, out var remote) && !c.HasDigest(remote))
+            .Where(c => ContainerRules.HasNewImage(c, digests.Remote(c)) && ContainerRules.Cleanup(c) is null)
             .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
             // Apps mit eigenem Update-Skript (z. B. mailcow) laufen für sich, siehe HostEndpoints.UpdateAllSelection und AppsAsync
-            .ToLookup(c => c.HostId, c => new Candidate(c, digests[c.Reference!], c.UpdateBlocker ?? (c.UpdateRecipe is null ? null : "recipe")));
+            .ToLookup(c => c.HostId, c => new Candidate(c, digests[c.Reference!], ContainerRules.Blocker(c)));
     }
 
     /// <summary>App mit eigenem Update-Skript (Update-Rezept, z. B. mailcow): das ganze Compose-Projekt, es wird nur am Stück aktualisiert.</summary>
@@ -166,9 +163,12 @@ public static class ContainerPlans
     private static string BlockerText(string blocker) => blocker switch
     {
         "portainer" => L.T("Portainer-Stack", "Portainer stack"),
-        "noFile" => L.T("Compose-Datei fehlt", "compose file missing"),
-        "noService" => L.T("steht nicht mehr in der Compose-Datei", "no longer in the compose file"),
         "recipe" => L.T("eigenes Update-Skript", "own update script"),
-        _ => L.T("ohne Compose gestartet", "started without Compose"),
+        "agent" => L.T("Agent zu alt", "agent too old"),
+        RecreateState.Self => L.T("AIOPatcher selbst", "AIOPatcher itself"),
+        RecreateState.AutoRemove => L.T("mit --rm gestartet", "started with --rm"),
+        RecreateState.Dependents => L.T("andere Container hängen daran", "other containers depend on it"),
+        _ when blocker.StartsWith(RecreateState.ManagedPrefix, StringComparison.Ordinal) => L.T($"verwaltet von {blocker[RecreateState.ManagedPrefix.Length..]}", $"managed by {blocker[RecreateState.ManagedPrefix.Length..]}"),
+        _ => L.T("nicht sicher neu anzulegen", "cannot be recreated safely"),
     };
 }

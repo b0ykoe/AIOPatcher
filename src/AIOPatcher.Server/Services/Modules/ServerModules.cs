@@ -528,16 +528,18 @@ public static class ModuleJson
 {
     public static readonly ModuleJsonContext Default = ModuleJsonContext.Default;
 
-    public static List<ModuleInfo> Reported(ManagedHost host)
+    public static List<ModuleInfo> Reported(ManagedHost host) => Reported(host.ReportedModules);
+
+    private static List<ModuleInfo> Reported(string? modules)
     {
-        if (string.IsNullOrEmpty(host.ReportedModules))
+        if (string.IsNullOrEmpty(modules))
         {
             return [];
         }
 
         try
         {
-            return JsonSerializer.Deserialize(host.ReportedModules, ModuleJsonContext.Default.ListModuleInfo) ?? [];
+            return JsonSerializer.Deserialize(modules, ModuleJsonContext.Default.ListModuleInfo) ?? [];
         }
         catch (JsonException)
         {
@@ -552,9 +554,12 @@ public static class ModuleJson
     /// Kann der Agent diese Aktion? (Lite-Agents für alte Systeme melden z. B. kein agent.update.) Vor der ersten
     /// Beschreibung kennt der Server nur system.describe.
     /// </summary>
-    public static bool Supports(ManagedHost host, string module, string action)
+    public static bool Supports(ManagedHost host, string module, string action) => Supports(host.ReportedModules, module, action);
+
+    /// <param name="reportedModules"><see cref="ManagedHost.ReportedModules"/>, für Abfragen, die nicht den ganzen Host laden.</param>
+    public static bool Supports(string? reportedModules, string module, string action)
     {
-        var reported = Reported(host);
+        var reported = Reported(reportedModules);
         if (reported.Count == 0)
         {
             return module == AgentModules.System && action == ModuleActions.Describe;

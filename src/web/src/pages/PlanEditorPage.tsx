@@ -293,7 +293,7 @@ export function PlanEditorPage() {
           {draft.groups.map((g, index) => {
             const members = preview.get(g.key) ?? [];
             const matching = containers ? containersOf(g, members) : [];
-            const outdated = matching.filter((c) => c.updateAvailable && !c.updateBlocker && !c.recipe);
+            const outdated = matching.filter((c) => c.updateAvailable);
             const apps = containers && g.runAppScripts ? appsOf(g, members) : [];
             return (
               <Card key={g.key}>

@@ -44,7 +44,9 @@ public sealed class ContainerPlanTests : IDisposable
         Container(_docker, "grafana", "grafana/grafana:latest");
         Container(_docker, "postgres", "postgres:16");                       // ausgenommen
         Container(_docker, "redis", "redis:7", outdated: false);             // aktuell
-        Container(_docker, "handmade", "busybox:latest", compose: false);    // nicht per Compose
+        Container(_docker, "handmade", "busybox:latest", compose: false);    // ohne Compose, der Agent sagt nicht, ob es geht
+        Container(_docker, "uptime", "uptime:1", compose: false).Recreate = RecreateState.Ok;
+        Container(_docker, "leftover", "old:1").ComposeServiceMissing = true; // Überbleibsel
         Container(_docker, "mailcow", "mailcow/nginx:1").UpdateRecipe = "mailcow";
         var plan = Plan(w => w.ContainerExclude = "postgres*");
 
@@ -56,8 +58,8 @@ public sealed class ContainerPlanTests : IDisposable
 
         var job = await _db.Jobs.SingleAsync();
         Assert.Equal(JobType.ContainerUpdate, job.Type);
-        Assert.Equal("grafana,nginx", job.Packages);
-        Assert.Equal("Update 2 containers", job.Summary);
+        Assert.Equal("grafana,nginx,uptime", job.Packages);
+        Assert.Equal("Update 3 containers", job.Summary);
 
         (job.Status, job.StartedAt, job.FinishedAt) = (JobStatus.Succeeded, _now, _now);
         await Tick(minutes: 1);
@@ -69,12 +71,15 @@ public sealed class ContainerPlanTests : IDisposable
     public async Task Run_SaysWhyThereIsNothingToDo()
     {
         Container(_docker, "handmade", "busybox:latest", compose: false);
+        Container(_docker, "vpn", "vpn:1", compose: false).Recreate = RecreateState.Dependents;
+        Container(_docker, "leftover", "old:1").ComposeServiceMissing = true; // zum Aufräumen, kein verpasstes Update
         var run = await RunbookEngine.StartRunAsync(_db, Plan().Id, "admin:test", _now, null, default);
         await _db.SaveChangesAsync();
         await Tick();
         Assert.Empty(_db.Jobs);
         Assert.Equal(RunItemStatus.Skipped, run.Items[0].Status);
-        Assert.Contains("handmade (started without Compose)", run.Items[0].Message);
+        Assert.Contains("handmade (agent too old), vpn (other containers depend on it)", run.Items[0].Message);
+        Assert.DoesNotContain("leftover", run.Items[0].Message);
         Assert.Equal(RunStatus.Succeeded, run.Status);
     }
 

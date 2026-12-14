@@ -3,8 +3,9 @@ import { Link } from "react-router";
 import { Alert, Anchor, Badge, Button, Card, Code, Group, Modal, SegmentedControl, Select, Stack, Table, Text, Textarea, Tooltip } from "@mantine/core";
 import { IconEyeOff, IconInfoCircle, IconServer, IconShieldCheck, IconShieldSearch, IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, formatDateTime } from "../api";
+import { api, formatDateTime, formatRelative } from "../api";
 import { useCan } from "../App";
+import { blockerLong, blockerShort } from "../containers";
 import { CardTitle, notifyError, notifySuccess } from "./ui";
 
 /** Ein Container, dessen Image diese Luecke hat (der Host selbst kann sauber sein). */
@@ -14,10 +15,20 @@ export interface VulnContainer {
   name: string;
   image: string;
   package: string | null;
-  /** neueres Image liegt bereit */
+  /** neueres Image liegt bereit und lässt sich hier einspielen */
   update: boolean;
   acknowledged?: boolean;
+  /** läuft er? Nur dann ist die Lücke gerade angreifbar */
+  running?: boolean;
+  /** Überbleibsel: entfernen statt aktualisieren */
+  cleanup?: string | null;
+  /** neueres Image da, aber nicht von hier aus einspielbar */
+  blocker?: string | null;
+  stoppedAt?: string | null;
 }
+
+/** Läuft der Container? Ältere Server (geteilte Sites) melden es nicht: dann gilt er als laufend, damit nichts untergeht. */
+export const isActive = (c: VulnContainer) => c.running !== false;
 
 export interface VulnHost {
   hostId: string;
@@ -145,6 +156,68 @@ function CheckResult({ r }: { r: FixCheck }) {
   );
 }
 
+/** Zwischenüberschrift in einer Karte ohne Innenabstand. */
+function SectionLabel({ pt, children }: { pt: boolean; children: React.ReactNode }) {
+  return <Text size="xs" fw={700} tt="uppercase" style={{ letterSpacing: 0.6 }} c="dimmed" px="md" pt={pt ? "sm" : 0} pb={4}>{children}</Text>;
+}
+
+/** Was bei einem betroffenen Container hilft: neueres Image, entfernen oder (noch) nichts; dazu das Paket. */
+function ContainerState({ c }: { c: VulnContainer }) {
+  const { t } = useTranslation();
+  const reason = c.cleanup ?? c.blocker;
+  return (
+    <Group gap="xs" wrap="nowrap">
+      {reason ? (
+        <Tooltip label={c.cleanup ? blockerShort(reason) : blockerLong(reason)} multiline maw={300}>
+          <Badge size="sm" color="gray" style={{ cursor: "help", minWidth: "max-content" }}>
+            {c.cleanup ? t("containers.cleanupTitle") : `${t("cveLookup.imageUpdate")} · ${blockerShort(reason)}`}
+          </Badge>
+        </Tooltip>
+      ) : c.update
+        ? <Badge size="sm" color="blue">{t("cveLookup.imageUpdate")}</Badge>
+        : <Badge size="sm" color="gray">{t("cveLookup.imageLatest")}</Badge>}
+      <Text size="sm" ff="monospace" lineClamp={1}>{c.package}</Text>
+    </Group>
+  );
+}
+
+/** Betroffene Container als Tabelle; gestoppte zurückgenommen und mit dem Zeitpunkt, seit dem sie stehen. */
+function VulnContainerTable({ containers }: { containers: VulnContainer[] }) {
+  const { t } = useTranslation();
+  return (
+    <Table.ScrollContainer minWidth={600}>
+      <Table layout="fixed">
+        {/* feste Breiten, damit laufende und gestoppte Container untereinander fluchten */}
+        <colgroup>
+          <col style={{ width: "34%" }} />
+          <col style={{ width: "22%" }} />
+          <col />
+        </colgroup>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>{t("cveLookup.container")}</Table.Th>
+            <Table.Th>{t("cveLookup.host")}</Table.Th>
+            <Table.Th>{t("cveLookup.state")}</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {containers.map((c) => (
+            <Table.Tr key={`${c.hostId}-${c.name}-${c.package}`} style={c.acknowledged || !isActive(c) ? { opacity: 0.6 } : undefined}>
+              <Table.Td>
+                <Anchor component={Link} to={`/hosts/${c.hostId}?tab=containers`} fw={600} size="sm">{c.name}</Anchor>
+                <Text size="xs" c="dimmed" ff="monospace" lineClamp={1}>{c.image}</Text>
+                {!isActive(c) && <Text size="xs" c="dimmed">{c.stoppedAt ? t("cveLookup.stoppedSince", { when: formatRelative(c.stoppedAt) }) : t("cveLookup.stopped")}</Text>}
+              </Table.Td>
+              <Table.Td><Anchor component={Link} to={`/hosts/${c.hostId}`} size="sm">{c.hostName}</Anchor></Table.Td>
+              <Table.Td><ContainerState c={c} /></Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
+  );
+}
+
 /** "Deine Hosts" auf der CVE-Seite: betroffene Hosts, Prüfen-ob-behebbar, akzeptieren und Freigaben. */
 export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChanged }: {
   cve: string;
@@ -160,6 +233,10 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
   const [results, setResults] = useState<FixCheck[] | null>(null);
   const [ackOpen, setAckOpen] = useState(false);
   const noFix = hosts.some((h) => !h.fix);
+  // Nur was läuft, ist ein Befund; gestoppte Container stehen getrennt darunter
+  const active = containers.filter(isActive);
+  const idle = containers.filter((c) => !isActive(c));
+  const affected = hosts.length + active.length;
 
   const loadAcks = useCallback(() => {
     api.get<VulnAck[]>(`/api/vulnerabilities/acks?cve=${encodeURIComponent(cve)}`).then(setAcks).catch(() => setAcks([]));
@@ -198,7 +275,7 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
       <CardTitle
         inset
         icon={<IconServer size={18} />}
-        badge={<Badge size="sm" color={hosts.length + containers.length ? "red" : "teal"}>{hosts.length + containers.length}</Badge>}
+        badge={<Badge size="sm" color={affected ? "red" : "teal"}>{affected}</Badge>}
         actions={can.operate && hosts.length > 0 && (
           <>
             {noFix && (
@@ -249,10 +326,10 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
         </Stack>
       )}
 
-      {hosts.length === 0 && containers.length === 0 ? (
+      {affected === 0 ? (
         <Group px="md" pb="md" gap={6} wrap="nowrap" align="flex-start">
           <IconShieldCheck size={18} color="var(--mantine-color-teal-6)" style={{ flexShrink: 0 }} />
-          <Text size="sm" c="dimmed">{t("cveLookup.noHosts")}</Text>
+          <Text size="sm" c="dimmed">{idle.length > 0 ? t("cveLookup.idleOnly") : t("cveLookup.noHosts")}</Text>
         </Group>
       ) : hosts.length === 0 ? null : (
         <Table.ScrollContainer minWidth={600}>
@@ -292,45 +369,22 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
         </Table.ScrollContainer>
       )}
 
-      {containers.length > 0 && (
+      {active.length > 0 && (
         <>
-          <Text size="xs" fw={700} tt="uppercase" style={{ letterSpacing: 0.6 }} c="dimmed" px="md" pt={hosts.length > 0 ? "sm" : 0} pb={4}>
-            {t("cveLookup.containers")}
-          </Text>
+          <SectionLabel pt={hosts.length > 0}>{t("cveLookup.containers")}</SectionLabel>
           <Text size="xs" c="dimmed" px="md" pb="xs">{t("cveLookup.containersHint")}</Text>
-          <Table.ScrollContainer minWidth={600}>
-            <Table>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>{t("cveLookup.container")}</Table.Th>
-                  <Table.Th>{t("cveLookup.host")}</Table.Th>
-                  <Table.Th>{t("cveLookup.state")}</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {containers.map((c) => (
-                  <Table.Tr key={`${c.hostId}-${c.name}-${c.package}`} style={c.acknowledged ? { opacity: 0.6 } : undefined}>
-                    <Table.Td>
-                      <Anchor component={Link} to={`/hosts/${c.hostId}?tab=containers`} fw={600} size="sm">{c.name}</Anchor>
-                      <Text size="xs" c="dimmed" ff="monospace" lineClamp={1}>{c.image}</Text>
-                    </Table.Td>
-                    <Table.Td><Anchor component={Link} to={`/hosts/${c.hostId}`} size="sm">{c.hostName}</Anchor></Table.Td>
-                    <Table.Td>
-                      <Group gap="xs" wrap="nowrap">
-                        {c.update
-                          ? <Badge size="sm" color="blue">{t("cveLookup.imageUpdate")}</Badge>
-                          : <Badge size="sm" color="gray">{t("cveLookup.imageLatest")}</Badge>}
-                        <Text size="sm" ff="monospace" lineClamp={1}>{c.package}</Text>
-                      </Group>
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          </Table.ScrollContainer>
+          <VulnContainerTable containers={active} />
           <Text size="xs" c="dimmed" px="md" pt={6} pb="md">
-            {containers.some((c) => c.update) ? t("cveLookup.containersFix") : t("cveLookup.containersNoFix")}
+            {active.some((c) => c.update) ? t("cveLookup.containersFix") : t("cveLookup.containersNoFix")}
           </Text>
+        </>
+      )}
+
+      {idle.length > 0 && (
+        <>
+          <SectionLabel pt={hosts.length > 0 && active.length === 0}>{t("cveLookup.idleTitle")}</SectionLabel>
+          <Text size="xs" c="dimmed" px="md" pb="xs">{t("cveLookup.idleHint")}</Text>
+          <VulnContainerTable containers={idle} />
         </>
       )}
 

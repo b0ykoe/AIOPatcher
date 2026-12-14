@@ -20,14 +20,38 @@ Written for users, not as a list of commits.
 - **New trigger "New app version"** for reactive plans: the plan starts as soon as there is a new release of such an app.
   The other container triggers, for example "Actively exploited", also cover these apps if the group may run their scripts
   and there is a new version.
+- **Single containers can be updated:** containers started with `docker run` now have the same **Update** button as Compose
+  containers and are part of **Update all** and container plans. The agent recreates them with the same settings on the new
+  image and keeps the old container until the new one runs; if it does not come up, the old one is put back. Where that
+  would not be safe (for example started with `--rm`, or other containers use its network), the tab says why.
+- **Clean up:** containers left over from old stacks, because the compose file is gone or the service is no longer in it, now
+  have their own section at the end of the **Containers** tab. Stopped ones can be deleted in one go if container management
+  is allowed on the host; otherwise the section shows how to allow it. Volumes are only deleted if you tick the box.
+
+### Improved
+
+- **The Containers tab at a glance:** the top now says how many updates there are, what runs, what is stopped, what has a
+  problem and what can be cleaned up. A container that stopped with an error more than a week ago is no longer shown in red.
+- **Vulnerabilities in stopped containers are no longer findings:** they cannot be attacked right now, so they do not count
+  under **Security** and send no notification. A switch shows them, and the page of a CVE lists them separately under "Not
+  running". A leftover that is still running does count, because it can be attacked.
+- **Container updates on the overview:** the tile of each host and the figure for pending updates now show them.
 
 ### Fixed
 
+- **The same number of container updates everywhere:** the overview and the hosts list also counted leftovers, Portainer
+  containers and others that cannot be updated here, so they showed more than the Containers tab. Now only real updates
+  count: complete Compose stacks and single containers, running or stopped. Apps such as mailcow count once, when there is a
+  new version.
+- New images are no longer reported for leftovers of old stacks and for containers that cannot be updated here.
 - After an update via mailcow update.sh, the container list is refreshed right away instead of only with the next regular
   report.
 
 ### Upgrade notes
 
+- **Existing container plans now also update single containers** (`docker run`) that match. Files changed inside such a
+  container outside of volumes are lost when it is recreated. To leave one out, add it to **Never these** in the plan.
+- Updating single containers needs the agent of this version; until it has updated itself, they show "agent too old".
 - For mailcow in a plan you need: the **Program and container updates** switch, the agent of this version on the host, and
   `sudo aiopatcher-agent policy set allowUpdateRecipes true` there. Until the script is allowed on the host, the agent does
   not check for new versions either.
