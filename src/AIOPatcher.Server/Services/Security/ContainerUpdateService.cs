@@ -315,6 +315,7 @@ public sealed class ContainerUpdateService(
                 ComposeService = report.Compose?.Service is { } sv ? Cut(sv, 200) : null,
                 ComposeFiles = report.Compose is { ConfigFiles.Count: > 0 } c ? Cut(string.Join(',', c.ConfigFiles), 1000) : null,
                 ComposeFilesFound = report.Compose?.FilesFound == true,
+                ComposeServiceMissing = report.Compose?.ServiceFound == false,
                 ContainerId = report.Id is null ? null : Cut(report.Id, 100),
                 ExitCode = report.ExitCode,
                 StartedAt = report.StartedAt,
@@ -326,6 +327,7 @@ public sealed class ContainerUpdateService(
                 UpdateRecipe = report.Recipe?.Id is { } recipe ? Cut(recipe, 40) : null,
                 UpdateRecipeAllowed = report.Recipe?.Allowed == true,
             };
+            KeepLastRun(container, previous);
             db.Containers.Add(container);
 
             if (notifier is not null && before.GetValueOrDefault(container.Name) is { } old && StopReason(old, container) is { } reason)
@@ -338,6 +340,32 @@ public sealed class ContainerUpdateService(
         }
 
         static string Cut(string value, int max) => value.Length > max ? value[..max] : value;
+    }
+
+    /// <summary>
+    /// Ein Update legt gestoppte Container neu an, ohne sie zu starten. Für Docker sind sie dann nie gelaufen; damit man weiter
+    /// sieht, ob sie seit gestern oder seit Jahren aus sind, gilt der letzte Lauf des Vorgängers (gleicher Name, oder nach einer
+    /// Umbenennung durch Compose der einzige bisherige Container des Dienstes).
+    /// </summary>
+    public static void KeepLastRun(ContainerInfo now, IReadOnlyCollection<ContainerInfo> previous)
+    {
+        if (now.State != "created" || now.StartedAt is not null || now.FinishedAt is not null)
+        {
+            return;
+        }
+
+        var old = previous.FirstOrDefault(c => c.Name == now.Name);
+        if (old is null && now.ComposeProject is not null
+            && previous.Where(c => c.ComposeProject == now.ComposeProject && c.ComposeService == now.ComposeService).ToList() is [var only])
+        {
+            old = only;
+        }
+
+        if (old is not null)
+        {
+            now.StartedAt = old.StartedAt;
+            now.FinishedAt = old.State is "running" or "restarting" or "paused" ? old.SeenAt : old.FinishedAt;
+        }
     }
 
     /// <summary>

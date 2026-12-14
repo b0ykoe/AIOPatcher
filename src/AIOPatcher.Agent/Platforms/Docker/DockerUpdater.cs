@@ -82,6 +82,9 @@ public static partial class DockerUpdater
     /// <summary>Gilt als laufend (nach dem Update wieder gestartet): running, restarting, paused.</summary>
     public static bool WasRunning(string? state) => state is "running" or "restarting" or "paused";
 
+    /// <summary>Gleiches Projekt, gleicher Ordner, gleiche Dateien = ein Compose-Aufruf.</summary>
+    public static string ProjectKey(ComposeInfo compose) => $"{compose.Project}|{compose.WorkingDir}|{string.Join(',', compose.ConfigFiles)}";
+
     /// <summary>
     /// Container nach Compose-Projekt bündeln (gleiches Projekt, gleicher Ordner, gleiche Dateien = ein Aufruf). Was sich nicht
     /// per Compose aktualisieren lässt, kommt mit Grund in Skipped.
@@ -100,18 +103,18 @@ public static partial class DockerUpdater
                 continue;
             }
 
-            var key = $"{compose!.Project}|{compose.WorkingDir}|{string.Join(',', compose.ConfigFiles)}";
+            var key = ProjectKey(compose!);
             var index = keys.IndexOf(key);
             if (index < 0)
             {
                 keys.Add(key);
-                projects.Add((compose, []));
+                projects.Add((compose!, []));
                 index = projects.Count - 1;
             }
 
             if (projects[index].Targets.All(t => t.Name != name))
             {
-                projects[index].Targets.Add(new UpdateTarget(name, compose.Service, WasRunning(state), imageId, image));
+                projects[index].Targets.Add(new UpdateTarget(name, compose!.Service, WasRunning(state), imageId, image));
             }
         }
 
@@ -126,8 +129,8 @@ public static partial class DockerUpdater
 
     /// <summary>
     /// Compose-Befehl für mehrere Dienste. Kennt Compose einen davon nicht ("no such service"), bricht es für alle ab und nennt
-    /// nur den ersten: diesen weglassen und mit den übrigen wiederholen. Bewusst erst nach der Meldung statt vorab per
-    /// "config --services": das verschweigt Dienste in inaktiven Profilen.
+    /// nur den ersten: diesen weglassen und mit den übrigen wiederholen. Die Inventur erkennt solche Container schon vorher; hier
+    /// geht es um alles, was sich seitdem geändert hat oder sich nicht prüfen ließ (z. B. docker-compose v1).
     /// </summary>
     /// <param name="run">Führt den Befehl für diese Dienste aus, reicht jede Ausgabezeile weiter und liefert den Exitcode.</param>
     public static async Task<(bool Success, List<string> Missing)> RunForKnownServicesAsync(
@@ -342,7 +345,7 @@ public static partial class DockerUpdater
             // Übrig gebliebene Container halten die anderen Dienste des Projekts nicht auf
             foreach (var target in targets.Where(t => missing.Contains(t.Service)))
             {
-                var reason = $"{target.Name}: service {target.Service} is not in {string.Join(", ", compose.ConfigFiles)} (removed, renamed or in an inactive profile). "
+                var reason = $"{target.Name}: service {target.Service} is not in {string.Join(", ", compose.ConfigFiles)} (removed or renamed). "
                     + "The container was not changed; remove it if it is no longer needed.";
                 log($"[agent] {reason}");
                 results.Add(new TargetResult(target.Name, false, "", SkipReason: reason));

@@ -63,9 +63,13 @@ public sealed class ContainerUpdateTests
     [InlineData("app", "web", true, "/srv/app/compose.yml", null)]
     [InlineData("app", "web", false, "/data/compose/3/docker-compose.yml", "portainer")]
     [InlineData("app", "web", false, "/srv/gone.yml", "noFile")]
-    public void Server_UpdateBlocker(string? project, string? service, bool found, string? files, string? expected)
+    [InlineData("app", "web", true, "/srv/app/compose.yml", "noService", true)]
+    public void Server_UpdateBlocker(string? project, string? service, bool found, string? files, string? expected, bool serviceMissing = false)
     {
-        var container = new ContainerInfo { Name = "x", Image = "nginx", ComposeProject = project, ComposeService = service, ComposeFilesFound = found, ComposeFiles = files };
+        var container = new ContainerInfo
+        {
+            Name = "x", Image = "nginx", ComposeProject = project, ComposeService = service, ComposeFilesFound = found, ComposeFiles = files, ComposeServiceMissing = serviceMissing,
+        };
         Assert.Equal(expected, container.UpdateBlocker);
     }
 

@@ -8,12 +8,16 @@ namespace AIOPatcher.Agent.Platforms.Docker;
 /// <summary>
 /// Docker-Container über die docker-CLI, auch gestoppte (Status, Exit-Code, Healthcheck). Nur lesen: ob ein neueres
 /// Image existiert, prüft der Server zentral gegen die Registry (gecacht pro Image). Selbst gebaute Compose-Dienste
-/// bringen ihr Basis-Image mit (<see cref="DockerBuild"/>). Aktualisieren: <see cref="DockerUpdater"/>.
+/// bringen ihr Basis-Image mit (<see cref="DockerBuild"/>); steht der Dienst eines Containers nicht mehr in seiner
+/// Compose-Datei, ist er übrig geblieben. Aktualisieren: <see cref="DockerUpdater"/>.
 /// </summary>
 public static class DockerInventory
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
     private const int MaxContainers = 200;
+
+    /// <summary>So lange fragt eine Inventur höchstens "compose config" ab; Projekte danach bleiben ungeprüft.</summary>
+    private static readonly TimeSpan ComposeBudget = TimeSpan.FromSeconds(90);
 
     /// <summary>
     /// "docker inspect" als JSON lesen, ohne --format: Ein Go-Template bricht je Container ab, wenn ein Feld fehlt (z. B.
@@ -63,7 +67,7 @@ public static class DockerInventory
             containers = containers
                 .Select(c => c with { RepoDigests = c.ImageId is not null && images.TryGetValue(c.ImageId, out var d) ? d : [] })
                 .ToList();
-            return await WithBuildInfoAsync(containers, ct);
+            return await WithComposeDetailsAsync(containers, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -72,32 +76,50 @@ public static class DockerInventory
     }
 
     /// <summary>
-    /// Selbst gebaute Compose-Dienste (Image ohne Registry-Digest): Dockerfile und Basis-Image aus "compose config",
-    /// dazu die Digests der lokalen Kopie des Basis-Images. Fehler hier lassen die Inventur nicht scheitern.
+    /// Was "compose config" je Projekt verrät: ob der Dienst eines Containers noch in der Compose-Datei steht, und bei selbst
+    /// gebauten Diensten (Image ohne Registry-Digest) Dockerfile und Basis-Image, dazu die Digests der lokalen Kopie des
+    /// Basis-Images. Fehler hier lassen die Inventur nicht scheitern.
     /// </summary>
-    private static async Task<List<ContainerReport>> WithBuildInfoAsync(List<ContainerReport> containers, CancellationToken ct)
+    private static async Task<List<ContainerReport>> WithComposeDetailsAsync(List<ContainerReport> containers, CancellationToken ct)
     {
-        var local = containers.Where(c => c is { RepoDigests.Count: 0, Compose.FilesFound: true }).ToList();
-        if (local.Count == 0)
+        // Selbst gebaute zuerst: Reicht die Zeit nicht für alle, fehlt eher der Verwaist-Hinweis als das Basis-Image
+        var projects = containers.Where(c => c.Compose is { FilesFound: true }).GroupBy(c => DockerUpdater.ProjectKey(c.Compose!))
+            .OrderByDescending(g => g.Any(IsLocal)).ToList();
+        if (projects.Count == 0 || await DockerUpdater.FindComposeAsync(ct) is not { Length: 2 } command)
         {
             return containers;
         }
 
+        var services = new Dictionary<string, IReadOnlySet<string>>();
         var builds = new Dictionary<(string Project, string Service), BuildInfo>();
-        foreach (var project in local.GroupBy(c => c.Compose!.Project).Take(20))
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var project in projects.TakeWhile(_ => elapsed.Elapsed < ComposeBudget))
         {
             try
             {
-                foreach (var (service, build) in await DockerBuild.ProjectAsync(project.First().Compose!, ct))
+                var compose = project.First().Compose!;
+                var config = await DockerBuild.ConfigAsync(command, compose, allProfiles: true, ct);
+                if (config is not null && DockerBuild.ServiceNames(config) is { } names)
                 {
-                    builds[(project.Key, service)] = build;
+                    services[project.Key] = names;
+                }
+
+                // Mit allen Profilen kaputt (z. B. Variable nur dort nötig): für das Basis-Image reichen die aktiven
+                if (project.Any(IsLocal) && (config ?? await DockerBuild.ConfigAsync(command, compose, allProfiles: false, ct)) is { } forBuilds)
+                {
+                    foreach (var (service, build) in DockerBuild.Builds(forBuilds))
+                    {
+                        builds[(project.Key, service)] = build;
+                    }
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // ohne Build-Angaben weiter
+                // ohne diese Angaben weiter
             }
         }
+
+        containers = WithServiceFound(containers, services);
 
         var baseImages = builds.Values.Select(b => b.BaseImage).OfType<string>().Distinct().ToArray();
         var baseDigests = new Dictionary<string, IReadOnlyList<string>>();
@@ -123,7 +145,7 @@ public static class DockerInventory
             }
         }
 
-        return containers.Select(c => c.Compose is { } compose && builds.TryGetValue((compose.Project, compose.Service), out var build) && c.RepoDigests is { Count: 0 }
+        return containers.Select(c => c.Compose is { } compose && IsLocal(c) && builds.TryGetValue((DockerUpdater.ProjectKey(compose), compose.Service), out var build)
                 ? c with { Build = build with { BaseRepoDigests = build.BaseImage is { } b ? baseDigests.GetValueOrDefault(b) ?? [] : [] } }
                 : c)
             .ToList();
@@ -212,6 +234,14 @@ public static class DockerInventory
             : value;
         return DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at.UtcDateTime : null;
     }
+
+    private static bool IsLocal(ContainerReport c) => c.RepoDigests is { Count: 0 };
+
+    /// <summary>Je Container, ob sein Dienst noch in den Compose-Dateien steht (Dienste je <see cref="DockerUpdater.ProjectKey"/>); ohne Angabe bleibt es offen.</summary>
+    public static List<ContainerReport> WithServiceFound(IEnumerable<ContainerReport> containers, IReadOnlyDictionary<string, IReadOnlySet<string>> services) =>
+        containers.Select(c => c.Compose is { } compose && services.TryGetValue(DockerUpdater.ProjectKey(compose), out var known)
+            ? c with { Compose = compose with { ServiceFound = known.Contains(compose.Service) } }
+            : c).ToList();
 
     /// <summary>Compose-Herkunft aus den Labels; null, wenn der Container nicht per Compose gestartet wurde.</summary>
     public static ComposeInfo? ComposeFromLabels(IReadOnlyDictionary<string, string> labels, Func<string, bool> fileExists)

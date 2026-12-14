@@ -100,7 +100,7 @@ public static class HostEndpoints
     public sealed record UpdateDto(string Name, string? CurrentVersion, string? AvailableVersion, bool IsSecurity, string? Classification, DateTime FirstSeenAt, bool IsHeld,
         string? Cves, bool IsKev, double? MaxEpss, double? MaxCvss, int FailedAttempts = 0, string? LastFailureCode = null, DateTime? LastFailureAt = null);
 
-    /// <param name="UpdateBlocker">Warum "Aktualisieren" nicht geht: "notCompose", "portainer", "noFile", "agent" (Agent zu alt); null = geht.</param>
+    /// <param name="UpdateBlocker">Warum "Aktualisieren" nicht geht: "notCompose", "portainer", "noFile", "noService" (übrig geblieben), "agent" (Agent zu alt); null = geht.</param>
     /// <param name="Recipe">Update-Rezept des Compose-Projekts (z. B. mailcow update.sh): ersetzt "Aktualisieren" durch das Skript der App.</param>
     /// <param name="LocalImage">Image aus keiner Registry (selbst gebaut); ohne <paramref name="BaseImage"/> nicht prüfbar.</param>
     /// <param name="BaseImage">Selbst gebaut per Compose: Basis-Image; UpdateAvailable bezieht sich dann darauf (Update = neu bauen).</param>
@@ -891,6 +891,8 @@ public static class HostEndpoints
                 "portainer" => L.T("Der Container gehört zu einem Portainer-Stack. Bitte in Portainer „Pull and redeploy“ verwenden.",
                     "The container belongs to a Portainer stack. Please use \"Pull and redeploy\" in Portainer."),
                 "noFile" => L.T("Die Compose-Datei des Containers liegt nicht (mehr) auf dem Host.", "The container's compose file is no longer on the host."),
+                "noService" => L.T($"Der Dienst {container.ComposeService} steht nicht mehr in der Compose-Datei ({container.ComposeFiles}). Der Container ist übrig geblieben; wird er nicht mehr gebraucht, kann er gelöscht werden.",
+                    $"The service {container.ComposeService} is no longer in the compose file ({container.ComposeFiles}). The container is a leftover; remove it if it is no longer needed."),
                 _ => L.T("Der Container wurde nicht per Docker Compose gestartet; bitte mit dem Werkzeug aktualisieren, das ihn angelegt hat.",
                     "The container was not started with Docker Compose; please update it with the tool that created it."),
             }, statusCode: StatusCodes.Status409Conflict);

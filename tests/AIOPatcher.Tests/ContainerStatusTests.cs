@@ -225,6 +225,76 @@ public sealed class ContainerStatusTests : IDisposable
     }
 
     [Fact]
+    public void Leftovers_AreRecognizedByTheServicesInTheComposeFile()
+    {
+        var names = DockerBuild.ServiceNames("""{"name":"is_javadoc","services":{"client":{"image":"nginx"},"worker":{"image":"x","profiles":["extra"]}}}""");
+        Assert.Equal(["client", "worker"], names!.Order());
+        Assert.Null(DockerBuild.ServiceNames("no json")); // nichts behaupten
+        Assert.Null(DockerBuild.ServiceNames("""{"name":"x"}"""));
+
+        var compose = new ComposeInfo("is_javadoc", "client", "/srv/is_javadoc", ["/srv/is_javadoc/docker-compose.yml"], true);
+        ContainerReport C(string name, ComposeInfo? info) => new(name, "nginx", null, null, "exited", info);
+        var result = DockerInventory.WithServiceFound(
+            [
+                C("is_javadoc_client_1", compose), C("is_javadoc_nginx_1", compose with { Service = "nginx" }),
+                C("moved", compose with { WorkingDir = "/old", ConfigFiles = ["/old/docker-compose.yml"] }), // andere Datei, nicht geprüft
+                C("standalone", null),
+            ],
+            new Dictionary<string, IReadOnlySet<string>> { [DockerUpdater.ProjectKey(compose)] = names! });
+        Assert.Equal([true, false, null, null], result.Select(c => c.Compose?.ServiceFound));
+    }
+
+    [Fact]
+    public async Task Leftover_BlocksUpdates_UnknownDoesNot()
+    {
+        var host = Host();
+        var compose = new ComposeInfo("shortener", "shlink", "/srv/s", ["/srv/s/docker-compose.yml"], true);
+        await ContainerUpdateService.ReplaceContainersAsync(_db, host,
+        [
+            new ContainerReport("kept", "nginx", null, null, "running", compose with { ServiceFound = true }),
+            new ContainerReport("leftover", "nginx", null, null, "running", compose with { Service = "web", ServiceFound = false }),
+            new ContainerReport("unknown", "nginx", null, null, "running", compose), // älterer Agent
+        ], Now, CancellationToken.None);
+        await _db.SaveChangesAsync();
+
+        var blockers = await _db.Containers.OrderBy(c => c.Name).ToListAsync();
+        Assert.Equal([null, "noService", null], blockers.Select(c => c.UpdateBlocker));
+    }
+
+    [Fact]
+    public async Task LastRun_SurvivesTheUpdateOfAStoppedContainer()
+    {
+        var host = Host();
+        var ended = Now.AddDays(-400);
+        var compose = new ComposeInfo("is_javadoc", "client", "/srv/j", ["/srv/j/docker-compose.yml"], true);
+        async Task<ContainerInfo> Report(DateTime at, params ContainerReport[] reports)
+        {
+            await ContainerUpdateService.ReplaceContainersAsync(_db, host, reports, at, CancellationToken.None);
+            await _db.SaveChangesAsync();
+            return await _db.Containers.AsNoTracking().OrderBy(c => c.Name).FirstAsync();
+        }
+
+        var old = new ContainerReport("is_javadoc_client_1", "nginx", "sha256:old", null, "exited", compose, "cid1", 0, ended.AddDays(-1), ended);
+        Assert.Equal(ended, (await Report(Now, old)).FinishedAt);
+
+        // Update: Compose legt ihn neu an (hier auch noch unter neuem Namen); Docker kennt keinen Lauf mehr
+        var fresh = new ContainerReport("is_javadoc-client-1", "nginx", "sha256:new", null, "created", compose, "cid2", 0);
+        Assert.Equal(ended, (await Report(Now.AddMinutes(1), fresh)).FinishedAt);
+        Assert.Equal(ended, (await Report(Now.AddMinutes(31), fresh)).FinishedAt); // bleibt über weitere Meldungen
+
+        // Danach wirklich gestartet: es gilt wieder, was Docker sagt
+        var started = Now.AddHours(1);
+        var running = await Report(started, fresh with { State = "running", StartedAt = started });
+        Assert.Equal((started, (DateTime?)null), (running.StartedAt, running.FinishedAt));
+
+        // Lief bis zuletzt und wurde nur neu angelegt: zuletzt gesehen zählt
+        Assert.Equal(started, (await Report(started.AddHours(1), fresh)).FinishedAt);
+
+        // Neuer Container ohne Vorgänger: nichts erfinden
+        Assert.Null((await Report(started.AddHours(2), new ContainerReport("brandnew", "redis", null, null, "created"))).FinishedAt);
+    }
+
+    [Fact]
     public async Task SelfBuiltImages_CheckTheBaseImage_LocalImagesWithoutBuildAreNotChecked()
     {
         var host = Host();

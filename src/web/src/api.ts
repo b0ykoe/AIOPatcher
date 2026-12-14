@@ -249,7 +249,7 @@ export interface ContainerItem {
   /** "projekt/dienst", wenn per Docker Compose gestartet */
   compose: string | null;
   /** warum "Aktualisieren" nicht geht; null = geht */
-  updateBlocker: "notCompose" | "portainer" | "noFile" | "agent" | null;
+  updateBlocker: "notCompose" | "portainer" | "noFile" | "noService" | "agent" | null;
   exitCode: number | null;
   startedAt: string | null;
   finishedAt: string | null;

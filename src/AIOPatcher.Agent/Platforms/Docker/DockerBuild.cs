@@ -24,10 +24,37 @@ public static partial class DockerBuild
             return [];
         }
 
+        return await ConfigAsync(command, compose, allProfiles: false, ct) is { } config ? Builds(config) : [];
+    }
+
+    /// <summary>"docker compose config" als JSON; null, wenn es nicht geht (z. B. fehlende Variable, kaputte Datei).</summary>
+    /// <param name="command">"docker compose" (v2); v1 kennt kein JSON.</param>
+    /// <param name="allProfiles">Auch Dienste in inaktiven Profilen, sonst verschweigt Compose sie.</param>
+    public static async Task<string?> ConfigAsync(string[] command, ComposeInfo compose, bool allProfiles, CancellationToken ct)
+    {
         var workDir = compose.WorkingDir is { } d && Directory.Exists(d) ? d : null;
-        var config = await ProcessRunner.RunAsync(command[0], [.. command.Skip(1), .. DockerUpdater.ProjectArguments(compose), "config", "--format", "json"],
-            Timeout, ct, workingDirectory: workDir);
-        return config.Success ? ParseConfig(config.StandardOutput, File.Exists, ReadDockerfile) : [];
+        string[] profiles = allProfiles ? ["--profile", "*"] : [];
+        var config = await ProcessRunner.RunAsync(command[0],
+            [.. command.Skip(1), .. DockerUpdater.ProjectArguments(compose), .. profiles, "config", "--format", "json"], Timeout, ct, workingDirectory: workDir);
+        return config.Success ? config.StandardOutput : null;
+    }
+
+    public static Dictionary<string, BuildInfo> Builds(string config) => ParseConfig(config, File.Exists, ReadDockerfile);
+
+    /// <summary>Alle Dienste aus "docker compose config --format json"; null, wenn die Ausgabe keine Dienste nennt (dann nichts behaupten).</summary>
+    public static HashSet<string>? ServiceNames(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("services", out var services) && services.ValueKind == JsonValueKind.Object
+                ? services.EnumerateObject().Select(s => s.Name).ToHashSet(StringComparer.Ordinal)
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Dienste mit build: aus "docker compose config --format json" (Pfade dort schon absolut).</summary>

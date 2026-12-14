@@ -83,6 +83,11 @@ public sealed class ContainerInfo
 
     public int? ExitCode { get; set; }
     public DateTime? StartedAt { get; set; }
+
+    /// <summary>
+    /// Letztes Ende. Legt ein Update einen gestoppten Container neu an, kennt Docker seinen letzten Lauf nicht mehr; dann steht
+    /// hier der des Vorgängers (<see cref="Services.Security.ContainerUpdateService.KeepLastRun"/>).
+    /// </summary>
     public DateTime? FinishedAt { get; set; }
 
     /// <summary>Healthcheck: "healthy", "unhealthy", "starting"; null ohne Healthcheck.</summary>
@@ -116,6 +121,9 @@ public sealed class ContainerInfo
     /// <summary>Liegen alle Compose-Dateien auf dem Host? (Portainer-Stacks: nein)</summary>
     public bool ComposeFilesFound { get; set; }
 
+    /// <summary>Übrig geblieben: Die Compose-Dateien sind da, der Dienst steht aber nicht mehr darin. false auch, wenn der Agent es nicht prüfen konnte.</summary>
+    public bool ComposeServiceMissing { get; set; }
+
     /// <summary>Update-Rezept des Compose-Projekts (z. B. "mailcow"): hat Vorrang vor pull/up. null = keins.</summary>
     [System.ComponentModel.DataAnnotations.MaxLength(40)]
     public string? UpdateRecipe { get; set; }
@@ -123,10 +131,10 @@ public sealed class ContainerInfo
     /// <summary>Lokale Policy des Hosts erlaubt das Rezept (allowUpdateRecipes und Container-Updates).</summary>
     public bool UpdateRecipeAllowed { get; set; }
 
-    /// <summary>Warum sich der Container nicht per Klick aktualisieren lässt: "notCompose", "portainer", "noFile"; null = geht.</summary>
+    /// <summary>Warum sich der Container nicht per Klick aktualisieren lässt: "notCompose", "portainer", "noFile", "noService"; null = geht.</summary>
     public string? UpdateBlocker =>
         ComposeProject is null || ComposeService is null ? "notCompose"
-        : ComposeFilesFound ? null
+        : ComposeFilesFound ? ComposeServiceMissing ? "noService" : null
         : (ComposeFiles ?? "").Split(',').Any(f => f.StartsWith("/data/compose/", StringComparison.Ordinal)) ? "portainer"
         : "noFile";
 }

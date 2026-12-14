@@ -214,7 +214,10 @@ public sealed record BuildInfo(string Context, string? Dockerfile, IReadOnlyList
 /// Compose-Herkunft eines Containers aus seinen Labels (com.docker.compose.*). FilesFound: alle Compose-Dateien liegen
 /// auf dem Host (bei Portainer-Stacks liegen sie in Portainers Datenbereich, z. B. /data/compose/12/…).
 /// </summary>
-public sealed record ComposeInfo(string Project, string Service, string? WorkingDir, IReadOnlyList<string> ConfigFiles, bool FilesFound);
+/// <param name="ServiceFound">Steht der Dienst noch in den Compose-Dateien? false = übrig gebliebener Container; null = nicht geprüft
+/// (Dateien fehlen, "compose config" geht nicht, älterer Agent).</param>
+public sealed record ComposeInfo(string Project, string Service, string? WorkingDir, IReadOnlyList<string> ConfigFiles, bool FilesFound,
+    bool? ServiceFound = null);
 
 /// <param name="Holds">Muster zurückgehaltener Updates (siehe <see cref="HoldPatterns"/>). Ältere Server senden nichts.</param>
 /// <param name="Packages">AppUpdate: winget-IDs der zu aktualisierenden Programme.</param>

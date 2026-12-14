@@ -387,6 +387,9 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("ComposeServiceMissing")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ContainerId")
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");

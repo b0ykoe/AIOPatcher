@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router";
 import { ActionIcon, Alert, Anchor, Badge, Box, Button, Card, Code, Group, Loader, Modal, Select, Stack, Switch, Table, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { IconAlertTriangle, IconArrowRight, IconArrowsSort, IconBox, IconDownload, IconHammer, IconInfoCircle, IconRefresh, IconScript, IconServer, IconStack2 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, formatRelative, type ContainerItem, type ContainerManagement, type ContainerRecipe, type ContainerVulnList } from "../api";
+import { api, formatDateTime, formatRelative, type ContainerItem, type ContainerManagement, type ContainerRecipe, type ContainerVulnList } from "../api";
 import { useCan } from "../App";
 import { FeatureOffHint, useFeatures } from "../features";
 import { t as tGlobal } from "../i18n";
@@ -47,7 +47,10 @@ const stateLabel = {
   removing: "containers.state_removing",
 } as const;
 
-/** Status mit Farbe: läuft (grün), ungesund (orange), abgestürzt (rot), sauber beendet (grau); darunter seit wann und Exit-Code. */
+/** Wann ein Container, der nicht läuft, zuletzt lief; null, wenn er läuft oder es nicht bekannt ist. */
+const lastRan = (c: ContainerItem) => (["exited", "dead", "created"].includes((c.state ?? "").toLowerCase()) ? c.finishedAt : null);
+
+/** Status mit Farbe: läuft (grün), ungesund (orange), abgestürzt (rot), sauber beendet (grau); darunter seit wann bzw. letzter Lauf und Exit-Code. */
 function StateCell({ c }: { c: ContainerItem }) {
   const { t } = useTranslation();
   const state = (c.state ?? "").toLowerCase();
@@ -57,15 +60,20 @@ function StateCell({ c }: { c: ContainerItem }) {
     : state === "restarting" ? "yellow" : "gray";
   const label = state === "running" && c.health === "unhealthy" ? t("containers.unhealthy")
     : state in stateLabel ? t(stateLabel[state as keyof typeof stateLabel]) : (c.state ?? "–");
-  const since = state === "running" ? c.startedAt : stopped ? c.finishedAt : null;
-  const detail = [since ? t("containers.since", { when: formatRelative(since) }) : null, stopped && c.exitCode != null ? t("containers.exitCode", { code: c.exitCode }) : null]
-    .filter(Boolean).join(" · ");
+  const ended = lastRan(c);
+  const details = [
+    state === "running" && c.startedAt ? t("containers.since", { when: formatRelative(c.startedAt) }) : null,
+    ended ? t("containers.lastRan", { when: formatRelative(ended) }) : null,
+    stopped && c.exitCode != null ? t("containers.exitCode", { code: c.exitCode }) : null,
+  ].filter((x) => x !== null);
+  const hint = [c.restartPolicy ? t("containers.restartPolicy", { policy: c.restartPolicy }) : null, ended ? t("containers.lastRan", { when: formatDateTime(ended) }) : null]
+    .filter(Boolean).join("\n");
   return (
     <Stack gap={2} align="flex-start">
-      <Tooltip label={t("containers.restartPolicy", { policy: c.restartPolicy })} disabled={!c.restartPolicy}>
+      <Tooltip label={hint} disabled={!hint} style={{ whiteSpace: "pre" }}>
         <Badge size="sm" variant="light" color={color}>{label}</Badge>
       </Tooltip>
-      {detail && <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>{detail}</Text>}
+      {details.map((d) => <Text key={d} size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>{d}</Text>)}
     </Stack>
   );
 }
@@ -226,6 +234,9 @@ const serviceOf = (c: ContainerItem) => c.compose?.split("/").slice(1).join("/")
 const wasRunning = (c: ContainerItem) => ["running", "restarting", "paused"].includes((c.state ?? "").toLowerCase());
 /** Geht bei "Alle aktualisieren" mit: neues Image, per Compose aktualisierbar, kein eigenes Update-Skript. */
 const updatable = (c: ContainerItem) => c.updateAvailable && !c.updateBlocker && !c.recipe;
+
+/** Compose-Datei weg oder Dienst nicht mehr darin: steht als Badge am Namen, auch wenn es gerade kein neues Image gibt. */
+const isLeftover = (c: ContainerItem) => c.updateBlocker === "noFile" || c.updateBlocker === "noService";
 
 /** Ein Stack: Compose-Projekt, oder ein einzelner Container ohne Compose (eigene Einheit mit einem Container). */
 export interface ContainerStack {
@@ -388,7 +399,7 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
           {c.baseImage
             ? t("containers.rebuildText", { image: c.baseImage, compose: c.compose ?? "" })
             : t("containers.updateText", { image: c.image, compose: c.compose ?? "" })}
-          {!wasRunning(c) && <><br /><br />{t("containers.updateStoppedNote")}</>}
+          {!wasRunning(c) && <><br /><br />{t("containers.updateStoppedNote")}{lastRan(c) && ` (${t("containers.lastRan", { when: formatRelative(lastRan(c)) })})`}</>}
         </>
       ),
       confirmLabel: c.baseImage ? t("containers.rebuild") : t("containers.update"),
@@ -455,7 +466,8 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
           {t("containers.updateAllText")}
           <br /><br />
           <b>{t("containers.updateAllList")}</b> {names(todo)}
-          {stopped.length > 0 && <><br /><b>{t("containers.updateAllStopped")}</b> {names(stopped)}</>}
+          {stopped.length > 0 && <><br /><b>{t("containers.updateAllStopped")}</b> {stopped
+            .map((c) => (lastRan(c) ? `${c.name} (${t("containers.lastRan", { when: formatRelative(lastRan(c)) })})` : c.name)).join(", ")}</>}
           {skipped.length > 0 && (
             <><br /><b>{t("containers.updateAllSkipped")}</b> {skipped.map((c) => `${c.name} (${skipReason(c)})`).join(", ")}</>
           )}
@@ -486,7 +498,10 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
   const stacks = containerStacks(sorted).filter((s) => !onlyOutdated || s.items.some((c) => c.updateAvailable));
   const hostLink = hostId ? `/hosts/${hostId}?tab=containers` : null;
 
-  /** Letzte Spalte: Update-Knopf, sonst warum nicht (Update-Skript, kein Compose, Datei fehlt …). */
+  const blockerHint = (c: ContainerItem) =>
+    t(`containers.blocker.${c.updateBlocker ?? "agent"}`, { service: serviceOf(c) ?? "", files: c.composeFiles?.split(",").join(", ") || "Compose" });
+
+  /** Letzte Spalte: Update-Knopf, sonst warum nicht (Update-Skript, kein Compose …); Übriggebliebene tragen den Grund am Namen. */
   const action = (c: ContainerItem) => c.updateAvailable && (c.recipe ? (
     <Tooltip label={t("containers.recipeRowHint", { app: c.recipe.app, name: c.recipe.name })} multiline w={300}>
       <Group gap={4} wrap="nowrap" c="dimmed" style={{ cursor: "help" }}>
@@ -494,8 +509,8 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
         <Text size="xs">{t("containers.recipeRow", { name: c.recipe.name })}</Text>
       </Group>
     </Tooltip>
-  ) : c.updateBlocker ? (
-    <Tooltip label={t(`containers.blocker.${c.updateBlocker}`)} multiline w={300}>
+  ) : isLeftover(c) ? null : c.updateBlocker ? (
+    <Tooltip label={blockerHint(c)} multiline w={300}>
       <Group gap={4} wrap="nowrap" c="dimmed" style={{ cursor: "help" }}>
         <IconInfoCircle size={14} />
         <Text size="xs">{t(`containers.blockerShort.${c.updateBlocker}`)}</Text>
@@ -510,7 +525,14 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
 
   const nameBlock = (c: ContainerItem) => (
     <>
-      <Text size="sm" fw={600} style={{ overflowWrap: "anywhere" }}>{c.name}</Text>
+      <Group gap={6}>
+        <Text size="sm" fw={600} style={{ overflowWrap: "anywhere" }}>{c.name}</Text>
+        {isLeftover(c) && (
+          <Tooltip label={blockerHint(c)} multiline w={320}>
+            <Badge size="sm" color="orange" style={{ cursor: "help", flexShrink: 0 }}>{t(`containers.blockerShort.${c.updateBlocker ?? "agent"}`)}</Badge>
+          </Tooltip>
+        )}
+      </Group>
       {serviceOf(c) && serviceOf(c) !== c.name && <Text size="xs" c="dimmed">{t("containers.service", { service: serviceOf(c) })}</Text>}
     </>
   );

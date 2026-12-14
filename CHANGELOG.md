@@ -8,6 +8,21 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+
+- **Leftover containers are marked:** the agent now looks into the compose file of every stack and checks whether the
+  service of each container is still in it. If it was removed or renamed, the container carries the badge **leftover**
+  in the **Containers** tab, with the service and the file in the tooltip. Such a container cannot be updated through
+  Compose, so the update button is gone and "Update all" lists it under "Skipped" beforehand instead of failing on it.
+  If the whole compose file or its folder is gone, **file missing** now shows at the name as well, not only once there
+  is a new image.
+
+### Improved
+
+- **When a stopped container last ran:** the **Containers** tab now says "last ran 812 days ago" (exact time in the
+  tooltip), and so do the dialogs before an update. This also survives the update: a stopped container is recreated
+  without being started, and Docker then no longer knows that it ever ran. AIOPatcher keeps the last known time.
+
 ### Fixed
 
 - **Leftover containers no longer block the rest of their stack:** if a container's service had since been removed
@@ -21,7 +36,11 @@ Written for users, not as a list of commits.
 
 ### Upgrade notes
 
-- **Both fixes come with the agent:** they take effect on a host once its agent has updated itself.
+- **Leftovers and both fixes come with the agent:** they take effect on a host once its agent has updated itself.
+  Checking for leftovers needs Compose v2 (`docker compose`); with the old `docker-compose` they only show up during
+  an update.
+- For stopped containers that were updated before this version, the time of their last run is already lost; they show
+  "created" without a time.
 
 ## [0.21.1] - 2026-12-08
 
