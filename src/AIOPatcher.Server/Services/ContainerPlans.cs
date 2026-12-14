@@ -32,8 +32,47 @@ public static class ContainerPlans
         return containers
             .Where(c => digests.TryGetValue(c.Reference!, out var remote) && !c.HasDigest(remote))
             .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
-            // Apps mit eigenem Update-Skript (z. B. mailcow) laufen für sich, siehe HostEndpoints.UpdateAllSelection
+            // Apps mit eigenem Update-Skript (z. B. mailcow) laufen für sich, siehe HostEndpoints.UpdateAllSelection und AppsAsync
             .ToLookup(c => c.HostId, c => new Candidate(c, digests[c.Reference!], c.UpdateBlocker ?? (c.UpdateRecipe is null ? null : "recipe")));
+    }
+
+    /// <summary>App mit eigenem Update-Skript (Update-Rezept, z. B. mailcow): das ganze Compose-Projekt, es wird nur am Stück aktualisiert.</summary>
+    /// <param name="Containers">Alle Container des Projekts, nach Namen.</param>
+    public sealed record App(string Recipe, string? Project, IReadOnlyList<ContainerInfo> Containers)
+    {
+        /// <summary>Steht im Auftrag für das Projekt: Der Agent findet darüber Ordner und Rezept.</summary>
+        public ContainerInfo Container => Containers[0];
+        public string Name => UpdateRecipeCatalog.Find(Recipe)?.App ?? Recipe;
+        public string? Installed => Container.UpdateRecipeVersion;
+        public string? Available => Container.UpdateRecipeAvailable;
+
+        /// <summary>Warum ein Plan das Skript jetzt nicht startet; null = es gibt eine neue Version, und er darf.</summary>
+        public string? Blocker =>
+            !Container.UpdateRecipeAllowed ? "notAllowed"
+            : Container.UpdateRecipeCheckedAt is null ? "notChecked"
+            : Container.UpdateRecipeError is not null ? "checkFailed"
+            : Available is null ? "current"
+            : null;
+
+        /// <summary>"mailcow: dockerized 2026-11b (installiert: 2026-09)"</summary>
+        public string NewVersion => $"{Name} {Available}" + (Installed is null ? "" : L.T($" (installiert: {Installed})", $" (installed: {Installed})"));
+    }
+
+    public static async Task<ILookup<Guid, App>> AppsAsync(AppDbContext db, IReadOnlyCollection<Guid> hostIds, CancellationToken ct) =>
+        (await db.Containers.AsNoTracking().Where(c => hostIds.Contains(c.HostId) && c.UpdateRecipe != null).ToListAsync(ct))
+        .GroupBy(c => (c.HostId, c.UpdateRecipe, c.ComposeProject))
+        .OrderBy(g => g.Key.ComposeProject, StringComparer.OrdinalIgnoreCase)
+        .ToLookup(g => g.Key.HostId, g => new App(g.Key.UpdateRecipe!, g.Key.ComposeProject, g.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList()));
+
+    /// <summary>
+    /// Gehört die App zur Auswahl der Gruppe? Muster gelten für die App als Ganzes (Name des Rezepts, Compose-Projekt), nicht für
+    /// ihre einzelnen Container: Das Skript aktualisiert ohnehin alle zusammen, auch die mitgelieferte Datenbank.
+    /// </summary>
+    public static bool Matches(string? include, string? exclude, App app)
+    {
+        string?[] candidates = [app.Recipe, app.Project];
+        return !HoldPatterns.IsHeld(SplitPatterns(exclude), candidates)
+               && (string.IsNullOrEmpty(include) || HoldPatterns.IsHeld(SplitPatterns(include), candidates));
     }
 
     /// <summary>Muster aus der Eingabe säubern ("nginx, *db* " → "nginx,*db*"); null = keine.</summary>
@@ -80,10 +119,11 @@ public static class ContainerPlans
     }
 
     /// <summary>So viele Namen, wie in einen Auftrag passen (Spalte fasst 4000 Zeichen); der Rest bleibt für den nächsten Durchgang.</summary>
-    public static List<string> TakeForJob(IEnumerable<string> names)
+    /// <param name="reserve">Für diesen Namen Platz lassen (Container der App, die im selben Auftrag läuft).</param>
+    public static List<string> TakeForJob(IEnumerable<string> names, string? reserve = null)
     {
         var taken = new List<string>();
-        var length = 0;
+        var length = reserve is null ? 0 : reserve.Length + 1;
         foreach (var name in names.Take(MaxPerJob))
         {
             length += name.Length + 1;
@@ -98,18 +138,30 @@ public static class ContainerPlans
         return taken;
     }
 
-    /// <summary>Warum ein Host nichts zu tun hat, mit den Containern, die ein neues Image haben, aber nicht über den Plan gehen.</summary>
-    public static string NothingToDo(IReadOnlyList<Candidate> blocked)
+    /// <summary>Warum ein Host nichts zu tun hat: Container mit neuem Image, die nicht über den Plan gehen, und der Stand der Apps mit Update-Skript.</summary>
+    /// <param name="apps">Apps der Gruppe; leer, wenn sie keine Update-Skripte startet.</param>
+    public static string NothingToDo(IReadOnlyList<Candidate> blocked, IReadOnlyList<App> apps)
     {
+        // Container einer App: Darüber sagt der Stand der App mehr
+        blocked = blocked.Where(b => !apps.Any(a => a.Recipe == b.Container.UpdateRecipe && a.Project == b.Container.ComposeProject)).ToList();
+        var states = string.Concat(apps.Select(a => $" {a.Name}: {StateText(a)}."));
         if (blocked.Count == 0)
         {
-            return L.T("Nichts zu tun: kein passender Container mit neuem Image.", "Nothing to do: no matching container has a new image.");
+            return L.T("Nichts zu tun: kein passender Container mit neuem Image.", "Nothing to do: no matching container has a new image.") + states;
         }
 
         var names = string.Join(", ", blocked.Take(5).Select(c => $"{c.Container.Name} ({BlockerText(c.Blocker!)})")) + (blocked.Count > 5 ? $" +{blocked.Count - 5}" : "");
         return L.T($"Nichts zu tun: Neue Images gibt es nur für Container, die sich nicht über einen Plan aktualisieren lassen: {names}.",
-            $"Nothing to do: only containers that cannot be updated through a plan have new images: {names}.");
+            $"Nothing to do: only containers that cannot be updated through a plan have new images: {names}.") + states;
     }
+
+    private static string StateText(App app) => app.Blocker switch
+    {
+        "notAllowed" => L.T($"Update-Skript auf dem Host nicht freigegeben ({Endpoints.HostEndpoints.RecipePolicyKey})", $"update script not allowed on the host ({Endpoints.HostEndpoints.RecipePolicyKey})"),
+        "notChecked" => L.T("der Agent hat noch nicht auf eine neue Version geprüft", "the agent has not checked for a new version yet"),
+        "checkFailed" => L.T($"Prüfung auf eine neue Version gescheitert ({app.Container.UpdateRecipeError!.TrimEnd('.')})", $"check for a new version failed ({app.Container.UpdateRecipeError!.TrimEnd('.')})"),
+        _ => L.T("aktuell", "up to date") + (app.Installed is null ? "" : $" ({app.Installed})"),
+    };
 
     private static string BlockerText(string blocker) => blocker switch
     {

@@ -4,7 +4,7 @@ import {
   ActionIcon, Alert, Badge, Button, Card, Group, Loader, MultiSelect, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Switch,
   TagsInput, Text, TextInput, Textarea, ThemeIcon, Tooltip, useMatches,
 } from "@mantine/core";
-import { IconAlertTriangle, IconArrowDown, IconArrowUp, IconBolt, IconBrandDocker, IconCalendarTime, IconPlus, IconServer, IconTrash, IconUsersGroup } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowDown, IconArrowUp, IconBolt, IconBrandDocker, IconCalendarTime, IconPlus, IconScript, IconServer, IconTrash, IconUsersGroup } from "@tabler/icons-react";
 import { hostLabel } from "../hostOptions";
 import { useTranslation } from "react-i18next";
 import {
@@ -13,11 +13,12 @@ import {
 } from "../api";
 import { useCan } from "../App";
 import { FeatureOffHint, useFeatures } from "../features";
-import { matchesContainer } from "../components/plans/containerPatterns";
+import { matchesApp, matchesContainer } from "../components/plans/containerPatterns";
 import { draftToRequest, emptyGroup, emptyPlan, fromTemplate, templateTarget, type GroupDraft, type PlanDraft, type TemplateKey } from "../components/plans/planTemplates";
 import { TriggerCard } from "../components/plans/TriggerCard";
 import { triggersFor } from "../components/plans/triggers";
 import { WindowFields } from "../components/plans/WindowFields";
+import { RecipeState } from "../components/RecipeState";
 import { CardTitle, confirmAction, DetailHeader, errorText, notifyError, notifySuccess } from "../components/ui";
 
 /** Pläne, die sich Hosts mit diesem teilen müssten: dieselbe Art und nach Zeitplan. Reaktive stehen für sich. */
@@ -73,7 +74,7 @@ export function PlanEditorPage() {
               scope: w.scope, allowReboot: w.allowReboot, removeOldKernels: w.removeOldKernels, requireApproval: w.requireApproval, snapshotBeforePatch: w.snapshotBeforePatch,
               requireBackupWithinHours: w.requireBackupWithinHours, pauseAfterMinutes: w.pauseAfterMinutes, hostIds: w.hosts.map((x) => x.id),
               memberTags: w.memberTags ?? "", memberSiteId: w.memberSiteId, includeOthers: w.includeOthers,
-              containerInclude: w.containerInclude ?? "", containerExclude: w.containerExclude ?? "",
+              containerInclude: w.containerInclude ?? "", containerExclude: w.containerExclude ?? "", runAppScripts: w.runAppScripts ?? false,
             })),
           });
         }
@@ -206,6 +207,13 @@ export function PlanEditorPage() {
   // Container der Hosts einer Gruppe, die zu den Mustern passen; "offen" = neues Image, das der Plan einspielen kann
   const containersOf = (g: GroupDraft, members: HostSummary[]) =>
     (docker ?? []).filter((d) => members.some((h) => h.id === d.id)).flatMap((d) => d.containers).filter((c) => matchesContainer(g.containerInclude, g.containerExclude, c));
+  // Apps mit eigenem Update-Skript auf diesen Hosts, je Compose-Projekt eine
+  const appsOf = (g: GroupDraft, members: HostSummary[]) =>
+    (docker ?? []).filter((d) => members.some((h) => h.id === d.id)).flatMap((d) => [...new Map(d.containers.flatMap((c) => {
+      const project = c.compose?.split("/")[0] ?? c.name;
+      return c.recipe && matchesApp(g.containerInclude, g.containerExclude, c.recipe.id, project)
+        ? [[`${c.recipe.id}|${project}`, { key: `${d.id}|${c.recipe.id}|${project}`, host: d.name, recipe: c.recipe }] as const] : [];
+    })).values()]);
   const patternOptions = [...new Set((docker ?? []).flatMap((d) => d.containers).flatMap((c) => [c.compose?.split("/")[0], c.name]).filter((x): x is string => !!x))].sort();
 
   return (
@@ -286,6 +294,7 @@ export function PlanEditorPage() {
             const members = preview.get(g.key) ?? [];
             const matching = containers ? containersOf(g, members) : [];
             const outdated = matching.filter((c) => c.updateAvailable && !c.updateBlocker && !c.recipe);
+            const apps = containers && g.runAppScripts ? appsOf(g, members) : [];
             return (
               <Card key={g.key}>
                 <Group justify="space-between" mb="sm" wrap="nowrap">
@@ -358,6 +367,22 @@ export function PlanEditorPage() {
                           )}
                           {t("plans.containerLimits")}
                         </Text>
+                        <Switch label={t("plans.appScripts")} description={t("plans.appScriptsHint")} checked={g.runAppScripts}
+                          onChange={(e) => update(g.key, { runAppScripts: e.currentTarget.checked })} />
+                        {g.runAppScripts && docker && (
+                          <Alert color="blue" icon={<IconScript size={18} />}>
+                            <Stack gap="xs">
+                              {apps.length === 0 && <Text size="sm">{t("plans.appScriptsNone")}</Text>}
+                              {apps.map((a) => (
+                                <div key={a.key}>
+                                  <Text size="sm"><b>{a.host}:</b> {a.recipe.app}</Text>
+                                  <RecipeState recipe={a.recipe} />
+                                </div>
+                              ))}
+                              {!g.snapshotBeforePatch && <Text size="xs" c="dimmed">{t("plans.appScriptsSnapshot")}</Text>}
+                            </Stack>
+                          </Alert>
+                        )}
                       </>
                     ) : (
                       <>

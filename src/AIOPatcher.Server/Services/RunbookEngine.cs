@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AIOPatcher.Server.Options;
 using AIOPatcher.Server.Services.Integrations;
 using AIOPatcher.Server.Services.Modules;
@@ -229,6 +230,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
                 PauseAfterMinutes = wave.PauseAfterMinutes,
                 ContainerInclude = wave.ContainerInclude,
                 ContainerExclude = wave.ContainerExclude,
+                RunAppScripts = wave.RunAppScripts,
             });
             foreach (var hostId in memberIds[wave.Id].OrderBy(id => names.GetValueOrDefault(id), StringComparer.OrdinalIgnoreCase))
             {
@@ -442,7 +444,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             }
         }
 
-        Dictionary<Guid, List<string>>? containers = null;
+        Dictionary<Guid, ContainerWork>? containers = null;
         if (run.Target == PlanTarget.Containers)
         {
             (pending, containers) = await SelectContainersAsync(db, wave, pending, hosts, now, ct);
@@ -511,11 +513,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
                 continue;
             }
 
-            if (containers?[job.HostId] is { } names)
-            {
-                job.Packages = string.Join(',', names);
-                job.Summary = names.Count == 1 ? null : L.T($"{names.Count} Container aktualisieren", $"Update {names.Count} containers");
-            }
+            containers?[job.HostId].Apply(job);
 
             job.CreatedAt = now;
             job.NotAfter = run.NotAfter; // geplanter Lauf: nur innerhalb des Fensters starten
@@ -537,16 +535,41 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         _ => false,
     };
 
+    /// <summary>Was ein Container-Job auf einem Host tut: einzelne Container und höchstens eine App über ihr Update-Skript.</summary>
+    private sealed record ContainerWork(List<string> Names, ContainerPlans.App? App)
+    {
+        public void Apply(PatchJob job)
+        {
+            if (App is null)
+            {
+                job.Packages = string.Join(',', Names);
+                job.Summary = Names.Count == 1 ? null : L.T($"{Names.Count} Container aktualisieren", $"Update {Names.Count} containers");
+                return;
+            }
+
+            // Ein Job für beides: Der Agent aktualisiert erst die Container, dann startet er das Skript (nach eigener Prüfung)
+            job.Packages = string.Join(',', [.. Names, App.Container.Name]);
+            job.Payload = JsonSerializer.Serialize(new RecipeUpdateRequest(App.Recipe, App.Container.Name, OnlyIfNewer: true, Names.Count == 0 ? null : Names),
+                PullJsonContext.Default.RecipeUpdateRequest);
+            job.Summary = Names.Count == 0
+                ? L.T($"{App.Name} auf {App.Available} aktualisieren", $"Update {App.Name} to {App.Available}")
+                : L.T($"{App.Name} auf {App.Available} und {Names.Count} Container aktualisieren", $"Update {App.Name} to {App.Available} and {Names.Count} container{(Names.Count == 1 ? "" : "s")}");
+        }
+    }
+
     /// <summary>
-    /// Container je Host auswählen: neues Image, passend zu den Mustern der Gruppe (bei reaktiven Läufen nur die betroffenen).
-    /// Hosts ohne etwas zu tun sind damit fertig, auch bei Läufen von Hand: Ein Auftrag ohne Container wäre ein Fehler.
+    /// Container je Host auswählen: neues Image, passend zu den Mustern der Gruppe (bei reaktiven Läufen nur die betroffenen), und
+    /// wenn die Gruppe es erlaubt eine App mit Update-Skript, für die es eine neue Version gibt. Hosts ohne etwas zu tun sind
+    /// damit fertig, auch bei Läufen von Hand: Ein Auftrag ohne Container wäre ein Fehler.
     /// </summary>
-    private static async Task<(List<RunbookRunItem> Pending, Dictionary<Guid, List<string>> Containers)> SelectContainersAsync(AppDbContext db, RunbookRunWave wave,
+    private static async Task<(List<RunbookRunItem> Pending, Dictionary<Guid, ContainerWork> Containers)> SelectContainersAsync(AppDbContext db, RunbookRunWave wave,
         List<RunbookRunItem> pending, Dictionary<Guid, ManagedHost> hosts, DateTime now, CancellationToken ct)
     {
-        var candidates = await ContainerPlans.CandidatesAsync(db, pending.Select(i => i.HostId!.Value).ToList(), ct);
+        var hostIds = pending.Select(i => i.HostId!.Value).ToList();
+        var candidates = await ContainerPlans.CandidatesAsync(db, hostIds, ct);
+        var apps = await ContainerPlans.AppsAsync(db, wave.RunAppScripts ? hostIds : [], ct);
         var todo = new List<RunbookRunItem>();
-        var containers = new Dictionary<Guid, List<string>>();
+        var containers = new Dictionary<Guid, ContainerWork>();
         foreach (var item in pending)
         {
             var host = hosts[item.HostId!.Value];
@@ -554,12 +577,27 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             var matching = candidates[host.Id]
                 .Where(c => ContainerPlans.Matches(wave.ContainerInclude, wave.ContainerExclude, c.Container) && (wanted is null || wanted.Contains(c.Container.Name)))
                 .ToList();
-            var names = ContainerPlans.TakeForJob(matching.Where(c => c.Blocker is null).Select(c => c.Container.Name));
-            if (names.Count == 0)
+            var hostApps = apps[host.Id]
+                .Where(a => ContainerPlans.Matches(wave.ContainerInclude, wave.ContainerExclude, a) && (wanted is null || a.Containers.Any(c => wanted.Contains(c.Name))))
+                .ToList();
+            var app = hostApps.FirstOrDefault(a => a.Blocker is null); // mehrere auf einem Host: die nächste im nächsten Lauf
+            var names = ContainerPlans.TakeForJob(matching.Where(c => c.Blocker is null).Select(c => c.Container.Name), reserve: app?.Container.Name);
+            var actions = new List<string>();
+            if (app is not null)
             {
-                Finish(item, RunItemStatus.Skipped, ContainerPlans.NothingToDo(matching), now);
+                actions.Add(ModuleActions.Recipe);
             }
-            else if (!ModuleJson.Supports(host, AgentModules.Docker, names.Count > 1 ? ModuleActions.AppUpdateMany : ModuleActions.AppUpdate))
+
+            if (names.Count > 0)
+            {
+                actions.Add(names.Count > 1 ? ModuleActions.AppUpdateMany : ModuleActions.AppUpdate);
+            }
+
+            if (actions.Count == 0)
+            {
+                Finish(item, RunItemStatus.Skipped, ContainerPlans.NothingToDo(matching, hostApps), now);
+            }
+            else if (actions.Any(a => !ModuleJson.Supports(host, AgentModules.Docker, a)))
             {
                 Finish(item, RunItemStatus.Failed, L.T("Der Agent auf diesem Host ist zu alt für diese Container-Updates; er aktualisiert sich gleich selbst.",
                     "The agent on this host is too old for these container updates; it will update itself shortly."), now);
@@ -567,7 +605,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             else
             {
                 todo.Add(item);
-                containers[host.Id] = names;
+                containers[host.Id] = new ContainerWork(names, app);
             }
         }
 

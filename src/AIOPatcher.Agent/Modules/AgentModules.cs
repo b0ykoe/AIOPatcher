@@ -247,13 +247,17 @@ public sealed class DockerModule : IAgentModule
             return Json.Ok($"{images.Count} images, {images.Sum(i => i.Packages.Count)} packages", new ImagePackagesResult(images), PullJsonContext.Default.ImagePackagesResult);
         }
 
-        var containers = await DockerInventory.CollectAsync(ct);
-        return containers is null
-            ? new TaskOutcome(JobOutcome.Failed, "Docker daemon not reachable.")
-            : Json.Ok($"{containers.Count} containers",
-                new ContainerList(DockerRecipes.WithRecipes(containers, DockerRecipes.PolicyRejects(context.Policy) is null, File.Exists), await DockerManager.DiskUsageAsync(ct),
-                    await DockerManager.ComposeHashesAsync(containers, context.Policy, ct)),
-                PullJsonContext.Default.ContainerList);
+        if (await DockerInventory.CollectAsync(ct) is not { } containers)
+        {
+            return new TaskOutcome(JobOutcome.Failed, "Docker daemon not reachable.");
+        }
+
+        var withRecipes = await DockerRecipes.WithVersionsAsync(
+            DockerRecipes.WithRecipes(containers, DockerRecipes.PolicyRejects(context.Policy) is null, File.Exists),
+            (dir, check) => RecipeVersions.CheckAsync(dir, check, fresh: false, ct));
+        return Json.Ok($"{containers.Count} containers",
+            new ContainerList(withRecipes, await DockerManager.DiskUsageAsync(ct), await DockerManager.ComposeHashesAsync(containers, context.Policy, ct)),
+            PullJsonContext.Default.ContainerList);
     }
 }
 

@@ -190,6 +190,7 @@ function WaveTitle({ wave, containers }: { wave: RunWave; containers: boolean })
       )}
       {wave.containerInclude && <Text size="xs" c="dimmed">{tGlobal("plans.containersOnly", { list: wave.containerInclude.split(",").join(", ") })}</Text>}
       {wave.containerExclude && <Text size="xs" c="dimmed">{tGlobal("plans.containersExcept", { list: wave.containerExclude.split(",").join(", ") })}</Text>}
+      {wave.runAppScripts && <Text size="xs" c="dimmed">{tGlobal("plans.withAppScripts")}</Text>}
       {wave.allowReboot && (
         <Badge size="sm" color="yellow">
           {tGlobal("run.rebootAllowed")}

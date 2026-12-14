@@ -17,7 +17,7 @@ public static class RunbookEndpoints
     public sealed record RunbookWaveDto(Guid Id, int Order, string Name, PatchScope Scope, bool AllowReboot, bool RequireApproval, IReadOnlyList<WaveHostDto> Hosts,
         bool SnapshotBeforePatch, int? RequireBackupWithinHours, int? PauseAfterMinutes = null, string? MemberTags = null, Guid? MemberSiteId = null,
         bool IncludeOthers = false, IReadOnlyList<WaveMemberDto>? Members = null, bool RemoveOldKernels = false,
-        string? ContainerInclude = null, string? ContainerExclude = null);
+        string? ContainerInclude = null, string? ContainerExclude = null, bool RunAppScripts = false);
 
     public sealed record WaveMemberDto(Guid Id, string Name, string SiteName, PlanVia Via);
 
@@ -73,13 +73,14 @@ public static class RunbookEndpoints
 
     public sealed record RunWaveDto(int Order, string Name, PatchScope Scope, bool AllowReboot, bool RequireApproval, bool Approved, IReadOnlyList<RunItemDto> Items,
         bool SnapshotBeforePatch, int? RequireBackupWithinHours, int? PauseAfterMinutes = null, bool RemoveOldKernels = false,
-        string? ContainerInclude = null, string? ContainerExclude = null);
+        string? ContainerInclude = null, string? ContainerExclude = null, bool RunAppScripts = false);
 
     public sealed record RunDetailDto(RunSummaryDto Run, IReadOnlyList<RunWaveDto> Waves);
 
     public sealed record WaveRequest(string Name, PatchScope Scope, bool AllowReboot, bool RequireApproval, List<Guid> HostIds,
         bool SnapshotBeforePatch = false, int? RequireBackupWithinHours = null, int? PauseAfterMinutes = null, string? MemberTags = null,
-        Guid? MemberSiteId = null, bool IncludeOthers = false, bool RemoveOldKernels = false, string? ContainerInclude = null, string? ContainerExclude = null);
+        Guid? MemberSiteId = null, bool IncludeOthers = false, bool RemoveOldKernels = false, string? ContainerInclude = null, string? ContainerExclude = null,
+        bool RunAppScripts = false);
 
     /// <param name="ScheduleEnabled">Reaktiv: nur in diesem Zeitfenster starten; aus = jederzeit.</param>
     /// <param name="TriggersEnabled">Reaktiv: Auslöser scharf schalten.</param>
@@ -214,7 +215,7 @@ public static class RunbookEndpoints
     {
         var waves = (request.Waves ?? []).Take(MaxWaves).ToList();
         var triggers = NormalizeTriggers(request.Triggers);
-        if (ReactivePlans.Invalid(request.Target, triggers, waves.Any(w => w.AllowReboot)) is { } invalid)
+        if (ReactivePlans.Invalid(request.Target, triggers, waves.Any(w => w.AllowReboot), waves.Any(w => w.RunAppScripts)) is { } invalid)
         {
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["triggers"] = [invalid] });
         }
@@ -336,7 +337,7 @@ public static class RunbookEndpoints
             {
                 errors["triggers"] = [L.T("Mindestens einen Auslöser wählen.", "Select at least one trigger.")];
             }
-            else if (ReactivePlans.Invalid(request.Target, triggers, waves.Any(w => w.AllowReboot)) is { } invalid)
+            else if (ReactivePlans.Invalid(request.Target, triggers, waves.Any(w => w.AllowReboot), waves.Any(w => w.RunAppScripts)) is { } invalid)
             {
                 errors["triggers"] = [invalid];
             }
@@ -425,6 +426,7 @@ public static class RunbookEndpoints
             IncludeOthers = w.IncludeOthers,
             ContainerInclude = containers ? ContainerPlans.NormalizePatterns(w.ContainerInclude) : null,
             ContainerExclude = containers ? ContainerPlans.NormalizePatterns(w.ContainerExclude) : null,
+            RunAppScripts = containers && w.RunAppScripts,
             Hosts = (w.HostIds ?? []).Select(id => new RunbookWaveHost { HostId = id }).ToList(),
         };
     }
@@ -476,7 +478,7 @@ public static class RunbookEndpoints
                 byGroup[w.Id].Where(m => members.Hosts.ContainsKey(m.Key))
                     .Select(m => new WaveMemberDto(m.Key, members.Hosts[m.Key].Name, members.Hosts[m.Key].Site, m.Value.Via))
                     .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToList(),
-                w.RemoveOldKernels, w.ContainerInclude, w.ContainerExclude)).ToList(),
+                w.RemoveOldKernels, w.ContainerInclude, w.ContainerExclude, w.RunAppScripts)).ToList(),
             lastRun,
             r.Target,
             ToReaction(r, members));
@@ -597,7 +599,7 @@ public static class RunbookEndpoints
             w.Order, w.Name, w.Scope, w.AllowReboot, w.RequireApproval, w.Approved,
             run.Items.Where(i => i.WaveOrder == w.Order).OrderBy(i => i.HostName, StringComparer.OrdinalIgnoreCase)
                 .Select(i => new RunItemDto(i.Id, i.HostId, i.HostName, i.Status, i.JobId, i.Message, i.StartedAt, i.FinishedAt)).ToList(),
-            w.SnapshotBeforePatch, w.RequireBackupWithinHours, w.PauseAfterMinutes, w.RemoveOldKernels, w.ContainerInclude, w.ContainerExclude)).ToList();
+            w.SnapshotBeforePatch, w.RequireBackupWithinHours, w.PauseAfterMinutes, w.RemoveOldKernels, w.ContainerInclude, w.ContainerExclude, w.RunAppScripts)).ToList();
 
         return Results.Ok(new RunDetailDto(summary, waves));
     }

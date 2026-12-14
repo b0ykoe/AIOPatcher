@@ -234,6 +234,13 @@ export interface ContainerRecipe {
   note: string | null;
   /** lokale Policy des Hosts erlaubt es (allowUpdateRecipes) */
   allowed: boolean;
+  /** installierte Version, z. B. "2026-09" */
+  installed?: string | null;
+  /** neuere Version; null = aktuell oder nicht geprüft (dann ist checkedAt leer) */
+  available?: string | null;
+  checkedAt?: string | null;
+  /** warum die letzte Prüfung auf eine neue Version scheiterte */
+  checkError?: string | null;
 }
 
 export interface ContainerItem {
@@ -1112,7 +1119,7 @@ export type PlanTarget = "System" | "Containers";
 
 export type PlanTriggerKind =
   | "Kev" | "Ransomware" | "Cvss" | "Epss" | "SecurityUpdate" | "Package" | "SecurityCount" | "UpdateAge" | "RebootRequired" | "MissedWindow"
-  | "NewImage" | "ContainerUnhealthy";
+  | "NewImage" | "ContainerUnhealthy" | "AppVersion";
 
 /** Auslöser eines reaktiven Plans; mehrere sind mit ODER verknüpft */
 export interface PlanTrigger {
@@ -1183,6 +1190,8 @@ export interface RunbookWave {
   containerInclude: string | null;
   /** Container-Plan: diese nie */
   containerExclude: string | null;
+  /** Container-Plan: auch Apps mit eigenem Update-Skript (z. B. mailcow), wenn es eine neue Version gibt */
+  runAppScripts?: boolean;
 }
 
 export type PlanVia = "Host" | "Rule" | "Others";
@@ -1268,6 +1277,7 @@ export interface RunWave {
   removeOldKernels: boolean;
   containerInclude?: string | null;
   containerExclude?: string | null;
+  runAppScripts?: boolean;
 }
 
 export interface RunDetail {

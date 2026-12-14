@@ -19,6 +19,8 @@ export interface GroupDraft {
   /** Container-Plan: Muster, kommagetrennt */
   containerInclude: string;
   containerExclude: string;
+  /** auch Apps mit eigenem Update-Skript (z. B. mailcow) */
+  runAppScripts: boolean;
 }
 
 export interface PlanDraft {
@@ -64,7 +66,7 @@ export function emptyGroup(name: string, overrides: Partial<GroupDraft> = {}): G
   return {
     key: newKey(), name, scope: "Security", allowReboot: false, removeOldKernels: false, requireApproval: false, snapshotBeforePatch: false,
     requireBackupWithinHours: null, pauseAfterMinutes: null, hostIds: [], memberTags: "", memberSiteId: null, includeOthers: false,
-    containerInclude: "", containerExclude: "", ...overrides,
+    containerInclude: "", containerExclude: "", runAppScripts: false, ...overrides,
   };
 }
 
@@ -180,7 +182,7 @@ export function draftToRequest(draft: PlanDraft) {
       name: g.name, scope: g.scope, allowReboot: g.allowReboot, removeOldKernels: g.removeOldKernels, requireApproval: g.requireApproval, hostIds: g.hostIds,
       snapshotBeforePatch: g.snapshotBeforePatch, requireBackupWithinHours: g.requireBackupWithinHours, pauseAfterMinutes: g.pauseAfterMinutes,
       memberTags: g.memberTags || null, memberSiteId: g.memberSiteId, includeOthers: g.includeOthers,
-      containerInclude: g.containerInclude || null, containerExclude: g.containerExclude || null,
+      containerInclude: g.containerInclude || null, containerExclude: g.containerExclude || null, runAppScripts: g.runAppScripts,
     })),
   };
 }

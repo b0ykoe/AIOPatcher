@@ -8,6 +8,32 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+
+- **mailcow updates itself:** container plans can now run the update script of apps that bring their own, such as mailcow's
+  `update.sh`. Switch on **Also apps with an update script** in a group of the plan. The script only runs if there is a new
+  release, in the plan's maintenance window and with its approval and snapshot settings. It is off by default because the
+  whole app restarts; with mailcow, mail is unavailable for a few minutes.
+- **New mailcow versions are detected:** the **Containers** tab shows the installed and the new version next to **Update via
+  mailcow update.sh**, or that everything is up to date. A new version is reported through the existing container updates
+  notification, once per version.
+- **New trigger "New app version"** for reactive plans: the plan starts as soon as there is a new release of such an app.
+  The other container triggers, for example "Actively exploited", also cover these apps if the group may run their scripts
+  and there is a new version.
+
+### Fixed
+
+- After an update via mailcow update.sh, the container list is refreshed right away instead of only with the next regular
+  report.
+
+### Upgrade notes
+
+- For mailcow in a plan you need: the **Program and container updates** switch, the agent of this version on the host, and
+  `sudo aiopatcher-agent policy set allowUpdateRecipes true` there. Until the script is allowed on the host, the agent does
+  not check for new versions either.
+- The update script backs up nothing itself. Switch on **Snapshot before patching** for the group: if the script stops
+  halfway, mailcow can stay stopped.
+
 ## [0.22.0] - 2026-12-14
 
 Patch plans learn two things in this release: they can update Docker containers, and they can start by themselves the

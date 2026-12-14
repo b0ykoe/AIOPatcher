@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
-import { ActionIcon, Alert, Anchor, Badge, Box, Button, Card, Code, Group, Loader, Modal, Select, Stack, Switch, Table, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Badge, Box, Button, Card, Group, Loader, Modal, Select, Stack, Switch, Table, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { IconAlertTriangle, IconArrowRight, IconArrowsSort, IconBox, IconDownload, IconHammer, IconInfoCircle, IconRefresh, IconScript, IconServer, IconStack2 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, formatDateTime, formatRelative, type ContainerItem, type ContainerManagement, type ContainerRecipe, type ContainerVulnList } from "../api";
@@ -9,6 +9,7 @@ import { FeatureOffHint, useFeatures } from "../features";
 import { t as tGlobal } from "../i18n";
 import { CardTitle, confirmAction, errorText, notifyError, notifySuccess } from "./ui";
 import { useContainerManager } from "./ContainerManager";
+import { RecipeState } from "./RecipeState";
 
 type SortKey = "name" | "image" | "state" | "registry" | "cves";
 
@@ -578,11 +579,7 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
               <Group justify="space-between" gap="xs" wrap="wrap">
                 <Stack gap={4} style={{ flex: "1 1 260px" }}>
                   <Text size="sm">{t("containers.recipeDetected", { app: recipe.app, project, count })}</Text>
-                  {!recipe.allowed && (
-                    <Text size="xs" c="dimmed">
-                      {t("containers.recipeNotAllowed")} <Code>sudo aiopatcher-agent policy set allowUpdateRecipes true</Code>
-                    </Text>
-                  )}
+                  <RecipeState recipe={recipe} />
                 </Stack>
                 {canUpdate && recipe.allowed && (
                   <Button size="compact-xs" variant="light" leftSection={<IconScript size={12} />}

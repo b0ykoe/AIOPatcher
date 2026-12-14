@@ -112,7 +112,10 @@ public static class HostEndpoints
 
     /// <param name="Allowed">Lokale Policy des Hosts erlaubt es (allowUpdateRecipes).</param>
     /// <param name="Note">Hinweis für den Bestätigungsdialog in der Sprache der Anfrage.</param>
-    public sealed record ContainerRecipeDto(string Id, string Name, string App, string? Docs, string? Note, bool Allowed);
+    /// <param name="Available">Neuere Version; null = aktuell oder nicht geprüft (<paramref name="CheckedAt"/> null).</param>
+    /// <param name="CheckError">Warum die letzte Prüfung auf eine neue Version scheiterte.</param>
+    public sealed record ContainerRecipeDto(string Id, string Name, string App, string? Docs, string? Note, bool Allowed,
+        string? Installed = null, string? Available = null, DateTime? CheckedAt = null, string? CheckError = null);
 
     /// <param name="State">"ok" (abgeglichen), "pending" (Paketliste oder Abgleich steht aus), "unsupported" (Image ohne
     /// prüfbare Paketdatenbank, Error sagt warum), "agent" (Agent zu alt), "off" (CVE-Abgleich ausgeschaltet).</param>
@@ -1278,7 +1281,8 @@ public static class HostEndpoints
 
             // Unbekannt (Agent neuer als Server): Id statt Name anzeigen
             var recipe = UpdateRecipeCatalog.Find(id);
-            return new ContainerRecipeDto(id, recipe?.Name ?? id, recipe?.App ?? id, recipe?.Docs, recipe?.NoteFor(L.Language), c.UpdateRecipeAllowed);
+            return new ContainerRecipeDto(id, recipe?.Name ?? id, recipe?.App ?? id, recipe?.Docs, recipe?.NoteFor(L.Language), c.UpdateRecipeAllowed,
+                c.UpdateRecipeVersion, c.UpdateRecipeAvailable, c.UpdateRecipeCheckedAt, c.UpdateRecipeError);
         }
 
         return containers.Select(c =>

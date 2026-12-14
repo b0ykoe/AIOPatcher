@@ -281,6 +281,7 @@ public sealed class DockerServerModule : ServerModule
         var asked = host.ContainersRequestedAt > last || context.LastRequested(AgentModules.Updates, ModuleActions.Scan) > last
                     || context.LastRequested(Id, ModuleActions.AppUpdate) > last // nach "Container aktualisieren" gleich neu melden
                     || context.LastRequested(Id, ModuleActions.AppUpdateMany) > last
+                    || context.LastRequested(Id, ModuleActions.Recipe) > last
                     || context.LastRequested(Id, ModuleActions.Manage) > last; // nach Start/Stop/Löschen gleich neu melden
         if (context.Older(Id, ModuleActions.Inventory, context.Timing(Timings.Containers)) || asked)
         {

@@ -493,8 +493,11 @@ and recreates it, with the same groups, approval, snapshot and backup check as a
 - **Which containers:** by default all with a new image. *Only these* and *Never these* narrow it down by container name,
   image or stack, with `*` as wildcard (`immich`, `*postgres*`). The *Containers weekly* template leaves databases out,
   because a new major version often needs a migration by hand.
-- **Not included:** containers without Compose, Portainer stacks and apps with their own
-  [update recipe](#container-update-recipes-mailcow--co) such as mailcow.
+- **Apps with an update script:** switch on *Also apps with an update script* in a group, and the plan also runs the
+  [update recipe](#container-update-recipes-mailcow--co) of apps such as mailcow, but only if there is a new version. Off by
+  default, because the whole app restarts. The patterns above apply to such an app as a whole (`mailcow` or the stack name),
+  so leaving out `*mariadb*` does not hold back mailcow. At most one app per host and run.
+- **Not included:** containers without Compose and Portainer stacks.
 - A host can be in one scheduled container plan in addition to its patch plan.
 - Needs the *Program and container updates* switch (off by default) and `allowAppUpdates` in the host's `policy.json`.
 
@@ -513,6 +516,7 @@ triggers applies, and only for the affected hosts (or containers).
 | Number of open security updates / update open for too many days | ✓ | |
 | Reboot pending | ✓ | |
 | New image / container unhealthy or restarting and a new image is available | | ✓ |
+| New version of an app with an update script, e.g. mailcow (needs a group that runs such scripts) | | ✓ |
 
 - **When it may start:** at any time or only within a time window, optionally after a waiting time (e.g. 24 hours for new
   images). Several events within about 5 minutes end up in one run; offline hosts follow once they are back.
@@ -827,6 +831,17 @@ every container of the project that was running before runs again (otherwise the
 lines of the affected containers). mailcow restarts the whole stack, so mail is unavailable for a few minutes; back up
 at least the database before major mailcow updates.
 
+**New versions:** once recipes are allowed on the host, the agent checks every 6 hours whether there is a new release and
+shows the installed and the new version in the containers tab. It only uses read-only Git commands in the app's folder
+(`git ls-remote` and comparisons) and changes nothing there; mailcow's own `update.sh --check` is not used because it
+already replaces files. Commits between two releases do not count as a new version.
+
+**Automatically:** a [container plan](#plans-for-docker-containers) with *Also apps with an update script* runs the recipe in
+its maintenance window, a reactive plan with the trigger *New app version* as soon as there is a release. Right before
+running, the agent checks again and does nothing if the app is already up to date. The script backs up nothing and has no
+way back: switch on *Snapshot before patching* for the group. If the script stops halfway, mailcow can stay stopped; the
+job then fails and its log shows where.
+
 **Allow it on the host** (off by default; container updates must be allowed as well, i.e. `allowAppUpdates` and
 `allowPatch: All`):
 
@@ -855,6 +870,7 @@ its `id`. Example ([mailcow.json](src/AIOPatcher.Contracts/Recipes/mailcow.json)
   "successExitCodes": [0],
   "failurePatterns": ["Oh no, something went wrong"],
   "verify": { "projectRunning": true, "waitSeconds": 300 },
+  "check": { "gitTags": "20*" },
   "notes": { "en": "Stops and restarts the whole mailcow stack …", "de": "…" }
 }
 ```
@@ -871,6 +887,7 @@ its `id`. Example ([mailcow.json](src/AIOPatcher.Contracts/Recipes/mailcow.json)
 | `successExitCodes` | exit codes that mean success (default `0`) |
 | `failurePatterns` | output lines that mean failure even with exit code 0 |
 | `verify` | `projectRunning`: containers that ran before must run again (not unhealthy); `waitSeconds`: how long to wait |
+| `check` | optional, for apps installed from a Git repository: `gitTags` is the pattern of the release tags on `origin` (sorted by name, the newest must come last). Without it, the recipe can only be started by hand, not by a plan |
 | `notes` | text for the confirmation dialog (`en` required, `de` welcome): what the script does, downtime, backups |
 
 Check the app's documentation for the exact flags and what happens without a terminal (the agent closes standard

@@ -47,6 +47,7 @@ public sealed class UpdateRecipeTests
         Assert.Equal("mailcow update.sh", mailcow.Name);
         Assert.True(mailcow.IsSuccessExitCode(0));
         Assert.False(mailcow.IsSuccessExitCode(1));
+        Assert.Equal("20*", mailcow.Check!.GitTags); // Releases heißen "2026-11", "2026-11b"
         Assert.NotNull(mailcow.FailureIn("Oh no, something went wrong. Please check the error message above."));
         Assert.Null(mailcow.FailureIn("Starting mailcow..."));
         Assert.Contains("mailcow", mailcow.NoteFor("de"));
@@ -62,6 +63,8 @@ public sealed class UpdateRecipeTests
     [InlineData("""{"id":"X Y","name":"X","app":"X","match":{"files":["a"]},"command":["./u.sh"],"notes":{"en":"n"}}""", "id")]
     [InlineData("""{"id":"x","name":"X","app":"X","match":{"files":["a"]},"command":["./u.sh"],"timeoutMinutes":0,"notes":{"en":"n"}}""", "timeoutMinutes")]
     [InlineData("""{"id":"x","name":"X","app":"X","match":{"files":["a"]},"command":["./u.sh"]}""", "notes.en")]
+    [InlineData("""{"id":"x","name":"X","app":"X","match":{"files":["a"]},"command":["./u.sh"],"check":{"gitTags":"--upload-pack=x"},"notes":{"en":"n"}}""", "check.gitTags")]
+    [InlineData("""{"id":"x","name":"X","app":"X","match":{"files":["a"]},"command":["./u.sh"],"check":{"gitTags":""},"notes":{"en":"n"}}""", "check.gitTags")]
     [InlineData("""{"id":"x","name":"X","app":"X","docs":"http://x","match":{"files":["a"]},"command":["./u.sh"],"notes":{"en":"n"}}""", "docs")]
     public void Validate_RejectsUnsafeOrIncompleteRecipes(string json, string expected)
     {
@@ -220,6 +223,31 @@ public sealed class UpdateRecipeTests
         await db.SaveChangesAsync();
         var stored = await db.Containers.SingleAsync();
         Assert.Equal(("mailcow", true), (stored.UpdateRecipe, stored.UpdateRecipeAllowed));
+
+        // Neue Version: einmal je Version melden; ein Fehler bei der Prüfung vergisst sie nicht
+        var notifier = new AIOPatcher.Server.Services.Notifications.Notifier();
+        async Task<ContainerInfo> Report(RecipeVersion version)
+        {
+            var other = report with { Name = "mailcowdockerized-mysql-mailcow-1", Image = "mariadb:10.11" };
+            var recipe = new RecipeRef("mailcow", true, version);
+            await ContainerUpdateService.ReplaceContainersAsync(db, host, [report with { Recipe = recipe }, other with { Recipe = recipe }], DateTime.UtcNow, default, notifier);
+            await db.SaveChangesAsync();
+            return await db.Containers.OrderBy(c => c.Name).FirstAsync();
+        }
+
+        var at = DateTime.UtcNow;
+        Assert.Null((await Report(new RecipeVersion(at, "2026-09", null, null))).UpdateRecipeAvailable);
+        Assert.False(notifier.Reader.TryRead(out _));
+        Assert.Equal("2026-11", (await Report(new RecipeVersion(at, "2026-09", "2026-11", null))).UpdateRecipeAvailable);
+        Assert.True(notifier.Reader.TryRead(out var message));
+        Assert.Contains("mailcow: dockerized 2026-11", message.Title);
+        Assert.False(notifier.Reader.TryRead(out _)); // nicht je Container
+        var failed = await Report(new RecipeVersion(at, null, null, "timeout"));
+        Assert.Equal(("2026-09", "2026-11", "timeout"), (failed.UpdateRecipeVersion, failed.UpdateRecipeAvailable, failed.UpdateRecipeError));
+        Assert.Null((await Report(new RecipeVersion(at, "2026-09", "2026-11", null))).UpdateRecipeError);
+        Assert.False(notifier.Reader.TryRead(out _));
+        Assert.Null((await Report(new RecipeVersion(at, "2026-11", null, null))).UpdateRecipeAvailable);
+        stored = await db.Containers.OrderBy(c => c.Name).LastAsync();
 
         var job = new PatchJob
         {

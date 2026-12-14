@@ -131,6 +131,21 @@ public sealed class ContainerInfo
     /// <summary>Lokale Policy des Hosts erlaubt das Rezept (allowUpdateRecipes und Container-Updates).</summary>
     public bool UpdateRecipeAllowed { get; set; }
 
+    /// <summary>Installierte Version der App mit Update-Rezept, z. B. "2026-09"; null = unbekannt.</summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(60)]
+    public string? UpdateRecipeVersion { get; set; }
+
+    /// <summary>Neuere Version der App; null = aktuell oder nicht geprüft.</summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(60)]
+    public string? UpdateRecipeAvailable { get; set; }
+
+    /// <summary>Warum sich zuletzt nicht feststellen ließ, ob es eine neue Version gibt. Die beiden Versionen sind dann die von davor.</summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(300)]
+    public string? UpdateRecipeError { get; set; }
+
+    /// <summary>Letzte Prüfung auf eine neue Version; null = der Agent prüft (noch) nicht.</summary>
+    public DateTime? UpdateRecipeCheckedAt { get; set; }
+
     /// <summary>Warum sich der Container nicht per Klick aktualisieren lässt: "notCompose", "portainer", "noFile", "noService"; null = geht.</summary>
     public string? UpdateBlocker =>
         ComposeProject is null || ComposeService is null ? "notCompose"

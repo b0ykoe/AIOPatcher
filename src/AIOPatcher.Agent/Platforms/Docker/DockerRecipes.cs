@@ -46,6 +46,28 @@ public static class DockerRecipes
             .ToList();
     }
 
+    /// <summary>
+    /// Inventar: freigegebenen Apps die installierte und die verfügbare Version mitgeben. Ohne Freigabe fragt der Agent nicht
+    /// nach: Dann führt er im Ordner der App gar nichts aus, auch kein Git.
+    /// </summary>
+    public static async Task<List<ContainerReport>> WithVersionsAsync(IReadOnlyList<ContainerReport> containers, Func<string, RecipeCheck, Task<RecipeVersion>> check)
+    {
+        var versions = new Dictionary<(string Dir, string Recipe), RecipeVersion>();
+        foreach (var (dir, id) in containers.Where(c => c.Recipe is { Allowed: true } && c.Compose?.WorkingDir is not null).Select(c => (c.Compose!.WorkingDir!, c.Recipe!.Id)).Distinct())
+        {
+            if (UpdateRecipeCatalog.Find(id)?.Check is { } how)
+            {
+                versions[(dir, id)] = await check(dir, how);
+            }
+        }
+
+        return containers
+            .Select(c => c.Recipe is { } recipe && c.Compose?.WorkingDir is { } dir && versions.TryGetValue((dir, recipe.Id), out var version)
+                ? c with { Recipe = recipe with { Version = version } }
+                : c)
+            .ToList();
+    }
+
     /// <summary>Policy für Rezepte: eigener Schalter plus die Regeln für Container-Updates.</summary>
     public static string? PolicyRejects(AgentPolicy policy) =>
         DockerModule.PolicyRejects(policy)
@@ -64,7 +86,29 @@ public static class DockerRecipes
         return Match(compose.WorkingDir, project.Select(c => c.Image), File.Exists);
     }
 
+    /// <summary>
+    /// Erst die übrigen Container des Auftrags, dann das Skript der App. Beides ist unabhängig: Ein Container, der sich nicht
+    /// aktualisieren lässt, soll das Update der App nicht auf Dauer verhindern.
+    /// </summary>
     public static async Task<JobExecutionResult> RunAsync(RecipeUpdateRequest request, Action<string> log, CancellationToken ct)
+    {
+        if (request.Containers is not { Count: > 0 } others)
+        {
+            return await RunRecipeAsync(request, log, ct);
+        }
+
+        var containers = await DockerUpdater.UpdateManyAsync(others, log, ct);
+        log($"[agent] Containers: {containers.Summary}");
+        return Combine(containers, await RunRecipeAsync(request, log, ct));
+    }
+
+    public static JobExecutionResult Combine(JobExecutionResult first, JobExecutionResult second) => new(
+        first.Outcome == JobOutcome.Failed || second.Outcome == JobOutcome.Failed ? JobOutcome.Failed
+        : first.Outcome == JobOutcome.Rejected || second.Outcome == JobOutcome.Rejected ? JobOutcome.Rejected
+        : JobOutcome.Succeeded,
+        $"{first.Summary} {second.Summary}".Trim());
+
+    private static async Task<JobExecutionResult> RunRecipeAsync(RecipeUpdateRequest request, Action<string> log, CancellationToken ct)
     {
         if (!DockerUpdater.IsValidName(request.Container))
         {
@@ -95,6 +139,23 @@ public static class DockerRecipes
         {
             log($"[agent] {problem}");
             return new JobExecutionResult(JobOutcome.Rejected, problem);
+        }
+
+        if (request.OnlyIfNewer)
+        {
+            if (recipe.Check is not { } how)
+            {
+                return new JobExecutionResult(JobOutcome.Rejected, $"The recipe \"{recipe.Id}\" cannot check for new versions; start the update by hand.");
+            }
+
+            var version = await RecipeVersions.CheckAsync(workingDir, how, fresh: true, ct);
+            if (Unneeded(recipe, version) is { } done)
+            {
+                log($"[agent] {done.Summary}");
+                return done;
+            }
+
+            log($"[agent] {recipe.App}: new version {version.Available} (installed: {version.Installed ?? "unknown"}).");
         }
 
         var wasRunning = before.Where(c => c.State == "running").Select(c => c.Name).ToList();
@@ -172,6 +233,12 @@ public static class DockerRecipes
         log($"[agent] {summary}");
         return new JobExecutionResult(JobOutcome.Succeeded, summary);
     }
+
+    /// <summary>Ergebnis ohne Lauf: schon aktuell, oder es ließ sich nicht feststellen (dann lieber nichts tun); null = es gibt eine neue Version.</summary>
+    public static JobExecutionResult? Unneeded(UpdateRecipe recipe, RecipeVersion version) =>
+        version.Error is { } error ? new JobExecutionResult(JobOutcome.Failed, $"{recipe.App}: could not check for a new version, nothing was changed. {error}")
+        : version.Available is null ? new JobExecutionResult(JobOutcome.Succeeded, $"{recipe.App} is already up to date{(version.Installed is null ? "" : $" ({version.Installed})")}, nothing was changed.")
+        : null;
 
     public sealed record ProjectCheck(IReadOnlyList<(string Name, string State)> Problems, IReadOnlyList<string> Starting);
 

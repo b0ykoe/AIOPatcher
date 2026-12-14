@@ -326,8 +326,19 @@ public sealed class ContainerUpdateService(
                 BaseImage = baseImage is null ? null : Cut(baseImage, 300),
                 UpdateRecipe = report.Recipe?.Id is { } recipe ? Cut(recipe, 40) : null,
                 UpdateRecipeAllowed = report.Recipe?.Allowed == true,
+                UpdateRecipeVersion = report.Recipe?.Version?.Installed is { } installed ? Cut(installed, 60) : null,
+                UpdateRecipeAvailable = report.Recipe?.Version?.Available is { } available ? Cut(available, 60) : null,
+                UpdateRecipeError = report.Recipe?.Version?.Error is { } error ? Cut(error, 300) : null,
+                UpdateRecipeCheckedAt = report.Recipe?.Version?.CheckedAt,
             };
             KeepLastRun(container, previous);
+            if (container.UpdateRecipeError is not null && previous.FirstOrDefault(p => SameApp(p, container)) is { } known)
+            {
+                // Git-Server gerade nicht erreichbar: Das letzte Ergebnis behalten, sonst wäre dieselbe Version danach wieder "neu"
+                container.UpdateRecipeVersion ??= known.UpdateRecipeVersion;
+                container.UpdateRecipeAvailable = known.UpdateRecipeAvailable;
+            }
+
             db.Containers.Add(container);
 
             if (notifier is not null && before.GetValueOrDefault(container.Name) is { } old && StopReason(old, container) is { } reason)
@@ -338,6 +349,25 @@ public sealed class ContainerUpdateService(
                     reason, NotificationSeverity.Warning, host.SiteId, host.Id, $"/hosts/{host.Id}?tab=containers"));
             }
         }
+
+        // Neue Version einer App mit eigenem Update-Skript: einmal je Version melden, wie ein neues Image
+        foreach (var app in db.Containers.Local.Where(c => c.HostId == host.Id && c.UpdateRecipeAvailable is not null)
+                     .GroupBy(c => (c.UpdateRecipe, c.ComposeProject)).Select(g => g.First()).ToList())
+        {
+            if (notifier is null || previous.Any(p => SameApp(p, app) && p.UpdateRecipeAvailable == app.UpdateRecipeAvailable))
+            {
+                continue;
+            }
+
+            var name = UpdateRecipeCatalog.Find(app.UpdateRecipe)?.App ?? app.UpdateRecipe;
+            notifier.Publish(new Notification(NotificationEvents.ContainerUpdates,
+                L.T($"Neue Version: {name} {app.UpdateRecipeAvailable}", $"New version: {name} {app.UpdateRecipeAvailable}"),
+                L.T($"Betrifft: {host.Name}", $"Affects: {host.Name}")
+                + (app.UpdateRecipeVersion is null ? "" : L.T($" (installiert: {app.UpdateRecipeVersion})", $" (installed: {app.UpdateRecipeVersion})")),
+                NotificationSeverity.Info, host.SiteId, host.Id, $"/hosts/{host.Id}?tab=containers"));
+        }
+
+        static bool SameApp(ContainerInfo a, ContainerInfo b) => b.UpdateRecipe is not null && a.UpdateRecipe == b.UpdateRecipe && a.ComposeProject == b.ComposeProject;
 
         static string Cut(string value, int max) => value.Length > max ? value[..max] : value;
     }

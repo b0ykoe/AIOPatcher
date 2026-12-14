@@ -79,7 +79,7 @@ public static class ReactivePlans
     public static bool Supports(PlanTarget target, PlanTriggerKind kind) => kind switch
     {
         PlanTriggerKind.Kev or PlanTriggerKind.Ransomware or PlanTriggerKind.Cvss or PlanTriggerKind.Epss or PlanTriggerKind.MissedWindow => true,
-        PlanTriggerKind.NewImage or PlanTriggerKind.ContainerUnhealthy => target == PlanTarget.Containers,
+        PlanTriggerKind.NewImage or PlanTriggerKind.ContainerUnhealthy or PlanTriggerKind.AppVersion => target == PlanTarget.Containers,
         _ => target == PlanTarget.System,
     };
 
@@ -95,7 +95,8 @@ public static class ReactivePlans
 
     /// <summary>Prüft die Auslöser der Eingabe; null = gültig.</summary>
     /// <param name="anyReboot">Darf mindestens eine Gruppe neu starten?</param>
-    public static string? Invalid(PlanTarget target, IReadOnlyList<PlanTrigger> triggers, bool anyReboot)
+    /// <param name="anyAppScripts">Startet mindestens eine Gruppe Update-Skripte von Apps?</param>
+    public static string? Invalid(PlanTarget target, IReadOnlyList<PlanTrigger> triggers, bool anyReboot, bool anyAppScripts)
     {
         if (triggers.Count > MaxTriggers)
         {
@@ -130,6 +131,12 @@ public static class ReactivePlans
             if (trigger.Kind == PlanTriggerKind.RebootRequired && !anyReboot)
             {
                 return L.T("Der Auslöser „Neustart steht aus“ braucht eine Gruppe, die neu starten darf.", "The trigger \"reboot pending\" needs a group that may reboot.");
+            }
+
+            if (trigger.Kind == PlanTriggerKind.AppVersion && !anyAppScripts)
+            {
+                return L.T("Der Auslöser „Neue App-Version“ braucht eine Gruppe, in der „Auch Apps mit Update-Skript“ eingeschaltet ist.",
+                    "The trigger \"new app version\" needs a group with \"Also apps with an update script\" switched on.");
             }
         }
 
@@ -166,7 +173,7 @@ public static class ReactivePlans
         var missed = triggers.Any(t => t.Kind == PlanTriggerKind.MissedWindow) ? await MissedWindowsAsync(db, plan.Target, ids, now, ct) : [];
         var cves = await CveFilter.LoadAsync(db, triggers, now, ct);
         return plan.Target == PlanTarget.Containers
-            ? await MatchContainersAsync(db, triggers, ids, id => waves[members[id].GroupId], cves, missed, ct)
+            ? await MatchContainersAsync(db, triggers, ids, id => waves[members[id].GroupId], cves, missed, plan.Waves.Any(w => w.RunAppScripts), ct)
             : await MatchSystemAsync(db, triggers, ids, id => waves[members[id].GroupId], cves, missed, now, ct);
     }
 
@@ -232,19 +239,38 @@ public static class ReactivePlans
     }
 
     private static async Task<List<Match>> MatchContainersAsync(AppDbContext db, List<PlanTrigger> triggers, List<Guid> ids, Func<Guid, RunbookWave> waveOf, CveFilter cves,
-        Dictionary<Guid, Guid> missed, CancellationToken ct)
+        Dictionary<Guid, Guid> missed, bool withApps, CancellationToken ct)
     {
         var candidates = await ContainerPlans.CandidatesAsync(db, ids, ct);
-        var imageIds = cves.Empty ? [] : candidates.SelectMany(g => g).Select(c => c.Container.ImageId).OfType<string>().Distinct().ToList();
+        var apps = await ContainerPlans.AppsAsync(db, withApps ? ids : [], ct);
+        var imageIds = cves.Empty ? [] : candidates.SelectMany(g => g).Select(c => c.Container).Concat(apps.SelectMany(g => g).SelectMany(a => a.Containers))
+            .Select(c => c.ImageId).OfType<string>().Distinct().ToList();
         var vulnerabilities = (await db.ImageVulnerabilities.AsNoTracking().Where(v => imageIds.Contains(v.ImageId)).ToListAsync(ct)).ToLookup(v => v.ImageId);
         var result = new List<Match>();
         foreach (var hostId in ids)
         {
             var wave = waveOf(hostId);
-            foreach (var (container, digest, _) in candidates[hostId].Where(c => c.Blocker is null && ContainerPlans.Matches(wave.ContainerInclude, wave.ContainerExclude, c.Container)))
+            var open = candidates[hostId]
+                .Where(c => c.Blocker is null && ContainerPlans.Matches(wave.ContainerInclude, wave.ContainerExclude, c.Container))
+                .Select(c => (c.Container, Version: c.RemoteDigest, App: (ContainerPlans.App?)null))
+                .ToList();
+            if (wave.RunAppScripts)
             {
-                // Der Digest gehört zum Schlüssel: Schließt das neue Image die Lücke nicht, ist das übernächste einen neuen Versuch wert.
-                Match For(PlanTriggerKind kind, string id, string detail) => new(hostId, kind, $"{kind}|{id}{container.Name}|{digest}", detail, container.Name);
+                // Apps mit Update-Skript: Bei einer neuen Version zählt jeder Container, aktualisiert wird die App als Ganzes
+                foreach (var app in apps[hostId].Where(a => a.Blocker is null && ContainerPlans.Matches(wave.ContainerInclude, wave.ContainerExclude, a)))
+                {
+                    open.AddRange(app.Containers.Select(c => (c, app.Available!, (ContainerPlans.App?)app)));
+                    if (triggers.Any(t => t.Kind == PlanTriggerKind.AppVersion))
+                    {
+                        result.Add(new Match(hostId, PlanTriggerKind.AppVersion, $"{PlanTriggerKind.AppVersion}|{app.Recipe}|{app.Project}|{app.Available}", app.NewVersion, app.Container.Name));
+                    }
+                }
+            }
+
+            foreach (var (container, version, app) in open)
+            {
+                // Digest bzw. Version gehört zum Schlüssel: Schließt das neue Image die Lücke nicht, ist das übernächste einen neuen Versuch wert.
+                Match For(PlanTriggerKind kind, string id, string detail) => new(hostId, kind, $"{kind}|{id}{container.Name}|{version}", detail, container.Name);
 
                 foreach (var v in vulnerabilities[container.ImageId ?? ""])
                 {
@@ -256,7 +282,7 @@ public static class ReactivePlans
                 {
                     switch (trigger.Kind)
                     {
-                        case PlanTriggerKind.NewImage:
+                        case PlanTriggerKind.NewImage when app is null:
                             result.Add(For(trigger.Kind, "", L.T($"neues Image {container.Image}", $"new image {container.Image}")));
                             break;
                         // Gestoppte zählen nicht: Ein Update legt sie nur neu an und startet sie nicht
@@ -596,7 +622,8 @@ public static class ReactivePlans
         return groups.Count > 5 ? Cut(text, 950) + L.T($"; und {groups.Count - 5} weitere", $"; and {groups.Count - 5} more") : Cut(text, 1000);
     }
 
-    public static string NameOf(RunbookTriggerHit hit, string host) => hit.Container is null ? host : $"{host}/{hit.Container}";
+    /// <summary>Bei einer neuen App-Version nur der Host: Der Container steht dort für die ganze App und steckt schon im Text.</summary>
+    public static string NameOf(RunbookTriggerHit hit, string host) => hit.Container is null || hit.Kind == PlanTriggerKind.AppVersion ? host : $"{host}/{hit.Container}";
 
     private static string Names(IEnumerable<string> names)
     {

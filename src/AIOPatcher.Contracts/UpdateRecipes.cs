@@ -17,6 +17,7 @@ namespace AIOPatcher.Contracts;
 /// <param name="SuccessExitCodes">Exit-Codes, die als Erfolg gelten (Standard: 0).</param>
 /// <param name="FailurePatterns">Text in der Ausgabe, der trotz Exit-Code 0 einen Fehler bedeutet.</param>
 /// <param name="Notes">Hinweis für den Bestätigungsdialog je Sprache ("en" Pflicht, "de" usw. optional).</param>
+/// <param name="Check">Wie der Agent erkennt, dass es eine neue Version gibt; null = gar nicht (dann nur von Hand starten).</param>
 public sealed record UpdateRecipe(
     string Id,
     string Name,
@@ -28,7 +29,8 @@ public sealed record UpdateRecipe(
     IReadOnlyList<int>? SuccessExitCodes = null,
     IReadOnlyList<string>? FailurePatterns = null,
     RecipeVerify? Verify = null,
-    IReadOnlyDictionary<string, string>? Notes = null)
+    IReadOnlyDictionary<string, string>? Notes = null,
+    RecipeCheck? Check = null)
 {
     public bool IsSuccessExitCode(int code) => (SuccessExitCodes is { Count: > 0 } codes ? codes : [0]).Contains(code);
 
@@ -54,11 +56,23 @@ public sealed record RecipeMatch(IReadOnlyList<string> Files, IReadOnlyList<stri
 /// <param name="WaitSeconds">So lange darauf warten.</param>
 public sealed record RecipeVerify(bool ProjectRunning = true, int WaitSeconds = 120);
 
+/// <summary>Neue Versionen erkennen: Der Compose-Ordner ist ein Git-Arbeitsverzeichnis, Versionen sind Tags am Remote "origin".</summary>
+/// <param name="GitTags">Muster der Release-Tags, z. B. "20*". Alphabetisch sortiert muss das neueste zuletzt stehen.</param>
+public sealed record RecipeCheck(string GitTags);
+
 /// <summary>Am Container gemeldet: passendes Rezept und ob die lokale Policy es erlaubt.</summary>
-public sealed record RecipeRef(string Id, bool Allowed);
+/// <param name="Version">Ergebnis der Versionsprüfung; null = nicht geprüft (nicht freigegeben, Rezept ohne Prüfung, älterer Agent).</param>
+public sealed record RecipeRef(string Id, bool Allowed, RecipeVersion? Version = null);
+
+/// <param name="CheckedAt">Wann der Git-Server zuletzt gefragt wurde (UTC).</param>
+/// <param name="Installed">Installierte Version, z. B. "2026-09"; null = unbekannt.</param>
+/// <param name="Available">Neuere Version; null = aktuell oder nicht feststellbar (dann steht es in <paramref name="Error"/>).</param>
+public sealed record RecipeVersion(DateTime CheckedAt, string? Installed, string? Available, string? Error);
 
 /// <summary>docker.recipe: Rezept für das Compose-Projekt dieses Containers ausführen.</summary>
-public sealed record RecipeUpdateRequest(string Recipe, string Container);
+/// <param name="OnlyIfNewer">Vorher nachsehen und ohne neue Version nichts tun (Patch-Pläne).</param>
+/// <param name="Containers">Vorher diese Container normal aktualisieren (Patch-Pläne: ein Job je Host); null = keine.</param>
+public sealed record RecipeUpdateRequest(string Recipe, string Container, bool OnlyIfNewer = false, IReadOnlyList<string>? Containers = null);
 
 public static partial class UpdateRecipeCatalog
 {
@@ -108,6 +122,9 @@ public static partial class UpdateRecipeCatalog
 
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,39}$")]
     private static partial Regex IdPattern();
+
+    [GeneratedRegex("^[A-Za-z0-9*][A-Za-z0-9._*-]{0,39}$")]
+    private static partial Regex TagPattern();
 
     /// <summary>Regeln für Rezepte; leer = gültig. fileName: Datei muss &lt;id&gt;.json heißen.</summary>
     public static List<string> Validate(UpdateRecipe recipe, string? fileName = null)
@@ -176,6 +193,11 @@ public static partial class UpdateRecipeCatalog
         if (recipe.Verify is { WaitSeconds: < 0 or > 1800 })
         {
             errors.Add("verify.waitSeconds: 0 to 1800.");
+        }
+
+        if (recipe.Check is { } check && (check.GitTags is null || !TagPattern().IsMatch(check.GitTags)))
+        {
+            errors.Add("check.gitTags: pattern for release tags, e.g. 20* or v* (letters, digits, '.', '_', '-' and '*').");
         }
 
         if (recipe.Notes is not { } notes || !notes.ContainsKey("en"))

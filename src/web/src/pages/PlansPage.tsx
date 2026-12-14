@@ -69,7 +69,10 @@ export function PlansPage() {
   const start = (plan: Runbook, members: number) =>
     confirmAction({
       title: t("plans.startTitle", { name: plan.name }),
-      message: t(plan.target === "Containers" ? "plans.startTextContainers" : "plans.startText", { groups: plan.waves.length, hosts: members }),
+      message: [
+        t(plan.target === "Containers" ? "plans.startTextContainers" : "plans.startText", { groups: plan.waves.length, hosts: members }),
+        plan.waves.some((w) => w.runAppScripts) ? t("plans.startTextApps") : null,
+      ].filter(Boolean).join(" "),
       confirmLabel: t("plans.startConfirm"),
       onConfirm: async () => {
         try {
@@ -320,6 +323,7 @@ function describeContainers(w: RunbookWave): string {
   return [
     w.containerInclude ? tGlobal("plans.containersOnly", { list: list(w.containerInclude) }) : tGlobal("plans.containersAll"),
     w.containerExclude ? tGlobal("plans.containersExcept", { list: list(w.containerExclude) }) : null,
+    w.runAppScripts ? tGlobal("plans.withAppScripts") : null,
   ].filter(Boolean).join(", ");
 }
 

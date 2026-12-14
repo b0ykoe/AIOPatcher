@@ -453,6 +453,21 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<bool>("UpdateRecipeAllowed")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("UpdateRecipeAvailable")
+                        .HasMaxLength(60)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("UpdateRecipeCheckedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UpdateRecipeError")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UpdateRecipeVersion")
+                        .HasMaxLength(60)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("HostId");
@@ -2473,6 +2488,9 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<int?>("RequireBackupWithinHours")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("RunAppScripts")
+                        .HasColumnType("INTEGER");
+
                     b.Property<Guid>("RunId")
                         .HasColumnType("TEXT");
 
@@ -2588,6 +2606,9 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<int?>("RequireBackupWithinHours")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("RunAppScripts")
                         .HasColumnType("INTEGER");
 
                     b.Property<Guid>("RunbookId")

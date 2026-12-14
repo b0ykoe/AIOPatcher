@@ -26,7 +26,7 @@ public sealed class ContainerPlanTests : IDisposable
         _connection.Open();
         _db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
         _db.Database.Migrate();
-        _docker = Host("docker01", ModuleActions.AppUpdate, ModuleActions.AppUpdateMany);
+        _docker = Host("docker01", ModuleActions.AppUpdate, ModuleActions.AppUpdateMany, ModuleActions.Recipe);
         _web = Host("web01");
         _db.SaveChanges();
     }
@@ -155,6 +155,120 @@ public sealed class ContainerPlanTests : IDisposable
         Assert.Single(_db.RunbookRuns);
     }
 
+    // --- Apps mit eigenem Update-Skript ----------------------------------------------------------------
+
+    [Fact]
+    public async Task AppWithNewVersion_RunsItsScript_InOneJobWithTheOtherContainers()
+    {
+        Container(_docker, "nginx", "nginx:1.27");
+        Mailcow(available: "2026-11b");
+        // Die Ausnahme für Datenbanken meint einzelne Container: mailcow bringt seine mit und kümmert sich selbst darum
+        Plan(w => (w.RunAppScripts, w.ContainerExclude) = (true, "*postgres*,*mariadb*,*mysql*"));
+        var run = await StartAndTick();
+
+        var job = await _db.Jobs.SingleAsync();
+        Assert.Equal("Update mailcow: dockerized to 2026-11b and 1 container", job.Summary);
+        Assert.Equal("nginx,mailcow-mysql-1", job.Packages);
+        var request = HostEndpoints.RecipeOf(job)!;
+        Assert.Equal(("mailcow", "mailcow-mysql-1", true), (request.Recipe, request.Container, request.OnlyIfNewer));
+        Assert.Equal(["nginx"], request.Containers!);
+
+        await Finish(JobStatus.Succeeded);
+        await Tick(minutes: 1);
+        Assert.Equal(RunStatus.Succeeded, run.Status);
+    }
+
+    [Fact]
+    public async Task AppAlone_NeedsNoOtherContainers()
+    {
+        Mailcow(available: "2026-11b");
+        Plan(w => w.RunAppScripts = true);
+        await StartAndTick();
+        var job = await _db.Jobs.SingleAsync();
+        Assert.Equal("Update mailcow: dockerized to 2026-11b", job.Summary);
+        Assert.Null(HostEndpoints.RecipeOf(job)!.Containers);
+    }
+
+    [Theory]
+    [InlineData("2026-11b", true, null, false, "", "mailcow-mysql-1 (own update script)")]        // Schalter aus
+    [InlineData(null, true, null, true, "", "mailcow: dockerized: up to date (2026-09)")]
+    [InlineData("2026-11b", false, null, true, "", "not allowed on the host (allowUpdateRecipes)")]
+    [InlineData("2026-11b", true, "timeout", true, "", "check for a new version failed (timeout)")]
+    [InlineData("2026-11b", true, null, true, "mailcow", "mailcow-mysql-1 (own update script)")]  // ausgenommen
+    public async Task App_IsLeftAlone_WithAReason(string? available, bool allowed, string? error, bool scripts, string exclude, string expected)
+    {
+        Mailcow(available, allowed, error);
+        Plan(w => (w.RunAppScripts, w.ContainerExclude) = (scripts, exclude));
+        var run = await StartAndTick();
+        Assert.Empty(_db.Jobs);
+        Assert.Equal(RunItemStatus.Skipped, run.Items[0].Status);
+        Assert.Contains(expected, run.Items[0].Message);
+    }
+
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData("mailcow", null, true)]
+    [InlineData("mailcowdocker*", null, true)]
+    [InlineData("nginx", null, false)]                 // meint einen einzelnen Container, nicht die ganze App
+    [InlineData(null, "*mysql*", true)]
+    [InlineData(null, "mailcow*", false)]
+    public void Patterns_ApplyToTheAppAsAWhole(string? include, string? exclude, bool expected) =>
+        Assert.Equal(expected, ContainerPlans.Matches(include, exclude, new ContainerPlans.App("mailcow", "mailcowdockerized", [])));
+
+    [Fact]
+    public async Task NewAppVersion_Triggers_OncePerVersion_AndOnlyForTheApp()
+    {
+        var nginx = Container(_docker, "nginx", "nginx:1.27", outdated: false);
+        Mailcow(available: null);
+        Plan(w => w.RunAppScripts = true, new PlanTrigger(PlanTriggerKind.AppVersion));
+        await Tick();
+        Assert.Empty(_db.RunbookTriggerHits);
+
+        Outdate(nginx, "sha256:v2"); // nicht der Auslöser, bleibt also draußen
+        Release("2026-11");
+        await Tick();
+        await Tick(minutes: 6);
+        await Tick();
+        var run = await _db.RunbookRuns.SingleAsync();
+        Assert.Equal("mailcow: dockerized 2026-11 (installed: 2026-09): docker01", run.TriggerReason);
+        Assert.Equal("mailcow-mysql-1", (await _db.Jobs.SingleAsync()).Packages);
+
+        // Skript gescheitert: dieselbe Version nicht in Dauerschleife, erst die nächste
+        await Finish(JobStatus.Failed);
+        await Tick(minutes: 1);
+        await Tick(minutes: 24 * 60);
+        Assert.Single(_db.RunbookRuns);
+        Release("2026-11b");
+        await Tick();
+        await Tick(minutes: 6);
+        Assert.Equal(2, await _db.RunbookRuns.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExploitedHoleInAnAppContainer_Triggers_OnlyWithScriptsAndANewVersion()
+    {
+        Mailcow(available: "2026-11");
+        _db.CveInfos.Add(new CveInfo { Id = "CVE-2026-1000", IsKev = true, Cvss = 9.8 });
+        _db.ImageVulnerabilities.Add(new ImageVulnerability { ImageId = "sha256:id-mailcow-nginx-1", CveId = "CVE-2026-1000", Package = "openssl", FoundAt = _now });
+        var plan = Plan(w => w.RunAppScripts = true, new PlanTrigger(PlanTriggerKind.Kev), new PlanTrigger(PlanTriggerKind.NewImage));
+        Assert.Equal("mailcow-nginx-1", Assert.Single(await ReactivePlans.MatchAsync(_db, plan, _now, default)).Container);
+
+        plan.Waves[0].RunAppScripts = false;
+        Assert.Empty(await ReactivePlans.MatchAsync(_db, plan, _now, default));
+        plan.Waves[0].RunAppScripts = true;
+        Release(null);
+        Assert.Empty(await ReactivePlans.MatchAsync(_db, plan, _now, default));
+    }
+
+    [Fact]
+    public void AppVersionTrigger_NeedsAGroupThatRunsScripts()
+    {
+        List<PlanTrigger> triggers = [new(PlanTriggerKind.AppVersion)];
+        Assert.Null(ReactivePlans.Invalid(PlanTarget.Containers, triggers, anyReboot: false, anyAppScripts: true));
+        Assert.Contains("update script", ReactivePlans.Invalid(PlanTarget.Containers, triggers, anyReboot: false, anyAppScripts: false));
+        Assert.NotNull(ReactivePlans.Invalid(PlanTarget.System, triggers, anyReboot: true, anyAppScripts: true));
+    }
+
     // --- Reaktiv -------------------------------------------------------------------------------------
 
     [Fact]
@@ -244,6 +358,34 @@ public sealed class ContainerPlanTests : IDisposable
         _db.Containers.Add(container);
         _db.ImageChecks.Add(new ImageCheck { Reference = container.Reference, RemoteDigest = outdated ? "sha256:v2" : "sha256:v1", CheckedAt = _now });
         return container;
+    }
+
+    /// <summary>mailcow mit zwei Containern; die mitgelieferte Datenbank hat unter ihrem Tag ein neues Image.</summary>
+    private void Mailcow(string? available, bool allowed = true, string? error = null)
+    {
+        foreach (var container in new[] { Container(_docker, "mailcow-nginx-1", "ghcr.io/mailcow/nginx:1", outdated: false), Container(_docker, "mailcow-mysql-1", "mariadb:10.11") })
+        {
+            (container.ComposeProject, container.UpdateRecipe, container.UpdateRecipeAllowed) = ("mailcowdockerized", "mailcow", allowed);
+            (container.UpdateRecipeVersion, container.UpdateRecipeAvailable, container.UpdateRecipeError, container.UpdateRecipeCheckedAt) = ("2026-09", available, error, _now);
+        }
+    }
+
+    private void Release(string? version)
+    {
+        foreach (var container in _db.Containers.Local.Where(c => c.UpdateRecipe is not null))
+        {
+            container.UpdateRecipeAvailable = version;
+        }
+
+        _db.SaveChanges();
+    }
+
+    private async Task<RunbookRun> StartAndTick()
+    {
+        var run = await RunbookEngine.StartRunAsync(_db, (await _db.Runbooks.SingleAsync()).Id, "admin:test", _now, null, default);
+        await _db.SaveChangesAsync();
+        await Tick();
+        return run;
     }
 
     private void Outdate(ContainerInfo container, string digest) => _db.ImageChecks.Local.Single(i => i.Reference == container.Reference).RemoteDigest = digest;

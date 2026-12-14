@@ -65,6 +65,9 @@ public enum PlanTriggerKind
 
     /// <summary>Container: "unhealthy" oder startet immer wieder neu, und es gibt ein neues Image.</summary>
     ContainerUnhealthy,
+
+    /// <summary>Container: Für eine App mit eigenem Update-Skript (z. B. mailcow) gibt es eine neue Version.</summary>
+    AppVersion,
 }
 
 /// <summary>Ein Auslöser eines reaktiven Plans; mehrere sind mit ODER verknüpft.</summary>
@@ -159,6 +162,12 @@ public sealed class RunbookWave
     /// <summary>Container-Plan: diese Container nie (Muster wie <see cref="ContainerInclude"/>), z. B. Datenbanken.</summary>
     public string? ContainerExclude { get; set; }
 
+    /// <summary>
+    /// Container-Plan: auch Apps mit eigenem Update-Skript (z. B. mailcow), wenn es eine neue Version gibt. Aus, weil das Skript
+    /// die ganze App stoppt und neu startet.
+    /// </summary>
+    public bool RunAppScripts { get; set; }
+
     /// <summary>Explizit gewählte Hosts (haben Vorrang vor Regeln anderer Pläne).</summary>
     public List<RunbookWaveHost> Hosts { get; set; } = [];
 }
@@ -236,6 +245,7 @@ public sealed class RunbookRunWave
     public int? PauseAfterMinutes { get; set; }
     public string? ContainerInclude { get; set; }
     public string? ContainerExclude { get; set; }
+    public bool RunAppScripts { get; set; }
 }
 
 public enum RunItemStatus

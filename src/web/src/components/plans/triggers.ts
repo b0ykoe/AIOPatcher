@@ -1,6 +1,6 @@
 import {
   IconAlertOctagon, IconBrandDocker, IconBug, IconCalendarX, IconFlame, IconHeartBroken, IconHourglassHigh, IconPackage, IconRefresh, IconShieldCheck,
-  IconSkull, IconStack2,
+  IconScript, IconSkull, IconStack2,
 } from "@tabler/icons-react";
 import type { PlanTarget, PlanTrigger, PlanTriggerKind } from "../../api";
 import { t } from "../../i18n";
@@ -22,6 +22,7 @@ const both: PlanTarget[] = ["System", "Containers"];
 
 export const triggerDefs: TriggerDef[] = [
   { kind: "NewImage", icon: IconBrandDocker, targets: ["Containers"] },
+  { kind: "AppVersion", icon: IconScript, targets: ["Containers"] },
   { kind: "ContainerUnhealthy", icon: IconHeartBroken, targets: ["Containers"] },
   { kind: "Kev", icon: IconFlame, targets: both, cve: true },
   { kind: "Ransomware", icon: IconSkull, targets: both, cve: true },
