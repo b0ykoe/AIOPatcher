@@ -426,6 +426,8 @@ export interface HostDetail {
   lastScanAt: string | null;
   /** Bereitschaft für das nächste Distro-Release (null = noch nicht geprüft, kein apt-System oder Schalter aus) */
   release: ReleaseReadiness | null;
+  /** Container-Pläne und reaktive Pläne, die den Host erfassen */
+  otherPlans?: HostPlan[] | null;
 }
 
 export type ReadinessSeverity = "Blocker" | "Warning" | "Info";
@@ -1105,6 +1107,50 @@ export const failurePolicies: FailurePolicy[] = ["ContinueAndReport", "FinishWav
 export type RunStatus = "Running" | "WaitingApproval" | "Paused" | "Succeeded" | "Failed" | "Cancelled";
 export type RunItemStatus = "Pending" | "Preparing" | "Running" | "Verifying" | "Succeeded" | "Failed" | "Skipped";
 
+/** Was ein Plan aktualisiert: das Betriebssystem oder Docker-Container */
+export type PlanTarget = "System" | "Containers";
+
+export type PlanTriggerKind =
+  | "Kev" | "Ransomware" | "Cvss" | "Epss" | "SecurityUpdate" | "Package" | "SecurityCount" | "UpdateAge" | "RebootRequired" | "MissedWindow"
+  | "NewImage" | "ContainerUnhealthy";
+
+/** Auslöser eines reaktiven Plans; mehrere sind mit ODER verknüpft */
+export interface PlanTrigger {
+  kind: PlanTriggerKind;
+  /** Schwelle (CVSS, EPSS in Prozent, Anzahl, Tage) */
+  value?: number | null;
+  /** Paketmuster, kommagetrennt */
+  pattern?: string | null;
+}
+
+/** Reaktiver Plan: startet bei Ereignissen, nur für die betroffenen Hosts */
+export interface PlanReaction {
+  /** scharf; aus = startet nur von Hand */
+  enabled: boolean;
+  triggers: PlanTrigger[];
+  delayHours: number;
+  cooldownHours: number;
+  ignoreFreezes: boolean;
+  /** Hosts mit Ereignissen, für die noch kein Lauf gestartet ist (warum: schedule.lastWindowNote) */
+  waitingHosts: number;
+  waitingReason: string | null;
+}
+
+/** Was die Auslöser eines (ungespeicherten) Plans jetzt schon treffen */
+export interface TriggerPreview {
+  hosts: { id: string; name: string; details: string[] }[];
+}
+
+/** Weiterer Plan eines Hosts neben dem normalen Patch-Plan */
+export interface HostPlan {
+  id: string;
+  name: string;
+  target: PlanTarget;
+  reactive: boolean;
+  enabled: boolean;
+  group: string;
+}
+
 export interface WaveHost {
   id: string;
   name: string;
@@ -1133,6 +1179,10 @@ export interface RunbookWave {
   members: WaveMember[];
   /** Nach den Updates alte Kernel entfernen (nur apt) */
   removeOldKernels: boolean;
+  /** Container-Plan: nur passende Container (Muster, kommagetrennt); null = alle */
+  containerInclude: string | null;
+  /** Container-Plan: diese nie */
+  containerExclude: string | null;
 }
 
 export type PlanVia = "Host" | "Rule" | "Others";
@@ -1172,6 +1222,9 @@ export interface RunSummary {
   currentWaveName: string | null;
   notAfter: string | null;
   resumeAt: string | null;
+  target?: PlanTarget;
+  /** reaktiver Lauf: was ihn ausgelöst hat */
+  triggerReason?: string | null;
 }
 
 export interface Runbook {
@@ -1182,7 +1235,14 @@ export interface Runbook {
   schedule: RunbookSchedule;
   waves: RunbookWave[];
   lastRun: RunSummary | null;
+  /** fehlt bei geteilten Sites älterer Server */
+  target?: PlanTarget;
+  /** null = Plan nach Zeitplan */
+  reaction?: PlanReaction | null;
 }
+
+/** Der normale Patch-Plan (Betriebssystem, nach Zeitplan oder von Hand): Nur davon hat ein Host höchstens einen. */
+export const isSystemPlan = (p: Runbook) => (p.target ?? "System") === "System" && !p.reaction;
 
 export interface RunItem {
   id: number;
@@ -1206,6 +1266,8 @@ export interface RunWave {
   snapshotBeforePatch: boolean;
   requireBackupWithinHours: number | null;
   removeOldKernels: boolean;
+  containerInclude?: string | null;
+  containerExclude?: string | null;
 }
 
 export interface RunDetail {
@@ -1215,9 +1277,10 @@ export interface RunDetail {
 
 export const isActiveRun = (s: RunStatus) => s === "Running" || s === "WaitingApproval" || s === "Paused";
 
-/** "admin:max" → "max", "scheduler" → "Zeitplan", "runbook:X" → "Ablauf X" */
+/** "admin:max" → "max", "scheduler" → "Zeitplan", "trigger" → "Ereignis", "runbook:X" → "Ablauf X" */
 export function describeRequester(requestedBy: string): string {
   if (requestedBy === "scheduler") return t("requester.scheduler");
+  if (requestedBy === "trigger") return t("requester.trigger");
   if (requestedBy.startsWith("runbook:")) return t("requester.runbook", { name: requestedBy.slice(8) });
   return requestedBy.replace("admin:", "");
 }
@@ -1231,6 +1294,7 @@ export const notificationEvents = [
   "HostOffline",
   "HostOnline",
   "NewSecurityUpdates",
+  "RunTriggered",
   "RunNeedsAttention",
   "RunFinished",
   "KevDetected",

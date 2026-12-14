@@ -2,17 +2,20 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Alert, Anchor, Badge, Button, Card, Group, Modal, SimpleGrid, Stack, Table, Text, ThemeIcon, Tooltip, UnstyledButton, useMatches } from "@mantine/core";
 import {
-  IconBolt, IconCalendarTime, IconCamera, IconClock, IconFlask, IconHandStop, IconHomeCog, IconHourglass, IconPlayerPlay, IconPlus, IconRefresh,
-  IconServer2, IconServerCog, IconSettings, IconShieldCheck, IconTemplate, IconUsersGroup,
+  IconAlertOctagon, IconBolt, IconBrandDocker, IconCalendarTime, IconCalendarX, IconCamera, IconClock, IconFlame, IconFlask, IconHandStop, IconHomeCog, IconHourglass,
+  IconPackageImport, IconPlayerPlay, IconPlus, IconRefresh, IconServer2, IconServerCog, IconSettings, IconShieldCheck, IconTemplate, IconUrgent, IconUsersGroup, IconWorld,
 } from "@tabler/icons-react";
+import { useElementSize } from "@mantine/hooks";
 import { useTranslation } from "react-i18next";
 import { useSiteScope } from "../siteScope";
-import { api, describeRequester, describeWindow, formatRelative, formatWindowStart, isActiveRun, type HostSummary, type Runbook, type RunSummary } from "../api";
+import { api, describeRequester, describeWindow, formatRelative, formatWindowStart, isActiveRun, type HostSummary, type Runbook, type RunbookWave, type RunSummary } from "../api";
+import { t as tGlobal } from "../i18n";
 import { useCan } from "../App";
 import { AssignPlanModal } from "../components/plans/AssignPlanModal";
 import { ExcludedHostsCard } from "../components/plans/ExcludedHostsCard";
 import { QuickPlanModal } from "../components/plans/QuickPlanModal";
-import type { TemplateKey } from "../components/plans/planTemplates";
+import { isReactiveTemplate, templateTarget, type TemplateKey } from "../components/plans/planTemplates";
+import { describeTrigger } from "../components/plans/triggers";
 import { RunStatusBadge } from "../components/RunStatusBadge";
 import { CardTitle, confirmAction, EmptyState, notifyError, notifySuccess, PageHeader } from "../components/ui";
 
@@ -22,9 +25,17 @@ const templates: { key: TemplateKey; icon: typeof IconHomeCog; color: string }[]
   { key: "testFirst", icon: IconFlask, color: "cyan" },
   { key: "proxmox", icon: IconServer2, color: "orange" },
   { key: "hypervisor", icon: IconServerCog, color: "grape" },
+  { key: "containers", icon: IconBrandDocker, color: "blue" },
+  { key: "emergency", icon: IconFlame, color: "red" },
+  { key: "critical", icon: IconAlertOctagon, color: "orange" },
+  { key: "exposed", icon: IconWorld, color: "pink" },
+  { key: "catchUp", icon: IconCalendarX, color: "violet" },
+  { key: "nightReboot", icon: IconRefresh, color: "yellow" },
+  { key: "newImages", icon: IconPackageImport, color: "blue" },
+  { key: "containerEmergency", icon: IconUrgent, color: "red" },
 ];
 
-/** Patch-Pläne: wann und in welcher Reihenfolge gepatcht wird. Ersetzt Abläufe und Auto-Patch pro Host. */
+/** Patch-Pläne: was wann (oder bei welchem Ereignis) und in welcher Reihenfolge aktualisiert wird. */
 export function PlansPage() {
   const { t } = useTranslation();
   const can = useCan();
@@ -36,6 +47,7 @@ export function PlansPage() {
   const [assignOpen, setAssignOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const { scoped, fresh } = useSiteScope();
+  const { ref: gridRef, width: gridWidth } = useElementSize();
 
   const load = useCallback(async () => {
     const [p, r, h] = await Promise.all([api.get<Runbook[]>(scoped("/api/runbooks")), api.get<RunSummary[]>(scoped("/api/runbook-runs?limit=15")), api.get<HostSummary[]>(scoped("/api/hosts"))]);
@@ -57,7 +69,7 @@ export function PlansPage() {
   const start = (plan: Runbook, members: number) =>
     confirmAction({
       title: t("plans.startTitle", { name: plan.name }),
-      message: t("plans.startText", { groups: plan.waves.length, hosts: members }),
+      message: t(plan.target === "Containers" ? "plans.startTextContainers" : "plans.startText", { groups: plan.waves.length, hosts: members }),
       confirmLabel: t("plans.startConfirm"),
       onConfirm: async () => {
         try {
@@ -123,14 +135,45 @@ export function PlansPage() {
               )} />
           </Card>
         ) : (
-          <div className="card-grid card-grid-wide card-grid-fit">
-            {plans?.map((plan) => {
+          <div ref={gridRef} className="card-grid card-grid-wide card-grid-fit">
+            {plans?.map((plan, i) => {
               const active = plan.lastRun && isActiveRun(plan.lastRun.status) ? plan.lastRun : null;
               const members = plan.waves.reduce((n, w) => n + w.members.length, 0);
+              const containers = plan.target === "Containers";
+              const reaction = plan.reaction;
+              const badges = (containers || reaction) && (
+                <>
+                  {containers && <Badge size="sm" color="gray" leftSection={<IconBrandDocker size={12} />}>Docker</Badge>}
+                  {reaction && (
+                    <Tooltip label={t(reaction.enabled ? "plans.reactiveHint" : "plans.disarmedHint")} multiline maw={320}>
+                      <Badge size="sm" color={reaction.enabled ? "violet" : "gray"} leftSection={<IconBolt size={12} />}>
+                        {t(reaction.enabled ? "plans.badgeReactive" : "plans.badgeDisarmed")}
+                      </Badge>
+                    </Tooltip>
+                  )}
+                </>
+              );
               return (
-                <Card key={plan.id}>
-                  <CardTitle actions={plan.lastRun && <RunStatusBadge size="sm" status={plan.lastRun.status} />}>{plan.name}</CardTitle>
-                  {plan.schedule.enabled ? (
+                <Card key={plan.id} style={i === plans.length - 1 ? { gridColumn: `span ${lastCardSpan(plans.length, gridWidth)}` } : undefined}>
+                  <CardTitle actions={plan.lastRun && <RunStatusBadge size="sm" status={plan.lastRun.status} />}
+                    badge={badges && <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }} visibleFrom="sm">{badges}</Group>}>{plan.name}</CardTitle>
+                  {/* Auf dem Handy eine eigene Zeile, sonst bleibt vom Namen nichts übrig */}
+                  {badges && <Group gap={4} mb="xs" hiddenFrom="sm">{badges}</Group>}
+                  {reaction ? (
+                    <Stack gap={4}>
+                      <Group gap={6} wrap="nowrap" align="flex-start">
+                        <IconBolt size={14} color="var(--mantine-color-violet-4)" style={{ flexShrink: 0, marginTop: 4 }} />
+                        <Text size="sm">{reaction.triggers.map(describeTrigger).join(" · ")}</Text>
+                      </Group>
+                      <Group gap={6} wrap="nowrap">
+                        <IconClock size={14} color="var(--mantine-color-violet-4)" />
+                        <Text size="sm">
+                          {plan.schedule.enabled ? describeWindow(plan.schedule) : t("plans.anytime")}
+                          {reaction.delayHours > 0 ? " · " + t("plans.delayShort", { hours: reaction.delayHours }) : ""}
+                        </Text>
+                      </Group>
+                    </Stack>
+                  ) : plan.schedule.enabled ? (
                     <Group gap={6} wrap="nowrap">
                       <IconClock size={14} color="var(--mantine-color-violet-4)" />
                       <Text size="sm">{describeWindow(plan.schedule)}</Text>
@@ -152,7 +195,9 @@ export function PlansPage() {
                             {w.memberTags && <Badge size="sm" variant="outline" color="gray">#{w.memberTags.replaceAll(",", " #")}</Badge>}
                           </Group>
                           <Group gap="xs" mt={2} wrap="wrap">
-                            <Text size="xs" c="dimmed">{w.scope === "Security" ? t("jobType.security") : t("jobType.all")}</Text>
+                            <Text size="xs" c="dimmed">
+                              {containers ? describeContainers(w) : w.scope === "Security" ? t("jobType.security") : t("jobType.all")}
+                            </Text>
                             {w.allowReboot && <Flag icon={IconRefresh} label={t("plans.flagReboot")} />}
                             {w.snapshotBeforePatch && <Flag icon={IconCamera} label={t("plans.flagSnapshot")} />}
                             {w.requireApproval && <Flag icon={IconHandStop} label={t("plans.flagApproval")} />}
@@ -163,10 +208,21 @@ export function PlansPage() {
                     ))}
                   </Stack>
 
+                  {reaction && reaction.waitingHosts > 0 && (
+                    <Group gap={6} wrap="nowrap" align="flex-start" mb="xs">
+                      <IconHourglass size={14} color="var(--mantine-color-yellow-6)" style={{ flexShrink: 0, marginTop: 2 }} />
+                      <div style={{ minWidth: 0 }}>
+                        <Text size="xs" lineClamp={2}>{reaction.waitingReason}</Text>
+                        {plan.schedule.lastWindowNote && <Text size="xs" c="dimmed">{plan.schedule.lastWindowNote}</Text>}
+                      </div>
+                    </Group>
+                  )}
                   <Text size="xs" c="dimmed">
-                    {plan.schedule.enabled && plan.schedule.nextWindowStart ? t("plans.next", { start: formatWindowStart(plan.schedule.nextWindowStart) }) : ""}
-                    {plan.lastRun ? `${plan.schedule.enabled ? " · " : ""}${t("runbooks.lastRun", { when: formatRelative(plan.lastRun.createdAt) })}` : ""}
-                    {plan.schedule.lastWindowNote && !plan.lastRun ? ` · ${plan.schedule.lastWindowNote}` : ""}
+                    {[
+                      !reaction && plan.schedule.enabled && plan.schedule.nextWindowStart ? t("plans.next", { start: formatWindowStart(plan.schedule.nextWindowStart) }) : null,
+                      plan.lastRun ? t("runbooks.lastRun", { when: formatRelative(plan.lastRun.createdAt) }) : reaction ? t("plans.neverTriggered") : null,
+                      !reaction && !plan.lastRun ? plan.schedule.lastWindowNote : null,
+                    ].filter(Boolean).join(" · ")}
                   </Text>
 
                   <Group mt="sm" gap="xs">
@@ -221,7 +277,11 @@ export function PlansPage() {
                         </Text>
                       </Table.Td>
                       <Table.Td><Text size="sm" c="dimmed">{formatRelative(r.createdAt)}</Text></Table.Td>
-                      <Table.Td><Text size="sm" c="dimmed">{describeRequester(r.requestedBy)}</Text></Table.Td>
+                      <Table.Td>
+                        <Tooltip label={r.triggerReason} disabled={!r.triggerReason} multiline maw={420}>
+                          <Text size="sm" c="dimmed" span>{describeRequester(r.requestedBy)}</Text>
+                        </Tooltip>
+                      </Table.Td>
                     </Table.Tr>
                   ))}
                 </Table.Tbody>
@@ -247,6 +307,22 @@ function Flag({ icon: Icon, label }: { icon: typeof IconRefresh; label: string }
   );
 }
 
+/** Die letzte Karte füllt eine angefangene Reihe auf (keine Lücke). Maße wie .card-grid-wide: ab 30rem je Spalte, Abstand md. */
+function lastCardSpan(count: number, width: number): number {
+  const columns = Math.max(1, Math.floor((width + 16) / (480 + 16)));
+  const rest = count % columns;
+  return count < columns || rest === 0 ? 1 : columns - rest + 1;
+}
+
+/** "Alle mit neuem Image" bzw. die Muster der Gruppe */
+function describeContainers(w: RunbookWave): string {
+  const list = (patterns: string) => patterns.split(",").join(", ");
+  return [
+    w.containerInclude ? tGlobal("plans.containersOnly", { list: list(w.containerInclude) }) : tGlobal("plans.containersAll"),
+    w.containerExclude ? tGlobal("plans.containersExcept", { list: list(w.containerExclude) }) : null,
+  ].filter(Boolean).join(", ");
+}
+
 /** Neuer Plan: Vorlage wählen (füllt den Editor vor) oder leer beginnen. */
 export function TemplatePicker({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const { t } = useTranslation();
@@ -269,21 +345,38 @@ export function TemplatePicker({ opened, onClose }: { opened: boolean; onClose: 
           </div>
         </Group>
       </UnstyledButton>
-      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-        {templates.map(({ key, icon: Icon, color }, i) => (
-          <UnstyledButton key={key} onClick={() => pick(key)} className="template-card"
-            // Letzte Vorlage bei ungerader Anzahl über beide Spalten (keine Lücke)
-            style={pickerCols === 2 && templates.length % 2 === 1 && i === templates.length - 1 ? { gridColumn: "span 2" } : undefined}>
-            <Group gap="sm" wrap="nowrap" align="flex-start">
-              <ThemeIcon size={40} radius="md" variant="light" color={color}><Icon size={22} /></ThemeIcon>
-              <div>
-                <Text fw={700}>{t(`plans.tpl.${key}.name`)}</Text>
-                <Text size="sm" c="dimmed">{t(`plans.tpl.${key}.text`)}</Text>
-              </div>
-            </Group>
-          </UnstyledButton>
-        ))}
-      </SimpleGrid>
+      <Stack gap="md">
+        {[false, true].map((reactive) => {
+          const list = templates.filter((x) => isReactiveTemplate(x.key) === reactive);
+          return (
+            <div key={String(reactive)}>
+              <Group gap={6} mb="xs">
+                {reactive ? <IconBolt size={16} /> : <IconCalendarTime size={16} />}
+                <Text size="sm" fw={600}>{t(reactive ? "plans.startByEvent" : "plans.startBySchedule")}</Text>
+                <Text size="xs" c="dimmed">{t(reactive ? "plans.pickEventHint" : "plans.pickScheduleHint")}</Text>
+              </Group>
+              <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+                {list.map(({ key, icon: Icon, color }, i) => (
+                  <UnstyledButton key={key} onClick={() => pick(key)} className="template-card"
+                    // Letzte Vorlage bei ungerader Anzahl über beide Spalten (keine Lücke)
+                    style={pickerCols === 2 && list.length % 2 === 1 && i === list.length - 1 ? { gridColumn: "span 2" } : undefined}>
+                    <Group gap="sm" wrap="nowrap" align="flex-start">
+                      <ThemeIcon size={40} radius="md" variant="light" color={color}><Icon size={22} /></ThemeIcon>
+                      <div>
+                        <Group gap={6}>
+                          <Text fw={700}>{t(`plans.tpl.${key}.name`)}</Text>
+                          {templateTarget(key) === "Containers" && <Badge size="sm" color="gray">Docker</Badge>}
+                        </Group>
+                        <Text size="sm" c="dimmed">{t(`plans.tpl.${key}.text`)}</Text>
+                      </div>
+                    </Group>
+                  </UnstyledButton>
+                ))}
+              </SimpleGrid>
+            </div>
+          );
+        })}
+      </Stack>
       <Group justify="flex-end" mt="md">
         <Button variant="subtle" leftSection={<IconTemplate size={16} />} onClick={() => pick(null)}>{t("plans.startEmpty")}</Button>
       </Group>

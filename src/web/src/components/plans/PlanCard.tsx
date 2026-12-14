@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { Alert, Badge, Button, Card, Group, Stack, Text, ThemeIcon } from "@mantine/core";
-import { IconAlertTriangle, IconBolt, IconCalendarTime, IconSettings, IconUsersGroup } from "@tabler/icons-react";
+import { Alert, Anchor, Badge, Button, Card, Group, Stack, Text, ThemeIcon } from "@mantine/core";
+import { IconAlertTriangle, IconBolt, IconBrandDocker, IconCalendarTime, IconSettings, IconUsersGroup } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, describeWindow, formatWindowStart, type HostModule, type HostSummary } from "../../api";
+import { api, describeWindow, formatWindowStart, type HostModule, type HostPlan, type HostSummary } from "../../api";
 import { useCan } from "../../App";
 import { useFeatures } from "../../features";
 import { notifyError, notifySuccess } from "../ui";
@@ -12,7 +12,9 @@ import { AssignPlanModal } from "./AssignPlanModal";
 import { QuickPlanModal } from "./QuickPlanModal";
 
 /** Patch-Plan eines Hosts: welcher Plan, welche Gruppe, wann als Nächstes; zuordnen und Update-Automatik des Systems. */
-export function PlanCard({ host, modules, onChanged }: { host: HostSummary; modules?: HostModule[] | null; onChanged: () => void }) {
+export function PlanCard({ host, modules, otherPlans, onChanged }: {
+  host: HostSummary; modules?: HostModule[] | null; otherPlans?: HostPlan[] | null; onChanged: () => void;
+}) {
   const { t } = useTranslation();
   const can = useCan();
   const { isOn } = useFeatures();
@@ -75,6 +77,21 @@ export function PlanCard({ host, modules, onChanged }: { host: HostSummary; modu
           )}
         </Group>
       </Group>
+
+      {/* Container-Pläne und reaktive Pläne laufen neben dem normalen Patch-Plan */}
+      {otherPlans && otherPlans.length > 0 && (
+        <Stack gap={4} mt="sm" pt="sm" style={{ borderTop: "1px solid var(--mantine-color-default-border)" }}>
+          <Text size="xs" c="dimmed">{t("plans.otherPlans")}</Text>
+          {otherPlans.map((p) => (
+            <Group key={p.id} gap={6} wrap="wrap">
+              {p.reactive ? <IconBolt size={14} opacity={0.7} /> : <IconCalendarTime size={14} opacity={0.7} />}
+              <Anchor component={Link} to={`/auto-patch/plans/${p.id}`} size="sm">{p.name}</Anchor>
+              {p.target === "Containers" && <Badge size="sm" color="gray" leftSection={<IconBrandDocker size={12} />}>Docker</Badge>}
+              <Badge size="sm" color={p.enabled ? "violet" : "gray"}>{t(p.reactive ? (p.enabled ? "plans.badgeReactive" : "plans.badgeDisarmed") : (p.enabled ? "plans.schedule" : "plans.badgeManual"))}</Badge>
+            </Group>
+          ))}
+        </Stack>
+      )}
 
       {a.enabled && host.nativeAutoUpdatesEnabled && (
         <Alert mt="sm" color="yellow" icon={<IconAlertTriangle size={18} />}>

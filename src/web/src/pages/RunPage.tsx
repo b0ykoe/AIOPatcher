@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { Alert, Anchor, Badge, Button, Card, Group, Loader, Progress, Stack, Table, Text, Timeline } from "@mantine/core";
 import {
+  IconBolt,
+  IconBrandDocker,
   IconCheck,
   IconCircleDashed,
   IconHandStop,
@@ -95,6 +97,10 @@ export function RunPage() {
       />
 
       <Stack gap="md">
+        {run.triggerReason && (
+          <Alert color="violet" icon={<IconBolt size={18} />} title={t("run.triggeredBy")}>{run.triggerReason}</Alert>
+        )}
+
         {run.message && (
           <Alert
             color={run.status === "Paused" ? "yellow" : run.status === "Failed" ? "red" : run.status === "Succeeded" ? "teal" : "violet"}
@@ -122,7 +128,7 @@ export function RunPage() {
 
         <Timeline active={waves.findIndex((w) => w.order === run.currentWave)} bulletSize={30} lineWidth={2} color="violet">
           {waves.map((wave) => (
-            <Timeline.Item key={wave.order} bullet={<WaveBullet wave={wave} current={wave.order === run.currentWave && isActiveRun(run.status)} />} title={<WaveTitle wave={wave} />}>
+            <Timeline.Item key={wave.order} bullet={<WaveBullet wave={wave} current={wave.order === run.currentWave && isActiveRun(run.status)} />} title={<WaveTitle wave={wave} containers={run.target === "Containers"} />}>
               <Card mt="xs" p={0}>
                 <Table.ScrollContainer minWidth={600}>
                   <Table>
@@ -169,15 +175,21 @@ export function RunPage() {
   );
 }
 
-function WaveTitle({ wave }: { wave: RunWave }) {
+function WaveTitle({ wave, containers }: { wave: RunWave; containers: boolean }) {
   return (
     <Group gap="xs">
       <Text fw={700}>
         {wave.order}. {wave.name}
       </Text>
-      <Badge size="sm" color={wave.scope === "Security" ? "pink" : "gray"}>
-        {wave.scope === "Security" ? "Security" : tGlobal("jobType.all")}
-      </Badge>
+      {containers ? (
+        <Badge size="sm" color="gray" leftSection={<IconBrandDocker size={12} />}>Docker</Badge>
+      ) : (
+        <Badge size="sm" color={wave.scope === "Security" ? "pink" : "gray"}>
+          {wave.scope === "Security" ? "Security" : tGlobal("jobType.all")}
+        </Badge>
+      )}
+      {wave.containerInclude && <Text size="xs" c="dimmed">{tGlobal("plans.containersOnly", { list: wave.containerInclude.split(",").join(", ") })}</Text>}
+      {wave.containerExclude && <Text size="xs" c="dimmed">{tGlobal("plans.containersExcept", { list: wave.containerExclude.split(",").join(", ") })}</Text>}
       {wave.allowReboot && (
         <Badge size="sm" color="yellow">
           {tGlobal("run.rebootAllowed")}

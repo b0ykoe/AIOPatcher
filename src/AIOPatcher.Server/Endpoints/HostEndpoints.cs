@@ -150,7 +150,11 @@ public static class HostEndpoints
         DateTime? LastScanAt = null,
         bool MappingManual = false,
         ContainerManagementEndpoints.ManagementDto? ContainerManagement = null,
-        ReleaseReadinessReport? Release = null);
+        ReleaseReadinessReport? Release = null,
+        IReadOnlyList<HostPlanDto>? OtherPlans = null);
+
+    /// <summary>Weitere Pläne, die den Host erfassen: Container-Pläne und reaktive. Der normale Patch-Plan steht in der Zusammenfassung.</summary>
+    public sealed record HostPlanDto(Guid Id, string Name, PlanTarget Target, bool Reactive, bool Enabled, string Group);
 
     /// <summary>Modul des Agents: vorhanden, lokal (policy.json) oder im Dashboard abgeschaltet. Required = nicht abschaltbar.</summary>
     public sealed record HostModuleDto(string Id, bool Available, bool DisabledLocally, bool DisabledInDashboard, bool Required, IReadOnlyList<string> Actions);
@@ -597,7 +601,22 @@ public static class HostEndpoints
             host.IntegrationId, host.Integration?.Name, host.ExternalId, await ContainersAsync(db, id, ct, features), agentUpdate,
             host.ProtocolVersion, ModulesOf(host), BrokenSourcesOf(host), features.IsOn(Feature.AptSourceFixes),
             features.IsOn(Feature.RebootCheck) ? RebootCheck.Result(host) : null,
-            host.UpdateScanHours, host.ImageCheckHours, lastScanAt, host.MappingManual, ContainerManagementEndpoints.Management(host), release));
+            host.UpdateScanHours, host.ImageCheckHours, lastScanAt, host.MappingManual, ContainerManagementEndpoints.Management(host), release,
+            await OtherPlansAsync(db, id, ct)));
+    }
+
+    public static async Task<List<HostPlanDto>> OtherPlansAsync(AppDbContext db, Guid hostId, CancellationToken ct)
+    {
+        var plans = await db.Runbooks.AsNoTracking().Where(r => r.Reactive || r.Target != PlanTarget.System).OrderBy(r => r.Name)
+            .Select(r => new { r.Id, r.Name, r.Target, r.Reactive, Enabled = r.Reactive ? r.TriggersEnabled : r.ScheduleEnabled }).ToListAsync(ct);
+        if (plans.Count == 0)
+        {
+            return [];
+        }
+
+        var members = await PatchPlans.ResolveAllAsync(db, ct);
+        return plans.Where(p => members[p.Id].ContainsKey(hostId))
+            .Select(p => new HostPlanDto(p.Id, p.Name, p.Target, p.Reactive, p.Enabled, members[p.Id][hostId].GroupName)).ToList();
     }
 
     /// <summary>
@@ -1001,17 +1020,7 @@ public static class HostEndpoints
             return Results.Problem(L.T("Es ist bereits ein Job geplant oder aktiv.", "A job is already queued or running."), statusCode: StatusCodes.Status409Conflict);
         }
 
-        // Spalte fasst 4000 Zeichen; was nicht passt, bleibt für den nächsten Durchgang
-        var taken = new List<string>();
-        foreach (var name in names.Take(DockerUpdaterLimit))
-        {
-            if (taken.Sum(n => n.Length + 1) + name.Length > 4000)
-            {
-                break;
-            }
-
-            taken.Add(name);
-        }
+        var taken = ContainerPlans.TakeForJob(names);
 
         var job = new PatchJob
         {
@@ -1034,9 +1043,6 @@ public static class HostEndpoints
 
         return Results.Ok(new ContainerUpdateAllResult(job.Id, taken, skipped));
     }
-
-    /// <summary>So viele Container nimmt der Agent je Auftrag (DockerUpdater.MaxContainers).</summary>
-    private const int DockerUpdaterLimit = 100;
 
     /// <summary>
     /// Update-Rezept für das Compose-Projekt des Containers als Job (docker.recipe). Der Job nennt nur Rezept-Id und
@@ -1326,10 +1332,11 @@ public static class HostEndpoints
     }
 
     /// <summary>
-    /// Hosts einem Plan zuordnen: aus allen Plänen nehmen (nur ausgewählte Mitgliedschaft) und, wenn PlanId gesetzt, in die
-    /// gewünschte bzw. erste Gruppe dieses Plans legen. Ein Host ist so immer nur in einem Plan ausgewählt.
+    /// Hosts einem Plan zuordnen: aus den anderen Plänen seiner Art nehmen (nur ausgewählte Mitgliedschaft) und in die
+    /// gewünschte bzw. erste Gruppe dieses Plans legen. Ohne PlanId verlassen sie alle Pläne, auch Container- und reaktive.
+    /// (Öffentlich für Tests.)
     /// </summary>
-    private static async Task<IResult> AssignPlanAsync(Guid[] hostIds, Guid? planId, Guid? groupId, AppDbContext db, AuditLog audit, CancellationToken ct)
+    public static async Task<IResult> AssignPlanAsync(Guid[] hostIds, Guid? planId, Guid? groupId, AppDbContext db, AuditLog audit, CancellationToken ct)
     {
         if (hostIds.Length is 0 or > JobPlanner.MaxHostsPerRequest)
         {
@@ -1337,9 +1344,10 @@ public static class HostEndpoints
         }
 
         RunbookWave? group = null;
+        Runbook? plan = null;
         if (planId is not null)
         {
-            var plan = await db.Runbooks.Include(r => r.Waves).SingleOrDefaultAsync(r => r.Id == planId, ct);
+            plan = await db.Runbooks.Include(r => r.Waves).SingleOrDefaultAsync(r => r.Id == planId, ct);
             group = plan?.Waves.OrderBy(w => w.Order).FirstOrDefault(w => groupId is null || w.Id == groupId);
             if (plan is null || group is null)
             {
@@ -1354,7 +1362,16 @@ public static class HostEndpoints
         }
 
         var ids = hosts.Select(h => h.Id).ToList();
-        db.RunbookWaveHosts.RemoveRange(await db.RunbookWaveHosts.Where(m => ids.Contains(m.HostId)).ToListAsync(ct));
+        var leave = db.RunbookWaveHosts.Where(m => ids.Contains(m.HostId));
+        if (plan is not null)
+        {
+            // Reaktive Pläne stehen für sich: nur die Gruppe im selben Plan wechseln
+            leave = plan.Reactive
+                ? leave.Where(m => m.Wave!.RunbookId == plan.Id)
+                : leave.Where(m => m.Wave!.Runbook!.Target == plan.Target && !m.Wave.Runbook.Reactive);
+        }
+
+        db.RunbookWaveHosts.RemoveRange(await leave.ToListAsync(ct));
         if (group is not null)
         {
             db.RunbookWaveHosts.AddRange(ids.Select(id => new RunbookWaveHost { WaveId = group.Id, HostId = id }));
@@ -1362,8 +1379,12 @@ public static class HostEndpoints
 
         foreach (var host in hosts)
         {
-            // Entfernen gilt für alle Pläne, auch über Regeln und "alle übrigen"; Zuordnen hebt das wieder auf
-            host.PlanExcluded = group is null;
+            // Entfernen gilt für alle Pläne, auch über Regeln und "alle übrigen"; Zuordnen zum normalen Patch-Plan hebt das wieder auf
+            if (plan is null or { Target: PlanTarget.System, Reactive: false })
+            {
+                host.PlanExcluded = plan is null;
+            }
+
             audit.Add("patch-plan.assigned", group is null ? $"{host.Name}: removed from all patch plans (rules included)" : $"{host.Name}: plan group {group.Name}", siteId: host.SiteId, hostId: host.Id);
         }
 

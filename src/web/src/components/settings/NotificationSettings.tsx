@@ -66,7 +66,7 @@ const typeIcon: Record<ChannelType, typeof IconBell> = {
   Telegram: IconBrandTelegram,
 };
 
-const defaultEvents: NotificationEvent[] = ["JobFailed", "HostOffline", "RunNeedsAttention", "RunFinished", "KevDetected", "ContainerStopped", "MonitoringDisconnected", "BackupProblem"];
+const defaultEvents: NotificationEvent[] = ["JobFailed", "HostOffline", "RunTriggered", "RunNeedsAttention", "RunFinished", "KevDetected", "ContainerStopped", "MonitoringDisconnected", "BackupProblem"];
 
 export function NotificationSettings() {
   const { t } = useTranslation();

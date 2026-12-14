@@ -21,6 +21,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<RunbookRun> RunbookRuns => Set<RunbookRun>();
     public DbSet<RunbookRunWave> RunbookRunWaves => Set<RunbookRunWave>();
     public DbSet<RunbookRunItem> RunbookRunItems => Set<RunbookRunItem>();
+    public DbSet<RunbookTriggerHit> RunbookTriggerHits => Set<RunbookTriggerHit>();
     public DbSet<NotificationChannel> NotificationChannels => Set<NotificationChannel>();
     public DbSet<PendingNotification> PendingNotifications => Set<PendingNotification>();
     public DbSet<PatchFreeze> PatchFreezes => Set<PatchFreeze>();
@@ -552,11 +553,24 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.Name).HasMaxLength(100);
             e.HasIndex(x => x.Name).IsUnique();
             e.Property(x => x.ScheduleDays).HasConversion<int>();
+            e.Property(x => x.Triggers).HasMaxLength(4000);
+        });
+
+        b.Entity<RunbookTriggerHit>(e =>
+        {
+            e.Property(x => x.Key).HasMaxLength(700);
+            e.Property(x => x.Detail).HasMaxLength(400);
+            e.Property(x => x.Container).HasMaxLength(200);
+            e.HasOne(x => x.Runbook).WithMany().HasForeignKey(x => x.RunbookId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Host).WithMany().HasForeignKey(x => x.HostId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.RunbookId, x.HostId, x.Key }).IsUnique();
         });
 
         b.Entity<RunbookWave>(e =>
         {
             e.Property(x => x.Name).HasMaxLength(100);
+            e.Property(x => x.ContainerInclude).HasMaxLength(1000);
+            e.Property(x => x.ContainerExclude).HasMaxLength(1000);
             e.HasOne(x => x.Runbook).WithMany(r => r.Waves).HasForeignKey(x => x.RunbookId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.RunbookId, x.Order });
         });
@@ -573,11 +587,14 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasOne(x => x.Runbook).WithMany(r => r.Runs).HasForeignKey(x => x.RunbookId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.RunbookId, x.Status });
             e.HasIndex(x => x.CreatedAt);
+            e.Property(x => x.TriggerReason).HasMaxLength(1000);
         });
 
         b.Entity<RunbookRunWave>(e =>
         {
             e.Property(x => x.Name).HasMaxLength(100);
+            e.Property(x => x.ContainerInclude).HasMaxLength(1000);
+            e.Property(x => x.ContainerExclude).HasMaxLength(1000);
             e.HasOne(x => x.Run).WithMany(r => r.Waves).HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Cascade);
         });
 
@@ -586,6 +603,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.HostName).HasMaxLength(200);
             e.Property(x => x.SnapshotName).HasMaxLength(64);
             e.Property(x => x.PendingTask).HasMaxLength(200);
+            e.Property(x => x.Containers).HasMaxLength(4000);
             e.HasOne(x => x.Run).WithMany(r => r.Items).HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Cascade);
             // Host gelöscht: Eintrag bleibt für die Historie, Verweis wird leer.
             e.HasOne(x => x.Host).WithMany().HasForeignKey(x => x.HostId).OnDelete(DeleteBehavior.SetNull);

@@ -37,6 +37,9 @@ public enum NotificationEvents
 
     /// <summary>Site-Sharing: Freigabe angenommen oder beendet, Einladung verbrannt, Aktion einer anderen Instanz.</summary>
     SharingActivity = 32768,
+
+    /// <summary>Ein reaktiver Patch-Plan hat wegen eines Ereignisses (z. B. aktiv ausgenutzte Lücke) einen Lauf gestartet.</summary>
+    RunTriggered = 65536,
 }
 
 public enum ChannelType

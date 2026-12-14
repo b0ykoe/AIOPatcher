@@ -16,24 +16,61 @@ public enum PlanVia
 public sealed record PlanMembership(Guid PlanId, string PlanName, Guid GroupId, string GroupName, int GroupOrder, PlanVia Via);
 
 /// <summary>
-/// Patch-Pläne: Ein Host ist immer in höchstens einem Plan. Reihenfolge der Auflösung: ausgewählte Hosts (egal in welchem
-/// Plan), dann Tag-/Site-Regeln, dann "alle übrigen"; innerhalb einer Stufe gewinnt der ältere Plan bzw. die frühere Gruppe.
+/// Patch-Pläne: Ein Host ist je Art (Betriebssystem, Container) in höchstens einem geplanten Plan. Reihenfolge der Auflösung:
+/// ausgewählte Hosts (egal in welchem Plan), dann Tag-/Site-Regeln, dann "alle übrigen"; innerhalb einer Stufe gewinnt der
+/// ältere Plan bzw. die frühere Gruppe. Reaktive Pläne stehen daneben: Jeder wird für sich aufgelöst und nimmt keinem anderen
+/// Plan Hosts weg, sonst verlöre ein Host seinen Patchday, sobald ihn ein Notfall-Plan erfasst.
 /// </summary>
 public static class PatchPlans
 {
     /// <summary>So alt darf der letzte Scan sein, damit "nichts zu tun" ohne Job übersprungen wird.</summary>
     public static readonly TimeSpan FreshScan = TimeSpan.FromHours(24);
 
-    public static async Task<Dictionary<Guid, PlanMembership>> ResolveAsync(AppDbContext db, CancellationToken ct)
+    /// <summary>Der normale Patch-Plan je Host (Betriebssystem, nach Zeitplan oder von Hand).</summary>
+    public static async Task<Dictionary<Guid, PlanMembership>> ResolveAsync(AppDbContext db, CancellationToken ct) =>
+        Resolve(await LoadAsync(db.Runbooks.Where(r => r.Target == PlanTarget.System && !r.Reactive), ct), await HostInfosAsync(db, PlanTarget.System, ct));
+
+    /// <summary>Mitglieder eines Plans, so wie ein Lauf sie jetzt nähme.</summary>
+    public static async Task<Dictionary<Guid, PlanMembership>> MembersAsync(AppDbContext db, Runbook plan, CancellationToken ct)
     {
-        var plans = await db.Runbooks.AsNoTracking()
+        var plans = await LoadAsync(plan.Reactive ? db.Runbooks.Where(r => r.Id == plan.Id) : db.Runbooks.Where(r => r.Target == plan.Target && !r.Reactive), ct);
+        return Resolve(plans, await HostInfosAsync(db, plan.Target, ct)).Where(m => m.Value.PlanId == plan.Id).ToDictionary(m => m.Key, m => m.Value);
+    }
+
+    /// <summary>Mitglieder aller Pläne: Plan → Host → Zugehörigkeit.</summary>
+    public static async Task<Dictionary<Guid, Dictionary<Guid, PlanMembership>>> ResolveAllAsync(AppDbContext db, CancellationToken ct)
+    {
+        var plans = await LoadAsync(db.Runbooks, ct);
+        var result = plans.ToDictionary(p => p.Id, _ => new Dictionary<Guid, PlanMembership>());
+        foreach (var target in plans.Select(p => p.Target).Distinct())
+        {
+            var hosts = await HostInfosAsync(db, target, ct);
+            var lanes = plans.Where(p => p.Target == target && p.Reactive).Select(p => new List<Runbook> { p })
+                .Append(plans.Where(p => p.Target == target && !p.Reactive).ToList());
+            foreach (var (hostId, member) in lanes.SelectMany(lane => Resolve(lane, hosts)))
+            {
+                result[member.PlanId][hostId] = member;
+            }
+        }
+
+        return result;
+    }
+
+    private static Task<List<Runbook>> LoadAsync(IQueryable<Runbook> plans, CancellationToken ct) =>
+        plans.AsNoTracking()
             .Include(r => r.Waves).ThenInclude(w => w.Hosts)
             .OrderBy(r => r.CreatedAt).ThenBy(r => r.Name)
             .AsSplitQuery()
             .ToListAsync(ct);
-        var hosts = await db.Hosts.AsNoTracking().Where(h => !h.IsRevoked).Select(h => new HostInfo(h.Id, h.SiteId, h.Tags, h.PlanExcluded)).ToListAsync(ct);
-        return Resolve(plans, hosts);
-    }
+
+    /// <summary>
+    /// Hosts, die Pläne dieser Art erfassen können. Bei Container-Plänen gelten Regeln und "alle übrigen" nur für Hosts, die
+    /// Container melden; ausdrücklich gewählte bleiben auch ohne dabei.
+    /// </summary>
+    public static async Task<List<HostInfo>> HostInfosAsync(AppDbContext db, PlanTarget target, CancellationToken ct) =>
+        await db.Hosts.AsNoTracking().Where(h => !h.IsRevoked)
+            .Select(h => new HostInfo(h.Id, h.SiteId, h.Tags, h.PlanExcluded || (target == PlanTarget.Containers && !h.Containers.Any())))
+            .ToListAsync(ct);
 
     /// <param name="Excluded">Aus allen Plänen genommen: Regeln und "alle übrigen" erfassen ihn nicht.</param>
     public sealed record HostInfo(Guid Id, Guid SiteId, string? Tags, bool Excluded = false);

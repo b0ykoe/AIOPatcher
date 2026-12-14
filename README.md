@@ -254,6 +254,8 @@ tested against real systems, but against mocked APIs and unit tests):
   sessions end immediately on role/password change, emergency access via CLI
 
 **Automatic patching**
+- **Reactive patch plans** that start by themselves when something happens (hole actively exploited, CVSS from 9, new
+  container image, reboot pending …) and **plans for Docker containers**, see [Auto-patch](#auto-patch)
 - **Patch plans** with templates (Homelab weekly, Security daily, Test host first, Proxmox safe): schedule and
   groups in order, hosts by selection, tag, site or "all others"; pause between groups, approval,
   check after every host, **snapshot before patching** (Proxmox API or Hetzner Cloud) and **precondition "backup younger
@@ -283,7 +285,8 @@ tested against real systems, but against mocked APIs and unit tests):
   rate limit is reached, summaries pause until it refills.
 - **Program inventory**: dpkg/snap and Windows programs, with available version and links (winget manifest,
   Debian tracker, Launchpad, vendor); on Windows **program updates via winget** (Windows 10/11, Server 2025)
-- **Docker containers**: detects newer images in the registry (display/notification only, updates nothing). The agent reports
+- **Docker containers**: detects newer images in the registry; they are installed by click or through a
+  [container plan](#plans-for-docker-containers), never just like that. The agent reports
   its containers every 30 minutes and after every scan, the registry is queried every 6 hours per image (adjustable, see
   *Scan intervals* below); *Check again* in
   the Containers tab queries both right away. A container is up to date when one of the local digests of its image
@@ -459,8 +462,9 @@ whether it came from a patch job, from the dashboard or was done by hand:
 
 Under *Auto-patch → Patch plans*. A plan defines **when** patching happens (weekdays, start time, maintenance window)
 and **in which order**: groups run one after another; the next one only starts when the previous one is finished and
-all its hosts have reported back. Each host is in at most one plan; hosts without a plan are not patched
-automatically, and the start page reminds you of that.
+all its hosts have reported back. Each host is in at most one scheduled plan for its operating system; hosts without a
+plan are not patched automatically, and the start page reminds you of that. [Container plans](#plans-for-docker-containers)
+and [reactive plans](#reactive-plans) come on top of it.
 
 - **Templates** prefill the plan: *Homelab weekly* (Sundays 3–7 am, everything, reboot allowed), *Security
   daily* (at night 2–4 am, security updates only, no reboot), *Test host first* (hosts with the tag `test`, 1 hour
@@ -480,6 +484,48 @@ automatically, and the start page reminds you of that.
 - The local `policy.json` still takes precedence.
 - **Migration**: the former per-host auto-patch is turned into plans on the first start (one per identical schedule, scope and reboot setting);
   former runbooks are now patch plans. Old addresses (`/runbooks`, `/jobs`, `/rules` …) redirect.
+
+### Plans for Docker containers
+
+Choose *Docker containers* under *What to update*. The plan then pulls the new image for every matching Compose container
+and recreates it, with the same groups, approval, snapshot and backup check as any other plan.
+
+- **Which containers:** by default all with a new image. *Only these* and *Never these* narrow it down by container name,
+  image or stack, with `*` as wildcard (`immich`, `*postgres*`). The *Containers weekly* template leaves databases out,
+  because a new major version often needs a migration by hand.
+- **Not included:** containers without Compose, Portainer stacks and apps with their own
+  [update recipe](#container-update-recipes-mailcow--co) such as mailcow.
+- A host can be in one scheduled container plan in addition to its patch plan.
+- Needs the *Program and container updates* switch (off by default) and `allowAppUpdates` in the host's `policy.json`.
+
+### Reactive plans
+
+Choose *On events* under *When to start*. Instead of waiting for a weekday, the plan starts as soon as one of its
+triggers applies, and only for the affected hosts (or containers).
+
+| Trigger | Operating system | Containers |
+|---|---|---|
+| Actively exploited (CISA KEV), also limited to ransomware campaigns | ✓ | ✓ |
+| CVSS from a value you choose (preset 9) | ✓ | ✓ |
+| EPSS from a percentage you choose (preset 50 %) | ✓ | ✓ |
+| Maintenance window missed because the host was offline | ✓ | ✓ |
+| New security update / update for specific packages or KB numbers | ✓ | |
+| Number of open security updates / update open for too many days | ✓ | |
+| Reboot pending | ✓ | |
+| New image / container unhealthy or restarting and a new image is available | | ✓ |
+
+- **When it may start:** at any time or only within a time window, optionally after a waiting time (e.g. 24 hours for new
+  images). Several events within about 5 minutes end up in one run; offline hosts follow once they are back.
+- **No loops:** every event triggers once per host, and the same host is not patched again by this plan before the
+  *interval per host* (default 12 hours) is over.
+- **What already applies** when you save counts as known and starts nothing, unless you switch on *Start for these right
+  away as well*. The editor shows these hosts beforehand.
+- **Patch freezes** are respected unless the plan is allowed to ignore them. *Automatic patching* stays the emergency
+  stop for reactive plans, too.
+- A run installs everything in the group's scope, not only the update that triggered it. The run page shows what
+  triggered it; there is a separate notification event for it.
+- For images, only holes that are exploited or have an EPSS of at least 5 % are known. Whether the new image really closes
+  them shows after the update.
 
 **The host's own automatic updates:** if the host also installs updates on its own (unattended-upgrades or Windows
 Update), the host page shows it. With *Turn off* (host page → Overview or Settings, Patch plan card), only AIOPatcher patches from then on; *Turn on*
@@ -559,7 +605,7 @@ every switch itself, also for API tokens and patch plans; hidden buttons are onl
 | Automatic patching | on | **Emergency stop**: patch plans do not start and running ones stop, waiting auto jobs stay queued. Manual jobs continue. |
 | Install updates | on | Patch jobs are rejected, AIOPatcher only displays. |
 | Reboots | on | Reboot jobs are rejected, patches run without a reboot. |
-| Program and container updates | **off** | Program updates are rejected. |
+| Program and container updates | **off** | Program and container updates are rejected, container plans do not start. |
 | Agent self-update | on | Agents are not offered any updates. |
 | Legacy agent check-in | on | Agents from before the pull protocol are rejected (only turn off once all of them are updated). |
 | Control hosts' automatic updates | on | No turning unattended-upgrades or Windows Update off/on from the dashboard. |

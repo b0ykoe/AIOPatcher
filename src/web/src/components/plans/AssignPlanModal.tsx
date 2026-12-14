@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Group, Modal, MultiSelect, Select, Stack, Text } from "@mantine/core";
 import { hostOptions } from "../../hostOptions";
 import { useTranslation } from "react-i18next";
-import { api, type HostSummary, type Runbook } from "../../api";
+import { api, isSystemPlan, type HostSummary, type Runbook } from "../../api";
 import { errorText, notifySuccess } from "../ui";
 
 /**
  * Hosts einem Patch-Plan (und einer Gruppe) zuordnen oder aus allen Plänen nehmen. Ein Host ist immer nur in einem
- * Plan ausgewählt; Regeln (Tag, Site, alle übrigen) können ihn trotzdem erfassen, das zeigt der Hinweis.
+ * Plan ausgewählt; Regeln (Tag, Site, alle übrigen) können ihn trotzdem erfassen, das zeigt der Hinweis. Container-Pläne
+ * und reaktive stehen daneben und werden im Plan selbst zusammengestellt.
  */
 export function AssignPlanModal({ opened, onClose, onDone, hostIds, hosts }: {
   opened: boolean;
@@ -30,7 +31,8 @@ export function AssignPlanModal({ opened, onClose, onDone, hostIds, hosts }: {
     if (!opened) return;
     setSelected(hostIds);
     setError(null);
-    void api.get<Runbook[]>("/api/runbooks").then((p) => {
+    void api.get<Runbook[]>("/api/runbooks").then((all) => {
+      const p = all.filter(isSystemPlan);
       setPlans(p);
       setPlanId((current) => current ?? p[0]?.id ?? null);
     }).catch(() => {});

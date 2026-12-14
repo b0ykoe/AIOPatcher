@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 import { Alert, Badge, Button, Group, Modal, Select, SimpleGrid, Stack, Stepper, Text, TextInput, ThemeIcon, UnstyledButton } from "@mantine/core";
 import { IconBell, IconCalendarTime, IconCheck, IconCircleCheck, IconFlask, IconHomeCog, IconServer, IconServer2, IconShieldCheck, IconBuilding } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, type ChannelType, type HostSummary, type NotificationChannel, type Runbook, type Site } from "../api";
+import { api, isSystemPlan, type ChannelType, type HostSummary, type NotificationChannel, type Runbook, type Site } from "../api";
 import { AddHostModal } from "./AddHostModal";
 import { draftToRequest, fromTemplate, type TemplateKey } from "./plans/planTemplates";
 import { ChannelModal, ChannelTypePicker } from "./settings/NotificationSettings";
@@ -116,7 +116,7 @@ export function SetupWizard({ autoOpen }: { autoOpen: boolean }) {
     setBusy(true);
     setError(null);
     try {
-      const othersTaken = plans.some((p) => p.waves.some((w) => w.includeOthers));
+      const othersTaken = plans.some((p) => isSystemPlan(p) && p.waves.some((w) => w.includeOthers));
       await api.post("/api/runbooks", draftToRequest(fromTemplate(template, hosts, othersTaken)));
       notifySuccess(t("plans.created"));
       await load();

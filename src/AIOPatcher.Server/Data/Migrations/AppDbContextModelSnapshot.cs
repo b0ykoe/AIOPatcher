@@ -2246,6 +2246,9 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("IgnoreFreezes")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("LastWindowNote")
                         .HasColumnType("TEXT");
 
@@ -2256,6 +2259,9 @@ namespace AIOPatcher.Server.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("Reactive")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("ScheduleDays")
                         .HasMaxLength(32)
@@ -2269,6 +2275,24 @@ namespace AIOPatcher.Server.Data.Migrations
 
                     b.Property<TimeOnly>("ScheduleStart")
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TriggerCooldownHours")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("TriggerDelayHours")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Triggers")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("TriggersEnabled")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 
@@ -2322,6 +2346,15 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TriggerReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CreatedAt");
@@ -2336,6 +2369,10 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("Containers")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("FinishedAt")
                         .HasColumnType("TEXT");
@@ -2408,6 +2445,14 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<bool>("Approved")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("ContainerExclude")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ContainerInclude")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -2446,6 +2491,59 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.ToTable("RunbookRunWaves");
                 });
 
+            modelBuilder.Entity("AIOPatcher.Server.Data.RunbookTriggerHit", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Container")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Detail")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("FirstSeenAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("GoneSince")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("HandledAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("HostId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(700)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("RunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("RunbookId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HostId");
+
+                    b.HasIndex("RunbookId", "HostId", "Key")
+                        .IsUnique();
+
+                    b.ToTable("RunbookTriggerHits");
+                });
+
             modelBuilder.Entity("AIOPatcher.Server.Data.RunbookWave", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2454,6 +2552,14 @@ namespace AIOPatcher.Server.Data.Migrations
 
                     b.Property<bool>("AllowReboot")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("ContainerExclude")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ContainerInclude")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
 
                     b.Property<bool>("IncludeOthers")
                         .HasColumnType("INTEGER");
@@ -3452,6 +3558,25 @@ namespace AIOPatcher.Server.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Run");
+                });
+
+            modelBuilder.Entity("AIOPatcher.Server.Data.RunbookTriggerHit", b =>
+                {
+                    b.HasOne("AIOPatcher.Server.Data.ManagedHost", "Host")
+                        .WithMany()
+                        .HasForeignKey("HostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AIOPatcher.Server.Data.Runbook", "Runbook")
+                        .WithMany()
+                        .HasForeignKey("RunbookId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Host");
+
+                    b.Navigation("Runbook");
                 });
 
             modelBuilder.Entity("AIOPatcher.Server.Data.RunbookWave", b =>

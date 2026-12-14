@@ -272,7 +272,7 @@ export function OverviewPage() {
   }
 
   const windows = plans
-    .filter((p) => p.schedule.enabled && p.schedule.nextWindowStart)
+    .filter((p) => !p.reaction && p.schedule.enabled && p.schedule.nextWindowStart)
     .sort((a, b) => (a.schedule.nextWindowStart ?? "").localeCompare(b.schedule.nextWindowStart ?? ""))
     .slice(0, 4);
 

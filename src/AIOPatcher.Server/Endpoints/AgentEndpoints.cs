@@ -610,6 +610,7 @@ public static class AgentEndpoints
                 added.Cves = previous.Cves;
                 added.IsKev = previous.IsKev;
                 added.MaxEpss = previous.MaxEpss;
+                added.MaxCvss = previous.MaxCvss;
                 added.CveCheckedAt = previous.CveCheckedAt;
             }
 

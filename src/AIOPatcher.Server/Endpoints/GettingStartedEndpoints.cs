@@ -77,7 +77,7 @@ public static class GettingStartedEndpoints
             {
                 "site" => await db.Sites.AnyAsync(ct),
                 "host" => await db.Hosts.AnyAsync(h => !h.IsRevoked, ct),
-                "plan" => await db.Runbooks.AnyAsync(r => r.ScheduleEnabled, ct),
+                "plan" => await db.Runbooks.AnyAsync(r => r.Reactive ? r.TriggersEnabled : r.ScheduleEnabled, ct),
                 "notifications" => await db.NotificationChannels.AnyAsync(c => c.Enabled && c.Events != 0, ct),
                 "publicAccess" => publicAccessConfigured,
                 "passkey" => await db.Passkeys.AnyAsync(p => p.UserId == user.Id, ct),

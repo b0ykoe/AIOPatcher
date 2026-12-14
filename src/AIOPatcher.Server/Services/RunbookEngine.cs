@@ -1,4 +1,6 @@
+using AIOPatcher.Server.Options;
 using AIOPatcher.Server.Services.Integrations;
+using AIOPatcher.Server.Services.Modules;
 using AIOPatcher.Server.Services.Notifications;
 using AIOPatcher.Contracts;
 using AIOPatcher.Server.Data;
@@ -11,9 +13,13 @@ namespace AIOPatcher.Server.Services;
 /// danach wieder, Neustart erledigt), bei Fehlern je nach Strategie anhalten. Startet geplante Abläufe im Fenster.
 /// Die Logik ist statisch und bekommt die Zeit übergeben, damit sie testbar ist.
 /// </summary>
-public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock, Notifier notifier, ILogger<RunbookEngine> logger, FeatureFlags features) : BackgroundService
+public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock, Notifier notifier, ILogger<RunbookEngine> logger, FeatureFlags features,
+    AIOPatcherOptions options) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
+
+    /// <summary>So oft werden die Auslöser reaktiver Pläne geprüft.</summary>
+    private static readonly TimeSpan TriggerInterval = TimeSpan.FromMinutes(1);
 
     /// <summary>So lange darf ein Host nach erfolgreichem Patch-Job brauchen, um sich zurückzumelden.</summary>
     public static readonly TimeSpan VerifyTimeout = TimeSpan.FromMinutes(20);
@@ -21,6 +27,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(Interval);
+        var triggersCheckedAt = DateTime.MinValue;
         do
         {
             if (!features.IsOn(Feature.Automation))
@@ -31,8 +38,15 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             try
             {
                 using var scope = scopes.CreateScope();
-                await TickAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>(), clock.Zone, DateTime.UtcNow, stoppingToken, notifier,
-                    scope.ServiceProvider.GetRequiredService<IRunbookPreparation>());
+                var now = DateTime.UtcNow;
+                var checkTriggers = now - triggersCheckedAt >= TriggerInterval;
+                if (checkTriggers)
+                {
+                    triggersCheckedAt = now;
+                }
+
+                await TickAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>(), clock.Zone, now, stoppingToken, notifier,
+                    scope.ServiceProvider.GetRequiredService<IRunbookPreparation>(), checkTriggers ? new TriggerCheck(options.OfflineAfter, features) : null);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
@@ -67,14 +81,17 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         }
     }
 
-    public static Task TickAsync(AppDbContext db, TimeZoneInfo zone, DateTime now, CancellationToken ct, Notifier? notifier = null, IRunbookPreparation? preparation = null) =>
+    /// <param name="triggers">Auslöser reaktiver Pläne mitprüfen; null = in diesem Takt nicht.</param>
+    public static Task TickAsync(AppDbContext db, TimeZoneInfo zone, DateTime now, CancellationToken ct, Notifier? notifier = null, IRunbookPreparation? preparation = null,
+        TriggerCheck? triggers = null) =>
         ExclusiveAsync(async () =>
         {
-            await TickCoreAsync(db, zone, now, ct, notifier, preparation);
+            await TickCoreAsync(db, zone, now, ct, notifier, preparation, triggers);
             return true;
         }, ct);
 
-    private static async Task TickCoreAsync(AppDbContext db, TimeZoneInfo zone, DateTime now, CancellationToken ct, Notifier? notifier, IRunbookPreparation? preparation)
+    private static async Task TickCoreAsync(AppDbContext db, TimeZoneInfo zone, DateTime now, CancellationToken ct, Notifier? notifier, IRunbookPreparation? preparation,
+        TriggerCheck? triggers)
     {
         var before = await db.RunbookRuns
             .Where(r => r.Status == RunStatus.Running || r.Status == RunStatus.WaitingApproval || r.Status == RunStatus.Paused)
@@ -82,6 +99,10 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             .ToDictionaryAsync(r => r.Id, r => r.Status, ct);
 
         await ScheduleAsync(db, zone, now, ct);
+        if (triggers is not null)
+        {
+            await ReactivePlans.EvaluateAsync(db, triggers, zone, now, ct);
+        }
 
         var runs = await db.RunbookRuns
             .Include(r => r.Runbook)
@@ -101,6 +122,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             .Where(e => e.State == EntityState.Added || (e.Property(r => r.Status).IsModified && (!before.TryGetValue(e.Entity.Id, out var old) || old != e.Entity.Status)))
             .Select(e => e.Entity)
             .ToList();
+        var triggered = changedRuns.Where(r => r.RequestedBy == ReactivePlans.Actor && !before.ContainsKey(r.Id) && db.Entry(r).State == EntityState.Added).ToList();
 
         if (!await JobPlanner.TrySaveAsync(db, ct))
         {
@@ -109,6 +131,13 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
 
         if (notifier is not null)
         {
+            foreach (var run in triggered)
+            {
+                notifier.Publish(new Notification(NotificationEvents.RunTriggered,
+                    L.T($"Patch-Plan „{run.Runbook!.Name}“ hat ausgelöst", $"Patch plan \"{run.Runbook!.Name}\" was triggered"),
+                    run.TriggerReason ?? "", NotificationSeverity.Warning, LinkPath: $"/runs/{run.Id}"));
+            }
+
             foreach (var run in changedRuns)
             {
                 if (NotificationFor(run) is { } notification)
@@ -141,8 +170,15 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
 
     public static bool IsActive(RunStatus status) => status is RunStatus.Running or RunStatus.WaitingApproval or RunStatus.Paused;
 
+    /// <summary>Eingrenzung eines reaktiven Laufs.</summary>
+    /// <param name="Hosts">Betroffene Hosts; bei Container-Plänen mit den betroffenen Containern (kommagetrennt).</param>
+    /// <param name="Reason">Was ausgelöst hat, für Lauf-Seite und Benachrichtigung.</param>
+    public sealed record RunScope(IReadOnlyDictionary<Guid, string?> Hosts, string Reason);
+
     /// <summary>Friert Wellen und Hosts ein und legt den Lauf an. Speichert nicht selbst.</summary>
-    public static async Task<RunbookRun> StartRunAsync(AppDbContext db, Guid runbookId, string requestedBy, DateTime now, DateTime? notAfter, CancellationToken ct)
+    /// <param name="only">Nur diese Hosts des Plans (Gruppen ohne betroffenen Host entfallen); null = alle.</param>
+    public static async Task<RunbookRun> StartRunAsync(AppDbContext db, Guid runbookId, string requestedBy, DateTime now, DateTime? notAfter, CancellationToken ct,
+        RunScope? only = null)
     {
         var runbook = await db.Runbooks
                           .Include(r => r.Waves)
@@ -155,8 +191,8 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         }
 
         // Mitglieder beim Start einfrieren: ausgewählte Hosts, Tag-/Site-Regeln, "alle übrigen"
-        var membership = await PatchPlans.ResolveAsync(db, ct);
-        var memberIds = membership.Where(m => m.Value.PlanId == runbook.Id).ToLookup(m => m.Value.GroupId, m => m.Key);
+        var membership = await PatchPlans.MembersAsync(db, runbook, ct);
+        var memberIds = membership.Where(m => only is null || only.Hosts.ContainsKey(m.Key)).ToLookup(m => m.Value.GroupId, m => m.Key);
         var allIds = memberIds.SelectMany(g => g).ToList();
         var names = await db.Hosts.Where(h => allIds.Contains(h.Id)).ToDictionaryAsync(h => h.Id, h => h.Name, ct);
         var waves = runbook.Waves.Where(w => memberIds[w.Id].Any()).OrderBy(w => w.Order).ToList();
@@ -174,6 +210,8 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             NotAfter = notAfter,
             FailurePolicy = runbook.FailurePolicy,
             CurrentWave = waves[0].Order,
+            Target = runbook.Target,
+            TriggerReason = only?.Reason,
         };
 
         foreach (var wave in waves)
@@ -189,10 +227,15 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
                 SnapshotBeforePatch = wave.SnapshotBeforePatch,
                 RequireBackupWithinHours = wave.RequireBackupWithinHours,
                 PauseAfterMinutes = wave.PauseAfterMinutes,
+                ContainerInclude = wave.ContainerInclude,
+                ContainerExclude = wave.ContainerExclude,
             });
             foreach (var hostId in memberIds[wave.Id].OrderBy(id => names.GetValueOrDefault(id), StringComparer.OrdinalIgnoreCase))
             {
-                run.Items.Add(new RunbookRunItem { WaveOrder = wave.Order, HostId = hostId, HostName = names.GetValueOrDefault(hostId) ?? "?" });
+                run.Items.Add(new RunbookRunItem
+                {
+                    WaveOrder = wave.Order, HostId = hostId, HostName = names.GetValueOrDefault(hostId) ?? "?", Containers = only?.Hosts[hostId],
+                });
             }
         }
 
@@ -295,7 +338,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         {
             if (windowClosed)
             {
-                if (run.FailurePolicy == RunbookFailurePolicy.ContinueAndReport)
+                if (EndsWithWindow(run))
                 {
                     EndAtWindowClose(run, now);
                     return;
@@ -335,7 +378,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             run.Status = RunStatus.WaitingApproval;
             run.Message = WaitingForApproval(next.Name);
         }
-        else if (windowClosed && run.FailurePolicy == RunbookFailurePolicy.ContinueAndReport)
+        else if (windowClosed && EndsWithWindow(run))
         {
             EndAtWindowClose(run, now);
         }
@@ -349,6 +392,12 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             run.Message = null;
         }
     }
+
+    /// <summary>
+    /// Am Fensterende beenden statt anhalten? Reaktive Läufe immer: Wer nicht mehr drankam, gilt wieder als ausgelöst und kommt
+    /// im nächsten Fenster dran; ein angehaltener Lauf würde genau das blockieren.
+    /// </summary>
+    private static bool EndsWithWindow(RunbookRun run) => run.FailurePolicy == RunbookFailurePolicy.ContinueAndReport || run.RequestedBy == ReactivePlans.Actor;
 
     private static async Task StartPendingAsync(AppDbContext db, RunbookRun run, RunbookRunWave wave, List<RunbookRunItem> items, Dictionary<Guid, ManagedHost> hosts, DateTime now, CancellationToken ct, IRunbookPreparation? preparation)
     {
@@ -375,8 +424,8 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             return;
         }
 
-        // Pause gilt nur für geplante Läufe; manuell gestartete Läufe hat jemand bewusst angestoßen.
-        if (run.RequestedBy == AutoPatchScheduler.Actor && run.NotAfter != null) // nach "Fortsetzen" ist NotAfter leer
+        // Pause gilt nur für automatische Läufe; manuell gestartete Läufe hat jemand bewusst angestoßen.
+        if (RespectsFreezes(run))
         {
             var siteIds = pending.Select(i => hosts[i.HostId!.Value].SiteId).Distinct().ToList();
             if (await PatchRules.ActiveFreezeAsync(db, siteIds, now, ct) is { } freeze)
@@ -393,7 +442,16 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             }
         }
 
-        if (run.RequestedBy == AutoPatchScheduler.Actor)
+        Dictionary<Guid, List<string>>? containers = null;
+        if (run.Target == PlanTarget.Containers)
+        {
+            (pending, containers) = await SelectContainersAsync(db, wave, pending, hosts, now, ct);
+            if (pending.Count == 0)
+            {
+                return;
+            }
+        }
+        else if (ReactivePlans.IsAutomatic(run.RequestedBy))
         {
             var todo = new List<RunbookRunItem>();
             foreach (var item in pending)
@@ -441,8 +499,8 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             }
         }
 
-        var plan = await JobPlanner.PlanAsync(db, pending.Select(i => i.HostId!.Value).ToList(), JobType.Patch, wave.Scope, wave.AllowReboot,
-            $"runbook:{run.Runbook?.Name ?? "runbook"}", ct, wave.RemoveOldKernels);
+        var plan = await JobPlanner.PlanAsync(db, pending.Select(i => i.HostId!.Value).ToList(), containers is null ? JobType.Patch : JobType.ContainerUpdate,
+            wave.Scope, wave.AllowReboot, $"runbook:{run.Runbook?.Name ?? "runbook"}", ct, wave.RemoveOldKernels);
 
         foreach (var item in pending)
         {
@@ -453,6 +511,12 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
                 continue;
             }
 
+            if (containers?[job.HostId] is { } names)
+            {
+                job.Packages = string.Join(',', names);
+                job.Summary = names.Count == 1 ? null : L.T($"{names.Count} Container aktualisieren", $"Update {names.Count} containers");
+            }
+
             job.CreatedAt = now;
             job.NotAfter = run.NotAfter; // geplanter Lauf: nur innerhalb des Fensters starten
             item.Status = RunItemStatus.Running;
@@ -460,6 +524,54 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             item.StartedAt = now;
             item.Message = null;
         }
+    }
+
+    /// <summary>
+    /// Hält dieser Lauf Patchpausen ein? Nach "Fortsetzen" nicht mehr, das war eine bewusste Entscheidung: Geplanten Läufen
+    /// fehlt dann die Fenstergrenze, bei reaktiven (oft ganz ohne Fenster) zählt die bestätigte Gruppe.
+    /// </summary>
+    private static bool RespectsFreezes(RunbookRun run) => run.RequestedBy switch
+    {
+        AutoPatchScheduler.Actor => run.NotAfter != null,
+        ReactivePlans.Actor => run.Runbook?.IgnoreFreezes != true && run.AcknowledgedWave != run.CurrentWave,
+        _ => false,
+    };
+
+    /// <summary>
+    /// Container je Host auswählen: neues Image, passend zu den Mustern der Gruppe (bei reaktiven Läufen nur die betroffenen).
+    /// Hosts ohne etwas zu tun sind damit fertig, auch bei Läufen von Hand: Ein Auftrag ohne Container wäre ein Fehler.
+    /// </summary>
+    private static async Task<(List<RunbookRunItem> Pending, Dictionary<Guid, List<string>> Containers)> SelectContainersAsync(AppDbContext db, RunbookRunWave wave,
+        List<RunbookRunItem> pending, Dictionary<Guid, ManagedHost> hosts, DateTime now, CancellationToken ct)
+    {
+        var candidates = await ContainerPlans.CandidatesAsync(db, pending.Select(i => i.HostId!.Value).ToList(), ct);
+        var todo = new List<RunbookRunItem>();
+        var containers = new Dictionary<Guid, List<string>>();
+        foreach (var item in pending)
+        {
+            var host = hosts[item.HostId!.Value];
+            var wanted = item.Containers?.Split(',');
+            var matching = candidates[host.Id]
+                .Where(c => ContainerPlans.Matches(wave.ContainerInclude, wave.ContainerExclude, c.Container) && (wanted is null || wanted.Contains(c.Container.Name)))
+                .ToList();
+            var names = ContainerPlans.TakeForJob(matching.Where(c => c.Blocker is null).Select(c => c.Container.Name));
+            if (names.Count == 0)
+            {
+                Finish(item, RunItemStatus.Skipped, ContainerPlans.NothingToDo(matching), now);
+            }
+            else if (!ModuleJson.Supports(host, AgentModules.Docker, names.Count > 1 ? ModuleActions.AppUpdateMany : ModuleActions.AppUpdate))
+            {
+                Finish(item, RunItemStatus.Failed, L.T("Der Agent auf diesem Host ist zu alt für diese Container-Updates; er aktualisiert sich gleich selbst.",
+                    "The agent on this host is too old for these container updates; it will update itself shortly."), now);
+            }
+            else
+            {
+                todo.Add(item);
+                containers[host.Id] = names;
+            }
+        }
+
+        return (todo, containers);
     }
 
     /// <summary>Proxmox-Host (Hypervisor) laut Betriebssystem.</summary>
@@ -490,7 +602,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         }
 
         var busyIds = await db.Jobs.Where(j => j.Status == JobStatus.Queued || j.Status == JobStatus.Running)
-            .Where(j => j.Type == JobType.Patch || j.Type == JobType.Reboot || j.Type == JobType.AppUpdate)
+            .Where(j => j.Type == JobType.Patch || j.Type == JobType.Reboot || j.Type == JobType.AppUpdate || j.Type == JobType.ContainerUpdate)
             .Select(j => j.HostId).Distinct().ToListAsync(ct);
         var busy = busyIds.Count == 0 ? [] : await db.Hosts.Include(h => h.Integration).Where(h => busyIds.Contains(h.Id)).ToListAsync(ct);
 
@@ -559,7 +671,9 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             return;
         }
 
-        var note = host.RebootRequired
+        var note = job.Type == JobType.ContainerUpdate
+            ? L.T("Container aktualisiert, Host ist online.", "Containers updated, host is online.")
+            : host.RebootRequired
             ? L.T("Gepatcht, Neustart steht aus (in dieser Gruppe nicht erlaubt).", "Patched, reboot pending (not allowed in this group).")
             : job.RebootPerformed
                 ? L.T("Gepatcht und neu gestartet, Host ist wieder online.", "Patched and rebooted, host is back online.")
@@ -796,7 +910,8 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
 
     private static async Task ScheduleAsync(AppDbContext db, TimeZoneInfo zone, DateTime now, CancellationToken ct)
     {
-        var runbooks = await db.Runbooks.Where(r => r.ScheduleEnabled && r.ScheduleDays != MaintenanceDays.None).ToListAsync(ct);
+        // Bei reaktiven Plänen ist der Zeitplan nur das erlaubte Zeitfenster, siehe ReactivePlans
+        var runbooks = await db.Runbooks.Where(r => !r.Reactive && r.ScheduleEnabled && r.ScheduleDays != MaintenanceDays.None).ToListAsync(ct);
         foreach (var runbook in runbooks)
         {
             if (MaintenanceWindow.Current(runbook.ScheduleDays, runbook.ScheduleStart, runbook.ScheduleDurationMinutes, now, zone) is not { } window
@@ -806,7 +921,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             }
 
             runbook.LastWindowStart = window.StartUtc;
-            var members = (await PatchPlans.ResolveAsync(db, ct)).Where(m => m.Value.PlanId == runbook.Id).Select(m => m.Key).ToList();
+            var members = (await PatchPlans.MembersAsync(db, runbook, ct)).Keys.ToList();
             var siteIds = await db.Hosts.Where(h => members.Contains(h.Id)).Select(h => h.SiteId).Distinct().ToListAsync(ct);
             if (await PatchRules.ActiveFreezeAsync(db, siteIds, now, ct) is { } freeze)
             {

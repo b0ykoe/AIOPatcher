@@ -10,6 +10,23 @@ Written for users, not as a list of commits.
 
 ### Added
 
+- **Patch plans for Docker containers:** a plan can now update containers instead of the operating system. Choose
+  **What to update → Docker containers** in the plan editor, or start from the "Containers weekly" template. The plan
+  installs the new image of every matching Compose container, with the same groups, approval, snapshot and backup check
+  as other plans. "Only these" and "Never these" pick containers by name, image or stack (`*postgres*`); the editor shows
+  how many match and how many have a new image. A host can be in a container plan in addition to its patch plan.
+- **Reactive patch plans:** plans that start by themselves as soon as something happens, and only for the affected hosts.
+  Choose **When to start → On events**. Triggers for the operating system: actively exploited hole (CISA KEV), known
+  ransomware campaign, CVSS from a value (e.g. 9), EPSS from a percentage, any new security update, specific packages
+  or KB numbers, many open security updates, updates open for too long, reboot pending, maintenance window missed. For
+  containers: new image, container unhealthy or restarting, exploited hole, ransomware, CVSS, EPSS and missed window.
+- **You decide how eager they are:** at any time or only in a time window, after a waiting time, with a minimum interval
+  per host, and with or without respect for patch freezes. Every event triggers once per host. Before saving, the editor
+  shows which hosts already match; these only start if you ask for it.
+- **Eight new templates**, among them "Emergency: actively exploited", "Critical holes overnight", "Catch up" for hosts
+  that are not always on, and "New images after 24 hours".
+- **New notification "Patch plan was triggered (event)"** with the reason. It also appears on the page of the run. New
+  channels have it selected; for existing ones, switch it on under **Settings → Notifications**.
 - **Leftover containers are marked:** the agent now looks into the compose file of every stack and checks whether the
   service of each container is still in it. If it was removed or renamed, the container carries the badge **leftover**
   in the **Containers** tab, with the service and the file in the tooltip. Such a container cannot be updated through
@@ -22,9 +39,13 @@ Written for users, not as a list of commits.
 - **When a stopped container last ran:** the **Containers** tab now says "last ran 812 days ago" (exact time in the
   tooltip), and so do the dialogs before an update. This also survives the update: a stopped container is recreated
   without being started, and Docker then no longer knows that it ever ran. AIOPatcher keeps the last known time.
+- **The host page lists all plans of a host:** container plans and reactive plans appear below the patch plan.
+- **No more gap in the plan overview:** the last card fills up its row.
 
 ### Fixed
 
+- **CVSS values no longer disappear after a scan:** every update scan cleared the CVSS value of the pending updates until
+  the next CVE lookup filled it in again.
 - **Leftover containers no longer block the rest of their stack:** if a container's service had since been removed
   from or renamed in the compose file, `docker compose` answered "no such service" and the agent reported every
   selected container of that stack as failed, including those it could have updated. Such a container is now skipped
@@ -36,9 +57,13 @@ Written for users, not as a list of commits.
 
 ### Upgrade notes
 
-- **Leftovers and both fixes come with the agent:** they take effect on a host once its agent has updated itself.
-  Checking for leftovers needs Compose v2 (`docker compose`); with the old `docker-compose` they only show up during
-  an update.
+- **Container plans need a switch:** turn on **Settings → Features & security → Program and container updates** (off
+  by default). The host's own `policy.json` still has the last word.
+- **Existing plans stay as they are.** "All other hosts" and "one plan per host" now count separately for patch plans and
+  container plans; reactive plans are independent of both.
+- **Leftovers and both container fixes come with the agent:** they take effect on a host once its agent has updated
+  itself. Checking for leftovers needs Compose v2 (`docker compose`); with the old `docker-compose` they only show up
+  during an update.
 - For stopped containers that were updated before this version, the time of their last run is already lost; they show
   "created" without a time.
 

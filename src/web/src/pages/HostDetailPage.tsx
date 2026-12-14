@@ -374,7 +374,7 @@ export function HostDetailPage() {
               {attention.length > 0 ? attention : (
                 <Alert color="teal" icon={<IconCircleCheck size={18} />}>{t("hostDetail.allGood")}</Alert>
               )}
-              <PlanCard host={h} modules={host.modules} onChanged={() => void load()} />
+              <PlanCard host={h} modules={host.modules} otherPlans={host.otherPlans} onChanged={() => void load()} />
               <Card p={0}>
                 <CardTitle inset>{t("nav.jobs")}</CardTitle>
                 <JobTable jobs={jobs} />
@@ -594,7 +594,7 @@ export function HostDetailPage() {
                 <Group gap="xs">{splitTags(h.tags).map((tag) => <Badge key={tag} size="sm" variant="outline" color="gray" radius="sm">{tag}</Badge>)}</Group>
               )}
             </Card>
-            <PlanCard host={h} modules={host.modules} onChanged={() => void load()} />
+            <PlanCard host={h} modules={host.modules} otherPlans={host.otherPlans} onChanged={() => void load()} />
             <HostScanCard host={host} onSaved={() => void load()} />
             <HostPolicyCard policy={h.policy} os={h.osFamily} agentVersion={h.agentVersion} />
             {!simple && <MappingCard host={host} onSaved={() => void load()} />}
