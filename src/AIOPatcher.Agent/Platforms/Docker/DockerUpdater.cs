@@ -12,8 +12,8 @@ namespace AIOPatcher.Agent.Platforms.Docker;
 /// Dienste (build: ohne Image aus einer Registry) werden stattdessen neu gebaut ("build --pull": aktuelles Basis-Image). Volumes,
 /// Netzwerke und Einstellungen bleiben, die Compose-Datei wird nicht verändert. Der Server nennt nur Containernamen;
 /// Projekt, Dateien und Ordner liest der Agent selbst aus den Labels der Container.
-/// Nicht unterstützt (mit klarer Meldung): Container ohne Compose (docker run) und Portainer-Stacks, deren Compose-Datei
-/// nur in Portainers Datenbereich liegt.
+/// Nicht unterstützt (mit klarer Meldung): Container ohne Compose (docker run), Portainer-Stacks, deren Compose-Datei
+/// nur in Portainers Datenbereich liegt, und übrig gebliebene Container, deren Dienst nicht mehr in der Compose-Datei steht.
 /// </summary>
 public static partial class DockerUpdater
 {
@@ -121,6 +121,65 @@ public static partial class DockerUpdater
     /// <summary>Dienste in Reihenfolge, ohne Doppelte (skalierte Dienste haben mehrere Container).</summary>
     public static List<string> Services(IEnumerable<UpdateTarget> targets) => targets.Select(t => t.Service).Distinct().ToList();
 
+    [GeneratedRegex(@"no such service:\s*""?(?<name>[A-Za-z0-9._-]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex NoSuchService();
+
+    /// <summary>
+    /// Compose-Befehl für mehrere Dienste. Kennt Compose einen davon nicht ("no such service"), bricht es für alle ab und nennt
+    /// nur den ersten: diesen weglassen und mit den übrigen wiederholen. Bewusst erst nach der Meldung statt vorab per
+    /// "config --services": das verschweigt Dienste in inaktiven Profilen.
+    /// </summary>
+    /// <param name="run">Führt den Befehl für diese Dienste aus, reicht jede Ausgabezeile weiter und liefert den Exitcode.</param>
+    public static async Task<(bool Success, List<string> Missing)> RunForKnownServicesAsync(
+        IReadOnlyList<string> services, Func<IReadOnlyList<string>, Action<string>, Task<int>> run)
+    {
+        var remaining = services.ToList();
+        var missing = new List<string>();
+        while (remaining.Count > 0)
+        {
+            string? unknown = null;
+            var exitCode = await run(remaining, line =>
+            {
+                if (NoSuchService().Match(line) is { Success: true } m && remaining.Contains(m.Groups["name"].Value))
+                {
+                    unknown ??= m.Groups["name"].Value;
+                }
+            });
+            if (exitCode == 0)
+            {
+                return (true, missing);
+            }
+
+            if (unknown is null)
+            {
+                return (false, missing);
+            }
+
+            remaining.Remove(unknown);
+            missing.Add(unknown);
+        }
+
+        return (true, missing);
+    }
+
+    /// <summary>
+    /// Container eines Ziels, das unter seinem alten Namen nicht mehr da ist: Compose v2 legt Container aus v1-Zeiten
+    /// ("projekt_dienst_1") als "projekt-dienst-1" neu an, und ein inzwischen gesetztes container_name ändert den Namen ebenso.
+    /// </summary>
+    public static ContainerReport? FindRenamed(ProjectPlan project, UpdateTarget target, IReadOnlyList<ContainerReport> containers)
+    {
+        var sameService = containers.Where(c => c.Compose?.Service == target.Service).ToList();
+        var v1Prefix = $"{project.Compose.Project}_{target.Service}_";
+        if (target.Name.StartsWith(v1Prefix, StringComparison.Ordinal)
+            && sameService.FirstOrDefault(c => c.Name == $"{project.Compose.Project}-{target.Service}-{target.Name[v1Prefix.Length..]}") is { } v2)
+        {
+            return v2;
+        }
+
+        // Skalierter Dienst: ohne passenden Namen nicht raten, welcher Container gemeint ist
+        return sameService is [var only] && project.Targets.Count(t => t.Service == target.Service) == 1 ? only : null;
+    }
+
     public static Task<JobExecutionResult> UpdateAsync(string name, Action<string> log, CancellationToken ct) => UpdateManyAsync([name], log, ct);
 
     /// <summary>
@@ -184,8 +243,9 @@ public static partial class DockerUpdater
             }
         }
 
+        skipped.AddRange(results.Where(r => r.SkipReason is not null).Select(r => (r.Name, r.SkipReason!)));
         failed.AddRange(results.Where(r => r.Error is not null).Select(r => (r.Name, r.Error!)));
-        var ok = results.Where(r => r.Error is null).ToList();
+        var ok = results.Where(r => r is { Error: null, SkipReason: null }).ToList();
 
         if (single)
         {
@@ -230,7 +290,8 @@ public static partial class DockerUpdater
     }
 
     /// <param name="Error">null = erfolgreich (läuft wieder bzw. neu angelegt und gestoppt).</param>
-    private sealed record TargetResult(string Name, bool Changed, string Summary, string? Error = null);
+    /// <param name="SkipReason">Nicht aktualisiert, weil der Dienst nicht mehr in der Compose-Datei steht; sonst null.</param>
+    private sealed record TargetResult(string Name, bool Changed, string Summary, string? Error = null, string? SkipReason = null);
 
     private static async Task<List<TargetResult>> UpdateProjectAsync(string[] command, ProjectPlan project, Action<string> log, CancellationToken ct)
     {
@@ -239,13 +300,14 @@ public static partial class DockerUpdater
         var baseArgs = command.Skip(1).Concat(ProjectArguments(compose)).ToList();
         var shown = $"{string.Join(' ', command)} {string.Join(' ', ProjectArguments(compose))}";
         var workDir = compose.WorkingDir is { } d && Directory.Exists(d) ? d : null;
-        var label = targets.Count == 1 ? targets[0].Name : $"project {compose.Project}";
+        var results = new List<TargetResult>();
+        string Label() => targets.Count == 1 ? targets[0].Name : $"project {compose.Project}";
         foreach (var target in targets)
         {
             log($"[agent] {target.Name}: project {compose.Project}, service {target.Service}, image {target.Image}{(target.Running ? "" : " (stopped, stays stopped)")}");
         }
 
-        List<TargetResult> AllFailed(string reason) => targets.Select(t => new TargetResult(t.Name, false, "", reason)).ToList();
+        List<TargetResult> AllFailed(string reason) => [.. results, .. targets.Select(t => new TargetResult(t.Name, false, "", reason))];
 
         // Selbst gebaut (build:, Image in keiner Registry): neu bauen mit aktuellem Basis-Image statt ziehen
         var builds = await DockerBuild.ProjectAsync(compose, ct);
@@ -265,16 +327,31 @@ public static partial class DockerUpdater
             log($"$ {shown} build --pull {string.Join(' ', buildServices)}");
             if (await ProcessRunner.RunStreamingAsync(command[0], [.. baseArgs, "build", "--pull", .. buildServices], PullTimeout, log, ct, workDir) != 0)
             {
-                return AllFailed($"Building the image for {label} failed (see log). The container was not changed.");
+                return AllFailed($"Building the image for {Label()} failed (see log). The container was not changed.");
             }
         }
 
         if (pullServices.Count > 0)
         {
-            log($"$ {shown} pull {string.Join(' ', pullServices)}");
-            if (await ProcessRunner.RunStreamingAsync(command[0], [.. baseArgs, "pull", .. pullServices], PullTimeout, log, ct, workDir) != 0)
+            var (pulled, missing) = await RunForKnownServicesAsync(pullServices, (services, onLine) =>
             {
-                return AllFailed($"Pulling the image for {label} failed (see log). The container was not changed.");
+                log($"$ {shown} pull {string.Join(' ', services)}");
+                return ProcessRunner.RunStreamingAsync(command[0], [.. baseArgs, "pull", .. services], PullTimeout, line => { log(line); onLine(line); }, ct, workDir);
+            });
+
+            // Übrig gebliebene Container halten die anderen Dienste des Projekts nicht auf
+            foreach (var target in targets.Where(t => missing.Contains(t.Service)))
+            {
+                var reason = $"{target.Name}: service {target.Service} is not in {string.Join(", ", compose.ConfigFiles)} (removed, renamed or in an inactive profile). "
+                    + "The container was not changed; remove it if it is no longer needed.";
+                log($"[agent] {reason}");
+                results.Add(new TargetResult(target.Name, false, "", SkipReason: reason));
+            }
+
+            targets = targets.Where(t => !missing.Contains(t.Service)).ToList();
+            if (!pulled)
+            {
+                return AllFailed($"Pulling the image for {Label()} failed (see log). The container was not changed.");
             }
         }
 
@@ -285,7 +362,7 @@ public static partial class DockerUpdater
             log($"$ {shown} up -d --no-deps {string.Join(' ', start)}");
             if (await ProcessRunner.RunStreamingAsync(command[0], [.. baseArgs, "up", "-d", "--no-deps", .. start], UpTimeout, log, ct, workDir) != 0)
             {
-                return AllFailed($"Recreating {label} failed (see log).");
+                return AllFailed($"Recreating {Label()} failed (see log).");
             }
         }
 
@@ -294,18 +371,19 @@ public static partial class DockerUpdater
             log($"$ {shown} up --no-start --no-deps {string.Join(' ', create)}");
             if (await ProcessRunner.RunStreamingAsync(command[0], [.. baseArgs, "up", "--no-start", "--no-deps", .. create], UpTimeout, log, ct, workDir) != 0)
             {
-                return AllFailed($"Recreating {label} failed (see log).");
+                return AllFailed($"Recreating {Label()} failed (see log).");
             }
         }
 
-        // Laufen die Dienste wieder? (Name bleibt bei Compose gleich; Healthcheck abwarten, falls vorhanden)
+        // Laufen die Dienste wieder? (Healthcheck abwarten, falls vorhanden)
         var after = new Dictionary<string, ContainerState?>();
         var deadline = DateTime.UtcNow + StartWait;
         while (true)
         {
             foreach (var target in targets)
             {
-                after[target.Name] = await InspectAsync(target.Name, ct);
+                after[target.Name] = await InspectAsync(target.Name, ct)
+                    ?? (FindRenamed(project, target, await DockerRecipes.ProjectContainersAsync(compose.Project, ct)) is { } renamed ? ToState(renamed) : null);
             }
 
             var waiting = targets.Any(t => t.Running && after[t.Name] is { Status: "running", Health: "starting" } or { Status: "restarting" or "created" });
@@ -317,7 +395,6 @@ public static partial class DockerUpdater
             await Task.Delay(TimeSpan.FromSeconds(3), ct);
         }
 
-        var results = new List<TargetResult>();
         foreach (var target in targets)
         {
             var state = after[target.Name];
@@ -325,7 +402,7 @@ public static partial class DockerUpdater
             {
                 if (state is not null)
                 {
-                    var logs = await ProcessRunner.RunAsync("docker", ["logs", "--tail", "20", target.Name], ShortTimeout, ct);
+                    var logs = await ProcessRunner.RunAsync("docker", ["logs", "--tail", "20", state.Name], ShortTimeout, ct);
                     foreach (var line in (logs.StandardOutput + logs.StandardError).Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(20))
                     {
                         log($"  | {line}");
@@ -350,7 +427,8 @@ public static partial class DockerUpdater
 
     private static string Describe(UpdateTarget target, ContainerState after, bool rebuilt)
     {
-        var tail = !target.Running ? " (left stopped)" : after.Health == "starting" ? " (health check still starting)" : "";
+        var tail = (!target.Running ? " (left stopped)" : after.Health == "starting" ? " (health check still starting)" : "")
+            + (after.Name != target.Name ? $", now named {after.Name}" : "");
         var running = target.Running ? " and running" : "";
         if (after.ImageId != target.ImageId)
         {
@@ -377,12 +455,13 @@ public static partial class DockerUpdater
         return digests.Success && DockerInventory.ParseImageDigests($"x|{digests.StandardOutput.Trim()}").GetValueOrDefault("x") is { Count: 0 };
     }
 
-    private sealed record ContainerState(string Image, string? ImageId, string Status, string? Health, ComposeInfo? Compose);
+    private sealed record ContainerState(string Name, string Image, string? ImageId, string Status, string? Health, ComposeInfo? Compose);
 
     private static async Task<ContainerState?> InspectAsync(string name, CancellationToken ct)
     {
-        return await DockerInventory.InspectAsync([name], ShortTimeout, ct) is [var c]
-            ? new ContainerState(c.Image, c.ImageId, c.State ?? "", c.Health, c.Compose)
-            : null;
+        // Mit dem angefragten Namen: docker inspect nimmt auch IDs, verglichen wird später der Name des Auftrags
+        return await DockerInventory.InspectAsync([name], ShortTimeout, ct) is [var c] ? ToState(c) with { Name = name } : null;
     }
+
+    private static ContainerState ToState(ContainerReport c) => new(c.Name, c.Image, c.ImageId, c.State ?? "", c.Health, c.Compose);
 }

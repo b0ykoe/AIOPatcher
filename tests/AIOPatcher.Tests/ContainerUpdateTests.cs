@@ -97,6 +97,98 @@ public sealed class ContainerUpdateTests
         Assert.False(DockerUpdater.WasRunning("created"));
     }
 
+    /// <summary>Compose wie echt: kennt es einen Dienst nicht, bricht es ab und nennt nur den ersten fehlenden.</summary>
+    private static Func<IReadOnlyList<string>, Action<string>, Task<int>> FakeCompose(List<string> calls, params string[] known) => (services, onLine) =>
+    {
+        calls.Add(string.Join(' ', services));
+        onLine("time=\"2026-12-14T12:03:21+01:00\" level=warning msg=\"docker-compose.yml: the attribute `version` is obsolete\"");
+        if (services.FirstOrDefault(s => !known.Contains(s)) is { } first)
+        {
+            onLine($"no such service: {first}");
+            return Task.FromResult(1);
+        }
+
+        return Task.FromResult(0);
+    };
+
+    [Fact]
+    public async Task Pull_LeavesOutServicesMissingInComposeFile_AndUpdatesTheRest()
+    {
+        // is_javadoc: "nginx" steht nicht mehr in der Compose-Datei, "client" schon
+        var calls = new List<string>();
+        var (success, missing) = await DockerUpdater.RunForKnownServicesAsync(["client", "nginx"], FakeCompose(calls, "client"));
+        Assert.True(success);
+        Assert.Equal(["nginx"], missing);
+        Assert.Equal(["client nginx", "client"], calls);
+
+        // Mehrere fehlen: Compose nennt sie nacheinander
+        calls.Clear();
+        (success, missing) = await DockerUpdater.RunForKnownServicesAsync(["a", "web", "b"], FakeCompose(calls, "web"));
+        Assert.True(success);
+        Assert.Equal(["a", "b"], missing);
+        Assert.Equal(["a web b", "web b", "web"], calls);
+
+        // Keiner mehr da (invoiceplane): kein Aufruf ohne Dienste, der würde das ganze Projekt ziehen
+        calls.Clear();
+        (success, missing) = await DockerUpdater.RunForKnownServicesAsync(["mariadb_10_4"], FakeCompose(calls));
+        Assert.True(success);
+        Assert.Equal(["mariadb_10_4"], missing);
+        Assert.Equal(["mariadb_10_4"], calls);
+    }
+
+    [Theory]
+    [InlineData("Error response from daemon: pull access denied for foo")]
+    [InlineData("no such service: other")] // nicht angefragt: nicht endlos wiederholen
+    public async Task Pull_OtherErrors_StayFailures(string line)
+    {
+        var calls = 0;
+        var (success, missing) = await DockerUpdater.RunForKnownServicesAsync(["web"], (_, onLine) =>
+        {
+            calls++;
+            onLine(line);
+            return Task.FromResult(1);
+        });
+        Assert.False(success);
+        Assert.Empty(missing);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task Pull_UnderstandsOtherSpellings()
+    {
+        foreach (var line in new[] { "ERROR: No such service: web", "no such service: web: not found", "no such service: \"web\"" })
+        {
+            var (success, missing) = await DockerUpdater.RunForKnownServicesAsync(["web"], (_, onLine) =>
+            {
+                onLine(line);
+                return Task.FromResult(1);
+            });
+            Assert.True(success);
+            Assert.Equal(["web"], missing);
+        }
+    }
+
+    [Fact]
+    public void Update_FindsContainerRenamedByCompose()
+    {
+        var compose = new ComposeInfo("is_javadoc", "client", "/srv/is_javadoc", ["/srv/is_javadoc/docker-compose.yml"], true);
+        ContainerReport C(string name, string service) => new(name, "nginx", "sha256:new", null, "created", compose with { Service = service });
+        DockerUpdater.ProjectPlan Plan(params string[] names) => new(compose, names.Select(n => new DockerUpdater.UpdateTarget(n, "client", false)).ToList());
+
+        // Compose v1 → v2: Unterstriche werden zu Bindestrichen, auch bei mehreren Containern eines Dienstes
+        var scaled = Plan("is_javadoc_client_1", "is_javadoc_client_2");
+        ContainerReport[] after = [C("is_javadoc_nginx_1", "nginx"), C("is_javadoc-client-1", "client"), C("is_javadoc-client-2", "client")];
+        Assert.Equal("is_javadoc-client-2", DockerUpdater.FindRenamed(scaled, scaled.Targets[1], after)?.Name);
+
+        // container_name inzwischen gesetzt: der einzige Container des Dienstes
+        var one = Plan("is_javadoc_client_1");
+        Assert.Equal("javadoc", DockerUpdater.FindRenamed(one, one.Targets[0], [C("javadoc", "client")])?.Name);
+
+        // Wirklich weg, oder bei skaliertem Dienst nicht eindeutig: fehlt
+        Assert.Null(DockerUpdater.FindRenamed(one, one.Targets[0], [C("is_javadoc_nginx_1", "nginx")]));
+        Assert.Null(DockerUpdater.FindRenamed(scaled, scaled.Targets[1], [C("is_javadoc-client-1", "client")]));
+    }
+
     [Fact]
     public void UpdateMany_Summary()
     {

@@ -8,6 +8,21 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Leftover containers no longer block the rest of their stack:** if a container's service had since been removed
+  from or renamed in the compose file, `docker compose` answered "no such service" and the agent reported every
+  selected container of that stack as failed, including those it could have updated. Such a container is now skipped
+  with the reason and the file it is missing from, and the other services of the stack are updated. The leftover
+  itself is not touched; remove it if you no longer need it.
+- **Containers from the days of Compose v1:** Compose v2 recreates `stack_web_1` as `stack-web-1`. The agent kept
+  looking for the old name and would report a successful update as "missing after the update". It now follows the
+  container to its new name and mentions it in the log.
+
+### Upgrade notes
+
+- **Both fixes come with the agent:** they take effect on a host once its agent has updated itself.
+
 ## [0.21.1] - 2026-12-08
 
 A fix for patch jobs with reboot on LXC containers, plus small corrections to tables and the OS inventory.
