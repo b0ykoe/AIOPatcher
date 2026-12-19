@@ -8,6 +8,8 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-19
+
 ### Added
 
 - **Protect from deletion:** protect a stack, a single container or a whole server that you want to keep although it rarely
@@ -58,8 +60,8 @@ Written for users, not as a list of commits.
   **KEV without fix** and **KEV not relevant**.
 - After the update you get one message per site listing the actively exploited vulnerabilities that have no fix yet. Some
   vulnerabilities that were hidden as "unimportant" so far can show up again.
-- A patch plan that starts on a CVSS or EPSS score can therefore start once after the update: on Ubuntu hosts, and for containers with
-  images that are not built by Debian, such as Alpine.
+- For the same reason, a patch plan that starts on a CVSS or EPSS score can start once after the update: on Ubuntu hosts, and
+  for containers with images that are not built by Debian, such as Alpine.
 - Notification channels that report actively exploited vulnerabilities also get the new event for updates that close a vulnerability
   without a fix so far. You can turn it off under **Settings → Notifications**.
 - When you open a CVE, the server now also asks security-tracker.debian.org and ubuntu.com, with the CVE number only. If your
