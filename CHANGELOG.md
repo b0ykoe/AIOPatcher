@@ -8,6 +8,11 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-19
+
+Every host now has a job queue. Start what you need, one thing after the other, without waiting for the previous job to
+finish: the next one runs as soon as the host is free.
+
 ### Added
 
 - **Job queue per host:** if a job is already running on a host, the next one now waits for its turn instead of being
@@ -27,6 +32,12 @@ Written for users, not as a list of commits.
   on the same host. If the host does not check in, its waiting jobs are cancelled as before.
 - **Reclaim space** and editing a compose file say so when they have to wait for another job on the host, and opening the
   dialog again picks up the request that is already waiting.
+
+### Upgrade notes
+
+- **What used to be refused now runs later.** A reboot or an update that you start while a host is busy is carried out as
+  soon as its turn comes. If you change your mind, cancel it on the host page.
+- Only the server changes; agents need nothing new for the queue. The database is adjusted on the first start.
 
 ## [0.23.0] - 2026-12-14
 
