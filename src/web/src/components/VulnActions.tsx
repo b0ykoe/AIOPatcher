@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api, formatDateTime, formatRelative } from "../api";
 import { useCan } from "../App";
 import { blockerLong, blockerShort } from "../containers";
+import { t as tGlobal } from "../i18n";
 import { CardTitle, notifyError, notifySuccess } from "./ui";
 
 /** Ein Container, dessen Image diese Luecke hat (der Host selbst kann sauber sein). */
@@ -25,7 +26,19 @@ export interface VulnContainer {
   /** neueres Image da, aber nicht von hier aus einspielbar */
   blocker?: string | null;
   stoppedAt?: string | null;
+  /** das Update kommt über Portainer: dieser Stack wird dafür als Ganzes neu ausgerollt */
+  stack?: string | null;
 }
+
+/** Für das Image gibt es etwas Neueres, ob es sich nun von hier einspielen lässt oder nicht. */
+export const hasNewImage = (c: VulnContainer) => c.update || (!c.cleanup && !!c.blocker);
+
+/** Was bei einem betroffenen Container hilft, in ein paar Worten: überall derselbe Text. */
+export const containerRemedy = (c: VulnContainer) =>
+  c.cleanup ? tGlobal("containers.cleanupTitle")
+    : c.update ? tGlobal("cveLookup.imageUpdate")
+    : c.blocker ? `${tGlobal("cveLookup.imageUpdate")} · ${blockerShort(c.blocker)}`
+    : tGlobal("cveLookup.imageLatest");
 
 /** Läuft der Container? Ältere Server (geteilte Sites) melden es nicht: dann gilt er als laufend, damit nichts untergeht. */
 export const isActive = (c: VulnContainer) => c.running !== false;
@@ -170,12 +183,14 @@ function ContainerState({ c }: { c: VulnContainer }) {
       {reason ? (
         <Tooltip label={c.cleanup ? blockerShort(reason) : blockerLong(reason)} multiline maw={300}>
           <Badge size="sm" color="gray" style={{ cursor: "help", minWidth: "max-content" }}>
-            {c.cleanup ? t("containers.cleanupTitle") : `${t("cveLookup.imageUpdate")} · ${blockerShort(reason)}`}
+            {containerRemedy(c)}
           </Badge>
         </Tooltip>
-      ) : c.update
-        ? <Badge size="sm" color="blue">{t("cveLookup.imageUpdate")}</Badge>
-        : <Badge size="sm" color="gray">{t("cveLookup.imageLatest")}</Badge>}
+      ) : (
+        <Tooltip label={t("cveLookup.viaStack", { stack: c.stack })} disabled={!c.stack} multiline maw={300}>
+          <Badge size="sm" color={c.update ? "blue" : "gray"} style={{ minWidth: "max-content" }}>{containerRemedy(c)}</Badge>
+        </Tooltip>
+      )}
       <Text size="sm" ff="monospace" lineClamp={1}>{c.package}</Text>
     </Group>
   );
@@ -375,7 +390,7 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
           <Text size="xs" c="dimmed" px="md" pb="xs">{t("cveLookup.containersHint")}</Text>
           <VulnContainerTable containers={active} />
           <Text size="xs" c="dimmed" px="md" pt={6} pb="md">
-            {active.some((c) => c.update) ? t("cveLookup.containersFix") : t("cveLookup.containersNoFix")}
+            {active.some((c) => c.update) ? t("cveLookup.containersFix") : active.some(hasNewImage) ? t("cveLookup.containersBlocked") : t("cveLookup.containersNoFix")}
           </Text>
         </>
       )}

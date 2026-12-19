@@ -1,7 +1,6 @@
 using AIOPatcher.Contracts;
 using AIOPatcher.Server.Data;
 using AIOPatcher.Server.Services.Integrations;
-using AIOPatcher.Server.Services.Modules;
 using Microsoft.EntityFrameworkCore;
 
 namespace AIOPatcher.Server.Services;
@@ -13,7 +12,8 @@ namespace AIOPatcher.Server.Services;
 /// <item>Update: neues Image in der Registry, und der Agent kann es hier einspielen (Compose-Dienst mit vorhandener Datei oder
 /// einzelner Container). Ob er läuft, ist egal; gestoppte bleiben danach gestoppt.</item>
 /// <item>Container eines Portainer-Stacks zählen, wenn AIOPatcher mit Portainer verbunden ist und den Stack dort ausrollen kann.
-/// Das geht nur für den ganzen Stack, siehe <see cref="PortainerHostStacks"/>; <see cref="IsUpdate"/> meint allein den Agent.</item>
+/// Das geht nur für den ganzen Stack, siehe <see cref="PortainerHostStacks"/>; <see cref="IsUpdate"/> meint allein den Agent.
+/// Beides zusammen beantwortet <see cref="ContainerUpdateState"/>; Ansichten, Zähler und Meldungen fragen dort.</item>
 /// <item>Apps mit eigenem Update-Skript (mailcow) zählen einmal je App und nur, wenn es eine neue Version gibt.</item>
 /// <item>Aufräumen: Dienst steht nicht mehr in der Compose-Datei, die Datei fehlt, oder der Container ist der alte Stand eines
 /// abgebrochenen Updates. Zählt nie als Update.</item>
@@ -36,30 +36,15 @@ public static class ContainerRules
     /// <summary>Update, das der Agent einspielen kann.</summary>
     public static bool IsUpdate(ContainerInfo c, string? remoteDigest) => HasNewImage(c, remoteDigest) && Blocker(c) is null;
 
-    /// <summary>Digest je Referenz, wie ihn die Registry zuletzt gemeldet hat.</summary>
-    public static async Task<Dictionary<string, string>> RemoteDigestsAsync(AppDbContext db, IEnumerable<ContainerInfo> containers, CancellationToken ct)
-    {
-        var references = containers.Select(c => c.Reference).OfType<string>().Distinct().ToList();
-        return references.Count == 0 ? [] : await db.ImageChecks.AsNoTracking()
-            .Where(i => references.Contains(i.Reference) && i.RemoteDigest != null)
-            .ToDictionaryAsync(i => i.Reference, i => i.RemoteDigest!, ct);
-    }
-
-    public static string? Remote(this IReadOnlyDictionary<string, string> digests, ContainerInfo c) => c.Reference is null ? null : digests.GetValueOrDefault(c.Reference);
-
     /// <summary>Container-Updates je Host: Container mit einspielbarem neuem Image (Agent oder Portainer) plus Apps mit neuer Version. Hosts ohne Updates fehlen.</summary>
     public static async Task<Dictionary<Guid, int>> CountUpdatesAsync(AppDbContext db, IReadOnlyCollection<Guid> hostIds, CancellationToken ct)
     {
         var containers = await db.Containers.AsNoTracking()
             .Where(c => hostIds.Contains(c.HostId) && (c.UpdateRecipeAvailable != null || c.Reference != null && c.LocalDigest != null))
             .ToListAsync(ct);
-        var digests = await RemoteDigestsAsync(db, containers, ct);
-        var withContainers = containers.Select(c => c.HostId).Distinct().ToList();
-        var modules = await db.Hosts.AsNoTracking().Where(h => withContainers.Contains(h.Id)).Select(h => new { h.Id, h.ReportedModules }).ToListAsync(ct);
-        var able = modules.Where(h => ModuleJson.Supports(h.ReportedModules, AgentModules.Docker, ModuleActions.AppUpdate)).Select(h => h.Id).ToHashSet();
-        var stacks = await PortainerHostStacks.LoadAsync(db, containers, ct);
-        return containers.Where(c => able.Contains(c.HostId) || stacks.Of(c) is not null).GroupBy(c => c.HostId)
-            .Select(g => (Host: g.Key, Count: g.Count(c => IsUpdate(c, digests.Remote(c)) || (HasNewImage(c, digests.Remote(c)) && stacks.Of(c) is { Blocker: null }))
+        var state = await ContainerUpdateState.LoadAsync(db, containers, ct);
+        return containers.GroupBy(c => c.HostId)
+            .Select(g => (Host: g.Key, Count: g.Count(state.IsUpdate)
                                               + g.Where(c => c.UpdateRecipe is not null && c.UpdateRecipeAvailable is not null).DistinctBy(c => (c.UpdateRecipe, c.ComposeProject)).Count()))
             .Where(x => x.Count > 0)
             .ToDictionary(x => x.Host, x => x.Count);

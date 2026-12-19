@@ -10,7 +10,7 @@ import { api, formatDateTime } from "../api";
 import { useCan } from "../App";
 import { useFeatures } from "../features";
 import { confirmAction, EmptyState, notifyError, notifySuccess, PageHeader, StatCard } from "../components/ui";
-import { AckModal, isActive, type VulnContainer, type VulnHost } from "../components/VulnActions";
+import { AckModal, containerRemedy, hasNewImage, isActive, type VulnContainer, type VulnHost } from "../components/VulnActions";
 import { cvssColor, epssColor, pct } from "../severity";
 
 
@@ -18,6 +18,8 @@ import { cvssColor, epssColor, pct } from "../severity";
 interface UpdateContainersResult {
   jobs: { hostId: string; hostName: string; jobId: string; containers: string[] }[];
   skipped: { hostId: string; hostName: string; reason: string }[];
+  /** Stacks, die Portainer dafür neu ausrollt */
+  stacks?: string[] | null;
 }
 
 interface Vulnerability {
@@ -50,6 +52,9 @@ const countingContainers = (v: Vulnerability): VulnContainer[] => (v.containers 
 function updatableContainers(v: Vulnerability): VulnContainer[] {
   return countingContainers(v).some((c) => c.update) ? (v.containers ?? []).filter((c) => c.update) : [];
 }
+
+/** Gibt es etwas, das die Lücke schließen könnte? Systemupdate oder neueres Image; für Spalte, Filter und Kennzahl dieselbe Antwort. */
+const hasUpdate = (v: Vulnerability) => v.fixAvailable || countingContainers(v).some(hasNewImage);
 
 /** Wer betroffen ist: erst Hosts, dann Container als „Name @ Host" (ohne Dopplungen). */
 function affectedNames(v: Vulnerability): string[] {
@@ -92,20 +97,28 @@ export function SecurityPage() {
   const updateContainers = (v: Vulnerability) => {
     const targets = updatableContainers(v);
     const hosts = [...new Set(targets.map((c) => c.hostName))];
+    const stacks = [...new Set(targets.map((c) => c.stack).filter((s): s is string => !!s))];
     confirmAction({
       title: t("security.containerFixTitle", { cve: v.cve }),
-      message: t("security.containerFixText", { count: targets.length, hosts: hosts.join(", ") }),
+      message: (
+        <Stack gap="xs">
+          <Text size="sm">{t("security.containerFixText", { count: targets.length, hosts: hosts.join(", ") })}</Text>
+          {stacks.length > 0 && <Text size="sm">{t("security.containerFixStacks", { count: stacks.length, names: stacks.join(", ") })}</Text>}
+        </Stack>
+      ),
       confirmLabel: t("security.containerFix"),
       onConfirm: async () => {
         setUpdating(v.cve);
         try {
           const path = `/api/vulnerabilities/${encodeURIComponent(v.cve)}/update-containers`;
           const result = await api.post<UpdateContainersResult>(scoped(path));
-          if (result.jobs.length === 0) {
+          const rolled = result.stacks ?? [];
+          if (result.jobs.length + rolled.length === 0) {
             notifyError(new Error(result.skipped[0]?.reason ?? t("security.containerFixNone")));
           } else {
-            notifySuccess(t("security.containerFixQueued", { count: result.jobs.length }));
-            navigate(result.jobs.length === 1 ? `/jobs/${result.jobs[0].jobId}` : "/auto-patch?tab=jobs&filter=active");
+            notifySuccess(t("security.containerFixQueued", { count: result.jobs.length + rolled.length }));
+            // Stack-Updates haben Verlauf und Protokoll unter Inventar → Stacks
+            navigate(result.jobs.length === 0 ? "/inventory?tab=stacks" : result.jobs.length === 1 ? `/jobs/${result.jobs[0].jobId}` : "/auto-patch?tab=jobs&filter=active");
           }
         } catch (e) {
           notifyError(e);
@@ -131,7 +144,7 @@ export function SecurityPage() {
         (showUnimportant || !v.unimportant || v.isKev) &&
         (showInactive || !v.inactive) &&
         (!onlyKev || v.isKev) &&
-        (fixFilter === "all" || (fixFilter === "fix" ? v.fixAvailable : !v.fixAvailable)) &&
+        (fixFilter === "all" || (fixFilter === "fix" ? hasUpdate(v) : !hasUpdate(v))) &&
         (!q
           || v.cve.toLowerCase().includes(q)
           || v.hosts.some((h) => h.hostName.toLowerCase().includes(q) || (h.fix ?? h.package ?? "").toLowerCase().includes(q))
@@ -149,7 +162,7 @@ export function SecurityPage() {
   const all = notAcked.filter((v) => !v.inactive && relevant(v));
   const kev = all.filter((v) => v.isKev).length;
   const high = all.filter((v) => (v.epss ?? 0) >= 0.1).length;
-  const noFix = all.filter((v) => !v.fixAvailable).length;
+  const noFix = all.filter((v) => !hasUpdate(v)).length;
 
   return (
     <>
@@ -271,7 +284,7 @@ export function SecurityPage() {
                                 <Text key={`c${i}`} size="xs" c={isActive(c) ? undefined : "dimmed"}>
                                   <Anchor component={Link} to={`/hosts/${c.hostId}?tab=containers`} size="xs">{c.name}</Anchor>
                                   {` · ${t("security.inContainer", { host: c.hostName })} · `}
-                                  {c.cleanup ? t("containers.cleanupTitle") : c.update ? t("cveLookup.imageUpdate") : `${t("security.noFix")}: ${c.package}`}
+                                  {containerRemedy(c)}{!c.cleanup && !hasNewImage(c) && `: ${c.package}`}
                                   {!isActive(c) && ` · ${t("security.inactive")}`}
                                   {c.acknowledged && ` · ${t("vulns.acknowledged")}`}
                                 </Text>
@@ -301,6 +314,10 @@ export function SecurityPage() {
                           ) : (
                             <Badge size="sm" color="blue">{t("security.containerFix")}</Badge>
                           )
+                        ) : hasUpdate(v) ? (
+                          <Tooltip label={t("cveLookup.containersBlocked")} multiline w={280}>
+                            <Badge size="sm" color="gray">{containerRemedy(countingContainers(v).find(hasNewImage)!)}</Badge>
+                          </Tooltip>
                         ) : (
                           <Tooltip label={t("security.noFixHint")} multiline w={280}>
                             <Badge size="sm" color="gray">{t("security.noFix")}</Badge>

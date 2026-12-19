@@ -132,6 +132,8 @@ public sealed class CveRunTests : IDisposable
         {
             Site = new Site { Name = "Homelab" }, Name = "docker1", Hostname = "docker1", CertificateThumbprint = "a",
             CertificateExpiresAt = DateTime.UtcNow.AddYears(2), OsFamily = OsFamily.Linux,
+            ReportedModules = System.Text.Json.JsonSerializer.Serialize(new List<ModuleInfo> { new(AgentModules.Docker, true, false, [ModuleActions.Inventory, ModuleActions.AppUpdate]) },
+                AIOPatcher.Server.Services.Modules.ModuleJsonContext.Default.ListModuleInfo),
         };
         _db.Hosts.Add(host);
         _db.Containers.Add(new ContainerInfo
@@ -207,10 +209,7 @@ public sealed class CveRunTests : IDisposable
             new ImageVulnerability { ImageId = "sha256:h5ai", CveId = "CVE-2023-44487", Package = "nghttp2", FoundAt = DateTime.UtcNow });
         await _db.SaveChangesAsync();
 
-        // Container-Updates sind ab Werk aus; ohne den Schalter gilt kein Container als aktualisierbar.
-        var features = new FeatureFlags(new AIOPatcherOptions());
-        await features.SetAsync(_db, Feature.AppUpdates, true, "admin:tester", CancellationToken.None);
-        var result = await VulnerabilityEndpoints.UpdateContainersCoreAsync(_db, "CVE-2023-44487", null, "admin:tester", features, null, CancellationToken.None);
+        var result = await VulnerabilityEndpoints.UpdateContainersCoreAsync(_db, "CVE-2023-44487", null, "admin:tester", null, CancellationToken.None);
 
         Assert.NotNull(result);
         Assert.Equal(2, result.Jobs.Count); // je Host einer
@@ -219,7 +218,7 @@ public sealed class CveRunTests : IDisposable
         Assert.All(await _db.Jobs.ToListAsync(), j => Assert.Equal(JobType.ContainerUpdate, j.Type));
 
         // Zweiter Anlauf: Auf beiden Hosts laeuft schon ein Job, also nichts Neues.
-        var again = await VulnerabilityEndpoints.UpdateContainersCoreAsync(_db, "CVE-2023-44487", null, "admin:tester", features, null, CancellationToken.None);
+        var again = await VulnerabilityEndpoints.UpdateContainersCoreAsync(_db, "CVE-2023-44487", null, "admin:tester", null, CancellationToken.None);
         Assert.Empty(again!.Jobs);
         Assert.Equal(2, again.Skipped.Count);
         Assert.All(again.Skipped, s => Assert.Equal(JobPlanner.AlreadyQueued, s.Reason));

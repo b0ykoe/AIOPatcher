@@ -200,14 +200,18 @@ public sealed class ContainerUpdateService(
 
     private async Task NotifyAsync(AppDbContext db, IEnumerable<ImageCheck> checks, CancellationToken ct)
     {
-        foreach (var check in checks.Where(c => c.RemoteDigest is not null && c.RemoteDigest != c.NotifiedDigest))
+        var news = checks.Where(c => c.RemoteDigest is not null && c.RemoteDigest != c.NotifiedDigest).ToList();
+        var references = news.Select(c => c.Reference).ToList();
+        var containers = references.Count == 0 ? [] : await db.Containers
+            .Include(c => c.Host)
+            .Where(c => c.Reference != null && references.Contains(c.Reference) && c.LocalDigest != null)
+            .ToListAsync(ct);
+        var state = await ContainerUpdateState.LoadAsync(db, containers, ct);
+        foreach (var check in news)
         {
-            var outdated = await db.Containers
-                .Include(c => c.Host)
-                .Where(c => c.Reference == check.Reference && c.LocalDigest != null)
-                .ToListAsync(ct);
-            // Nur was sich auch aktualisieren lässt: keine Reste alter Stacks, Apps mit Update-Skript melden ihre Version selbst
-            outdated = outdated.Where(c => ContainerRules.IsUpdate(c, check.RemoteDigest)).ToList();
+            // Nur was sich auch aktualisieren lässt: keine Reste alter Stacks. Apps mit Update-Skript melden ihre Version selbst,
+            // Portainer-Stacks meldet der PortainerMonitor.
+            var outdated = containers.Where(c => c.Reference == check.Reference && state.IsAgentUpdate(c)).ToList();
             if (outdated.Count == 0)
             {
                 continue;

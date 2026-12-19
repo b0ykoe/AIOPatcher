@@ -41,13 +41,12 @@ public static class ContainerPlans
         var containers = await db.Containers.AsNoTracking()
             .Where(c => hostIds.Contains(c.HostId) && c.Reference != null && c.LocalDigest != null)
             .ToListAsync(ct);
-        var digests = await ContainerRules.RemoteDigestsAsync(db, containers, ct);
-        var stacks = await PortainerHostStacks.LoadAsync(db, containers, ct);
+        var state = await ContainerUpdateState.LoadAsync(db, containers, ct);
         return containers
-            .Where(c => ContainerRules.HasNewImage(c, digests.Remote(c)) && ContainerRules.Cleanup(c) is null)
+            .Where(c => state.HasNewImage(c) && ContainerRules.Cleanup(c) is null)
             .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
             // Apps mit eigenem Update-Skript (z. B. mailcow) laufen für sich, siehe HostEndpoints.UpdateAllSelection und AppsAsync
-            .ToLookup(c => c.HostId, c => new Candidate(c, digests[c.Reference!], ContainerRules.Blocker(c), stacks.Of(c)));
+            .ToLookup(c => c.HostId, c => new Candidate(c, state.Remote(c)!, ContainerRules.Blocker(c), state.Stack(c)));
     }
 
     /// <summary>

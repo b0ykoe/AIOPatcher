@@ -146,44 +146,12 @@ public static class PortainerEndpoints
             return Results.NotFound();
         }
 
-        if (!integration.Enabled)
+        var (job, refused) = await PortainerStackUpdates.PlanAsync(db, id, stack, user.Identity?.Name ?? "?", audit, ct);
+        if (job is null)
         {
-            return Results.Problem(L.T("Die Integration ist deaktiviert.", "The integration is disabled."), statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem(refused, statusCode: StatusCodes.Status409Conflict);
         }
 
-        if (stack.Type == PortainerClient.KubernetesStack)
-        {
-            return Results.Problem(L.T("Kubernetes-Stacks werden nicht unterstützt.", "Kubernetes stacks are not supported."), statusCode: StatusCodes.Status409Conflict);
-        }
-
-        // Das Update risse genau den ab, der es ausführt: Der Stack bliebe halb aktualisiert stehen.
-        if (PortainerHostStacks.IsSelf(stack))
-        {
-            return Results.Problem(L.T("Der Stack enthält AIOPatcher oder Portainer selbst; das Update würde sich mittendrin abschalten. Bitte von Hand aktualisieren.",
-                "The stack contains AIOPatcher or Portainer itself; the update would switch itself off halfway. Please update it by hand."), statusCode: StatusCodes.Status409Conflict);
-        }
-
-        var now = DateTime.UtcNow;
-        if (await PatchRules.ActiveFreezeAsync(db, integration.SiteId is { } siteId ? [siteId] : [], now, ct) is { } freeze)
-        {
-            return Results.Problem(PatchRules.FreezeNote(freeze), statusCode: StatusCodes.Status409Conflict);
-        }
-
-        if (await db.StackUpdateJobs.AnyAsync(j => j.IntegrationId == id && j.StackId == stackId && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct))
-        {
-            return Results.Problem(L.T("Für diesen Stack läuft bereits ein Update.", "An update for this stack is already queued or running."), statusCode: StatusCodes.Status409Conflict);
-        }
-
-        var job = new StackUpdateJob
-        {
-            IntegrationId = id,
-            StackId = stack.Id,
-            EnvironmentId = stack.EnvironmentId,
-            StackName = stack.Name.Length > 200 ? stack.Name[..200] : stack.Name,
-            RequestedBy = user.Identity?.Name ?? "?",
-        };
-        db.StackUpdateJobs.Add(job);
-        audit.Add("portainer.stack-update", $"{integration.Name}: {stack.Name} (stack {stack.Id}, environment {stack.EnvironmentId})", siteId: integration.SiteId);
         await db.SaveChangesAsync(ct);
         updates.Enqueue(job.Id);
         return Results.Ok(new { job.Id });

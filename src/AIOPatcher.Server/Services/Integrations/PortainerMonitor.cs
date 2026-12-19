@@ -138,6 +138,53 @@ public sealed class PortainerStackUpdates(IServiceScopeFactory scopes, Portainer
         }
     }
 
+    /// <summary>
+    /// "Stack aktualisieren" von Hand vormerken (Stacks-Seite, Containers-Reiter, Sicherheitsseite): überall dieselben Absagen.
+    /// Der Aufrufer speichert und stellt den Job danach mit <see cref="Enqueue"/> an. Refused: warum nicht.
+    /// </summary>
+    public static async Task<(StackUpdateJob? Job, string? Refused)> PlanAsync(AppDbContext db, Guid integrationId, PortainerStack stack, string requestedBy, AuditLog? audit, CancellationToken ct)
+    {
+        var integration = await db.Integrations.AsNoTracking().FirstOrDefaultAsync(i => i.Id == integrationId, ct);
+        if (integration is not { Enabled: true })
+        {
+            return (null, L.T("Die Integration ist deaktiviert.", "The integration is disabled."));
+        }
+
+        if (stack.Type == PortainerClient.KubernetesStack)
+        {
+            return (null, L.T("Kubernetes-Stacks werden nicht unterstützt.", "Kubernetes stacks are not supported."));
+        }
+
+        // Das Update risse genau den ab, der es ausführt: Der Stack bliebe halb aktualisiert stehen.
+        if (PortainerHostStacks.IsSelf(stack))
+        {
+            return (null, L.T("Der Stack enthält AIOPatcher oder Portainer selbst; das Update würde sich mittendrin abschalten. Bitte von Hand aktualisieren.",
+                "The stack contains AIOPatcher or Portainer itself; the update would switch itself off halfway. Please update it by hand."));
+        }
+
+        if (await PatchRules.ActiveFreezeAsync(db, integration.SiteId is { } siteId ? [siteId] : [], DateTime.UtcNow, ct) is { } freeze)
+        {
+            return (null, PatchRules.FreezeNote(freeze));
+        }
+
+        if (await db.StackUpdateJobs.AnyAsync(j => j.IntegrationId == integrationId && j.StackId == stack.Id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct))
+        {
+            return (null, L.T("Für diesen Stack läuft bereits ein Update.", "An update for this stack is already queued or running."));
+        }
+
+        var job = new StackUpdateJob
+        {
+            IntegrationId = integrationId,
+            StackId = stack.Id,
+            EnvironmentId = stack.EnvironmentId,
+            StackName = stack.Name.Length > 200 ? stack.Name[..200] : stack.Name,
+            RequestedBy = requestedBy,
+        };
+        db.StackUpdateJobs.Add(job);
+        audit?.Add("portainer.stack-update", $"{integration.Name}: {stack.Name} (stack {stack.Id}, environment {stack.EnvironmentId})", siteId: integration.SiteId);
+        return (job, null);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await RecoverAsync(stoppingToken);

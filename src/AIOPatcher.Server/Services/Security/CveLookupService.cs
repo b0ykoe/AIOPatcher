@@ -33,19 +33,20 @@ public sealed partial class CveLookupService(
 
     /// <summary>Ein Container, dessen Image diese Luecke hat (der Host selbst kann sauber sein).</summary>
     /// <param name="Package">Betroffenes Paket im Image, mit Version.</param>
-    /// <param name="Update">In der Registry liegt ein neueres Image, das sich hier einspielen lässt: Aktualisieren hilft sofort.</param>
+    /// <param name="Update">In der Registry liegt ein neueres Image, das sich hier einspielen lässt (<see cref="ContainerUpdateState.IsUpdate"/>): Aktualisieren hilft sofort.</param>
     /// <param name="Running">Läuft er? Nur dann ist die Lücke gerade angreifbar; gestoppte zählen nicht als Befund, stehen aber daneben.</param>
     /// <param name="Cleanup">Überbleibsel ("noFile", "noService", "backup", siehe <see cref="ContainerRules.Cleanup"/>): Entfernen statt aktualisieren.</param>
     /// <param name="Blocker">Es gibt ein neues Image, es lässt sich aber nicht von hier einspielen (z. B. "portainer", "recipe"); sonst null.</param>
     /// <param name="StoppedAt">Seit wann er steht; null, wenn er läuft oder nie gelaufen ist.</param>
+    /// <param name="Stack">Das Update kommt über Portainer: Dieser Stack wird dafür als Ganzes neu ausgerollt.</param>
     public sealed record AffectedContainer(Guid HostId, string HostName, string Name, string Image, string? Package, bool Update, bool Acknowledged = false,
-        bool Running = true, string? Cleanup = null, string? Blocker = null, DateTime? StoppedAt = null)
+        bool Running = true, string? Cleanup = null, string? Blocker = null, DateTime? StoppedAt = null, string? Stack = null)
     {
-        public static AffectedContainer Of(ContainerInfo c, string hostName, string? package, string? remoteDigest)
+        public static AffectedContainer Of(ContainerInfo c, string hostName, string? package, ContainerUpdateState state)
         {
             var (running, cleanup) = (ContainerRules.IsRunning(c), ContainerRules.Cleanup(c));
-            return new AffectedContainer(c.HostId, hostName, c.Name, c.Image, package, ContainerRules.IsUpdate(c, remoteDigest), false, running, cleanup,
-                cleanup is null && ContainerRules.HasNewImage(c, remoteDigest) ? ContainerRules.Blocker(c) : null, running ? null : c.FinishedAt);
+            return new AffectedContainer(c.HostId, hostName, c.Name, c.Image, package, state.IsUpdate(c), false, running, cleanup,
+                cleanup is null && state.HasNewImage(c) ? state.Blocker(c) : null, running ? null : c.FinishedAt, state.IsStackUpdate(c) ? state.Stack(c)!.Name : null);
         }
     }
 
@@ -288,12 +289,12 @@ public sealed partial class CveLookupService(
             return [];
         }
 
-        var remote = await ContainerRules.RemoteDigestsAsync(db, rows.Select(r => r.Container), ct);
+        var state = await ContainerUpdateState.LoadAsync(db, rows.Select(r => r.Container).ToList(), ct);
         var now = DateTime.UtcNow;
         var acks = await db.VulnerabilityAcks.AsNoTracking().Where(a => a.CveId == id).ToListAsync(ct);
 
         return rows
-            .Select(r => AffectedContainer.Of(r.Container, r.HostName, $"{r.Package} {r.InstalledVersion}".Trim(), remote.Remote(r.Container)) with
+            .Select(r => AffectedContainer.Of(r.Container, r.HostName, $"{r.Package} {r.InstalledVersion}".Trim(), state) with
             {
                 Acknowledged = acks.Any(a => a.Covers(r.Container.HostId, now)),
             })

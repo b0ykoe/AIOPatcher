@@ -1204,12 +1204,9 @@ public static class HostEndpoints
         var containers = await db.Containers.Where(c => c.HostId == hostId).OrderBy(c => c.Name).ToListAsync(ct);
         // Ältere Agents melden keine Compose-Herkunft und können nicht aktualisieren
         var host = await db.Hosts.AsNoTracking().FirstOrDefaultAsync(h => h.Id == hostId, ct);
-        var agentCan = host is not null && ModuleJson.Supports(host, AgentModules.Docker, ModuleActions.AppUpdate);
+        var state = await ContainerUpdateState.LoadAsync(db, containers, ct);
+        var agentCan = state.AgentCan(hostId);
         var agentReadsPackages = host is not null && ModuleJson.Supports(host, AgentModules.Docker, ModuleActions.Packages);
-        var references = containers.Select(c => c.Reference).OfType<string>().Distinct().ToList();
-        var checks = await db.ImageChecks.Where(i => references.Contains(i.Reference)).ToDictionaryAsync(i => i.Reference, ct);
-
-        var stacks = await PortainerHostStacks.LoadAsync(db, containers, ct);
 
         // Lücken je Image (relevante: KEV oder EPSS ab 5 %)
         var imageIds = containers.Select(c => c.ImageId).OfType<string>().Distinct().ToList();
@@ -1268,12 +1265,12 @@ public static class HostEndpoints
 
         return containers.Select(c =>
         {
-            var check = c.Reference is null ? null : checks.GetValueOrDefault(c.Reference);
-            var stack = stacks.Of(c);
-            return new ContainerDto(c.Name, c.Image, c.State, agentCan && ContainerRules.IsUpdate(c, check?.RemoteDigest), check?.CheckedAt, check?.Error, c.Reference is null && !c.LocalImage, c.SeenAt,
+            var check = state.Check(c);
+            var stack = state.Stack(c);
+            return new ContainerDto(c.Name, c.Image, c.State, state.IsAgentUpdate(c), check?.CheckedAt, check?.Error, c.Reference is null && !c.LocalImage, c.SeenAt,
                 c.ComposeProject is null ? null : $"{c.ComposeProject}/{c.ComposeService}", agentCan || stack is not null ? c.UpdateBlocker : "agent",
                 c.ExitCode, c.StartedAt, c.FinishedAt, c.Health, c.RestartPolicy, c.LocalImage, c.BaseImage, Vulns(c), Recipe(c), c.ComposeFiles,
-                ContainerRules.HasNewImage(c, check?.RemoteDigest), ContainerRules.Cleanup(c),
+                state.HasNewImage(c), ContainerRules.Cleanup(c),
                 stack is null ? null : new ContainerPortainerDto(stack.IntegrationId, stack.Stack.Id, stack.Name, stack.Portainer, stack.Stack.Git, stack.Stack.GitRef,
                     stack.Containers.Count, stack.Blocker));
         }).ToList();

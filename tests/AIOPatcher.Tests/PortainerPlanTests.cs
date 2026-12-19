@@ -172,6 +172,65 @@ public sealed class PortainerPlanTests : IDisposable
         Assert.Equal(3, (await ContainerRules.CountUpdatesAsync(_db, [_docker.Id], default))[_docker.Id]);
     }
 
+    /// <summary>
+    /// Ein Container, viele Ansichten: Host-Liste, Containers-Reiter, Plan, Sicherheitsseite und CVE-Suche müssen sich einig sein,
+    /// ob es ein Update gibt und, wenn nicht, warum.
+    /// </summary>
+    [Fact]
+    public async Task EveryView_GivesTheSameAnswer()
+    {
+        Stack(5, "media", ("player", true), ("proxy", false));
+        Stack(6, "paused", status: 2, environment: 1, ("a", true));
+        Orphan("foreign");
+        AgentContainer("nginx");
+        _db.CveInfos.Add(new CveInfo { Id = "CVE-2026-4242", IsKev = true });
+        _db.ImageVulnerabilities.AddRange(_db.Containers.Local.Select(c => new ImageVulnerability { ImageId = c.ImageId!, CveId = "CVE-2026-4242", Package = "libfoo", FoundAt = _now }));
+        await _db.SaveChangesAsync();
+
+        string[] updates = ["media-player-1", "nginx"];
+        var tab = await AIOPatcher.Server.Endpoints.HostEndpoints.ContainersAsync(_db, _docker.Id, default);
+        Assert.Equal(updates, tab.Where(c => c.UpdateAvailable || (c.NewImage && c.Portainer is { Blocker: null })).Select(c => c.Name).Order());
+        Assert.Equal(updates.Length, (await ContainerRules.CountUpdatesAsync(_db, [_docker.Id], default))[_docker.Id]);
+        var plan = ContainerPlans.Select((await ContainerPlans.CandidatesAsync(_db, [_docker.Id], default))[_docker.Id], null, null, withStacks: true);
+        Assert.Equal(updates, plan.Agent.Concat(plan.Stacks.SelectMany(s => s.Candidates)).Select(c => c.Container.Name).Order());
+
+        var lookup = await AIOPatcher.Server.Services.Security.CveLookupService.AffectedContainersAsync("CVE-2026-4242", _db, default);
+        var page = Assert.Single(await AIOPatcher.Server.Endpoints.VulnerabilityEndpoints.ListAsync(null, _db, null, default)).Containers;
+        foreach (var view in new[] { lookup, page })
+        {
+            Assert.Equal(updates, view.Where(c => c.Update).Select(c => c.Name).Order());
+            Assert.Equal(("media", null), (view.Single(c => c.Name == "media-player-1").Stack, view.Single(c => c.Name == "media-player-1").Blocker));
+            Assert.Equal("stackStopped", view.Single(c => c.Name == "paused-a-1").Blocker);
+            Assert.Equal("portainer", view.Single(c => c.Name == "foreign").Blocker);
+            Assert.Null(view.Single(c => c.Name == "media-proxy-1").Blocker); // aktuell
+        }
+    }
+
+    /// <summary>"Container aktualisieren" auf der Sicherheitsseite: Agent-Container als Job, Stacks einmal über Portainer, gesperrte gar nicht.</summary>
+    [Fact]
+    public async Task SecurityPage_UpdatesAgentContainersAndStacks()
+    {
+        Stack(5, "media", ("player", true), ("cache", true));
+        Stack(6, "paused", status: 2, environment: 1, ("a", true));
+        AgentContainer("nginx");
+        _db.ImageVulnerabilities.AddRange(_db.Containers.Local.Select(c => new ImageVulnerability { ImageId = c.ImageId!, CveId = "CVE-2026-4242", Package = "libfoo", FoundAt = _now }));
+        await _db.SaveChangesAsync();
+
+        var result = await AIOPatcher.Server.Endpoints.VulnerabilityEndpoints.UpdateContainersCoreAsync(_db, "CVE-2026-4242", null, "admin:alice", null, default);
+        Assert.Equal(["nginx"], Assert.Single(result!.Jobs).Containers);
+        Assert.Equal(["media"], result.Stacks!);
+        Assert.Empty(result.Skipped);
+        var stack = await _db.StackUpdateJobs.SingleAsync();
+        Assert.Equal((5, "admin:alice", JobStatus.Queued, null), (stack.StackId, stack.RequestedBy, stack.Status, stack.RunItemId));
+
+        // Zweiter Klick: Beides läuft schon, nichts startet doppelt
+        var again = await AIOPatcher.Server.Endpoints.VulnerabilityEndpoints.UpdateContainersCoreAsync(_db, "CVE-2026-4242", null, "admin:alice", null, default);
+        Assert.Empty(again!.Jobs);
+        Assert.Empty(again.Stacks!);
+        Assert.Contains(again.Skipped, s => s.Reason == "media: An update for this stack is already queued or running.");
+        Assert.Single(_db.StackUpdateJobs);
+    }
+
     // --- Ablauf ---------------------------------------------------------------------------------------
 
     [Fact]

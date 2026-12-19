@@ -14,6 +14,11 @@ Written for users, not as a list of commits.
   reachable, integration turned off, contains AIOPatcher or Portainer itself) no longer count as updates under
   **Inventory → Stacks**, in the integration settings and in notifications, just like in the host list and in plans. The
   table still shows the new image and says why it stays.
+- **Security and Containers agree:** containers of Portainer stacks now show a newer image on the security page and in the
+  CVE search too, with the same reason if it cannot be installed. **Update containers** there also redeploys the affected
+  Portainer stacks.
+- The figure **Without update** and the filter **No update** on the security page no longer include vulnerabilities for which a newer container image
+  is available.
 
 ### Fixed
 
