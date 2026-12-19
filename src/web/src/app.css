@@ -292,6 +292,97 @@
   border-bottom: none;
 }
 
+/* Lokale Rechte eines Hosts als Icon-Reihe (components/HostPermissions.tsx). An und aus unterscheiden sich nicht nur
+   in der Farbe: an = gefüllte, leuchtende Kachel; aus = leerer Rahmen; nicht gemeldet = gestrichelt mit "?";
+   gibt es hier nicht = nur ein Strich, wie bei leeren Werten in Tabellen. Die Knöpfe stoßen aneinander, damit es keine tote Fläche gibt. */
+.perm-wrap {
+  display: block;
+  width: fit-content;
+}
+
+.perm-row {
+  display: flex;
+  margin: 0 -2px;
+}
+
+.perm-button {
+  flex-shrink: 0;
+  padding: 2px;
+  border-radius: 8px;
+}
+
+.perm {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+
+[data-mantine-color-scheme="dark"] .perm {
+  --perm-off: #7b81a0;
+  --perm-line: rgba(255, 255, 255, 0.1);
+  --perm-dashed: rgba(255, 255, 255, 0.34);
+  --perm-on: var(--mantine-color-blue-0);
+  --perm-on-bg: color-mix(in srgb, var(--mantine-color-blue-6) 55%, transparent);
+  --perm-on-line: var(--mantine-color-blue-4);
+  --perm-glow: color-mix(in srgb, var(--mantine-color-blue-5) 60%, transparent);
+}
+
+[data-mantine-color-scheme="light"] .perm {
+  --perm-off: #7a8089;
+  --perm-line: rgba(30, 30, 60, 0.14);
+  --perm-dashed: rgba(30, 30, 60, 0.42);
+  --perm-on: #fff;
+  --perm-on-bg: var(--mantine-color-blue-6);
+  --perm-on-line: var(--mantine-color-blue-7);
+  --perm-glow: color-mix(in srgb, var(--mantine-color-blue-5) 55%, transparent);
+}
+
+.perm[data-state="on"] {
+  color: var(--perm-on);
+  background: var(--perm-on-bg);
+  border-color: var(--perm-on-line);
+  box-shadow: 0 0 8px var(--perm-glow);
+}
+
+.perm[data-state="off"] {
+  color: var(--perm-off);
+  border-color: var(--perm-line);
+}
+
+.perm[data-state="unknown"] {
+  color: var(--perm-off);
+  border: 1px dashed var(--perm-dashed);
+}
+
+.perm[data-state="unavailable"] {
+  color: var(--perm-off);
+}
+
+.perm-mark {
+  position: absolute;
+  top: -5px;
+  right: -4px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--mantine-color-body);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 11px;
+  text-align: center;
+}
+
+.perm-button[data-active] .perm {
+  outline: 2px solid var(--mantine-color-violet-5);
+  outline-offset: 1px;
+}
+
 /* --- Mobile first -------------------------------------------------------------------------------------- */
 @media (max-width: 48em) {
   /* iOS zoomt in Felder mit Schrift unter 16 px */

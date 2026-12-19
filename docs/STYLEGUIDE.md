@@ -85,7 +85,7 @@ sits in **one** grid, so edges line up.
 | **orange** | deviation, rejected, caution | drift, deviation, Rejected, skipped, active patch pause, double patching |
 | **yellow** | reboot required, warning | "Reboot required", Paused, warning level of utilization, host's own update automation active |
 | **pink** | security updates | "n Sec", security key figure |
-| **blue** | update/new version available | new image, newer program version, OPNsense update, new release |
+| **blue** | update/new version available, permission on | new image, newer program version, OPNsense update, new release, `PermissionIcons` |
 | **cyan** | currently running | Running (with `dot-live`), maintenance window open |
 | **violet** | plan, brand, utilization normal | patch plan, approval required, Admin, utilization bars up to 75 % |
 | **grape** | built-in/privileged | root/Administrator, SSO, snapshot |
@@ -100,6 +100,9 @@ Use the status components, do not rebuild them: `HostStatusLabel`, `JobStatusBad
 - KEV (`KevBadge`): red and filled only where something helps, orange without a fix, gray when the distribution rates it not relevant.
 - Size: **`sm` in tables and lists**, `xs` in small tiles, `md` only in the header of a detail page.
 - One badge = one short state (1–3 words). Explanations belong in a tooltip.
+- What a host allows (`PermissionIcons`) is a row of icons, not badges: the same icons in the same order on every host. On =
+  filled and glowing (blue), off = thin border, not reported = dashed with "?", not available there = a dash. Never color alone;
+  the popover says what it allows and how to turn it on. It only displays: the policy can only be changed on the host.
 
 ## 8. Values and bars (like Proxmox)
 

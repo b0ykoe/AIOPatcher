@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { ActionIcon, Affix, Badge, Button, Card, Checkbox, Group, Menu, Modal, MultiSelect, Paper, Stack, Switch, Table, TagsInput, Text, TextInput, Tooltip, Transition } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import {
   IconChevronDown,
   IconClock,
@@ -26,6 +27,7 @@ import { useSiteScope } from "../siteScope";
 import { AssignPlanModal } from "../components/plans/AssignPlanModal";
 import { UsageCompact } from "../components/metrics/charts";
 import { OsIcon } from "../components/OsIcon";
+import { PermissionIcons } from "../components/HostPermissions";
 import { PolicyBadges } from "../components/HostPolicy";
 import { MappingBadge } from "../components/MappingBadge";
 import { ContainerUpdatesBadge, HeldBadge, KevBadge, ProgramUpdatesBadge, UpdateBadges } from "../components/UpdateBadges";
@@ -38,6 +40,8 @@ export function HostsPage() {
   const simple = useSimple();
   const { openAddHost } = useShell();
   const navigate = useNavigate();
+  // Rechte als eigene Spalte, sobald Platz ist; sonst als eigene Zeile unter dem Namen (immer untereinander ausgerichtet)
+  const permissionColumn = useMediaQuery("(min-width: 110em)", undefined, { getInitialValueInEffect: false });
   const { scoped, fresh, siteId, remoteId } = useSiteScope(); // Site-Filter kommt aus der globalen Auswahl (?site=)
   const [query, setQuery] = useState("");
   const [hosts, setHosts] = useState<HostSummary[] | null>(null);
@@ -206,6 +210,7 @@ export function HostsPage() {
                       {h.mapping && <MappingBadge mapping={h.mapping} />}
                       <PolicyBadges policy={h.policy} />
                     </Group>
+                    <PermissionIcons host={h} />
                   </Stack>
                 </Group>
               );
@@ -243,8 +248,13 @@ export function HostsPage() {
                     </Group>
                   </Table.Th>}
                   <Table.Th>{t("hostsPage.colName")}</Table.Th>
+                  {permissionColumn && (
+                    <Table.Th>
+                      <Tooltip label={t("hostPolicy.columnHint")} multiline w={320}><span>{t("hostPolicy.column")}</span></Tooltip>
+                    </Table.Th>
+                  )}
                   <Table.Th>{t("hostsPage.colSystem")}</Table.Th>
-                  <Table.Th>{t("jobs.colStatus")}</Table.Th>
+                  <Table.Th miw={permissionColumn ? 125 : undefined}>{t("jobs.colStatus")}</Table.Th>
                   <Table.Th ta="right">{t("hostsPage.colUpdates")}</Table.Th>
                   {isOn("Metrics") && <Table.Th w={150}>{t("nav.utilization")}</Table.Th>}
                   <Table.Th>{t("plans.colPlan")}</Table.Th>
@@ -280,13 +290,16 @@ export function HostsPage() {
                             </Badge>
                           ))}
                           {h.mapping && <MappingBadge mapping={h.mapping} />}
-                      <PolicyBadges policy={h.policy} />
+                          <PolicyBadges policy={h.policy} />
                         </Group>
+                        {!permissionColumn && <PermissionIcons host={h} />}
                       </Table.Td>
+                      {permissionColumn && <Table.Td><PermissionIcons host={h} /></Table.Td>}
                       <Table.Td>
                         <Group gap={6} wrap="nowrap">
                           <OsIcon osName={h.osName} osFamily={h.osFamily} />
-                          <div>
+                          {/* Übliche Namen wie "Ubuntu 24.04.5 LTS" bleiben auch neben der Rechte-Spalte einzeilig */}
+                          <div style={{ minWidth: permissionColumn ? 150 : undefined }}>
                             <Text size="sm">{h.osName ?? h.osFamily}</Text>
                             <Text size="xs" c="dimmed" lineClamp={1}>
                               {h.osVersion}
@@ -526,7 +539,7 @@ function HostHints({ host: h }: { host: HostSummary }) {
   const rest = hints.slice(2);
   return (
     <Group gap="xs">
-      {hints.slice(0, 2).map((x) => <span key={x.key} style={{ flexShrink: 0 }}>{x.node}</span>)}
+      {hints.slice(0, 2).map((x) => <span key={x.key} style={{ minWidth: "max-content" }}>{x.node}</span>)}
       {rest.length > 0 && (
         <Tooltip label={rest.map((x) => x.label).join(" · ")}>
           <Badge size="sm" variant="outline" color="gray" style={{ flexShrink: 0 }}>+{rest.length}</Badge>

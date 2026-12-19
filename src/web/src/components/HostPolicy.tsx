@@ -1,12 +1,13 @@
-import { Badge, Card, Code, Group, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
+import { Badge, Card, Center, Code, Group, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
 import { IconCircleCheck, IconCircleMinus, IconCircleX, IconShieldLock } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import type { AgentPolicyReport, OsFamily } from "../api";
+import type { AgentPolicyReport } from "../api";
+import { PERMISSIONS, PermissionIcon, permissionState, policyCommand, type PermissionHost, type PermissionKey } from "./HostPermissions";
 import { CardTitle } from "./ui";
 
 type BoolKey = Exclude<keyof AgentPolicyReport, "allowPatch" | "disabledModules" | "composeRoot">;
 
-/** Standardwerte der policy.json: Abweichungen davon zeigt die Liste. */
+/** Standardwerte der policy.json: Was ab Werk an ist und hier abweicht, zeigt die Liste als Badge. */
 const DEFAULTS: Record<BoolKey, boolean> = {
   allowReboot: true,
   allowSelfUpdate: true,
@@ -30,9 +31,11 @@ const ORDER: BoolKey[] = [
   "trustServerUpdates", "allowServerUpdate",
 ];
 
+const isPermission = (key: BoolKey): key is PermissionKey => PERMISSIONS.some((p) => p.key === key);
+
 /**
- * Host-Liste: nur, was von der Standard-Policy abweicht. Orange = der Host schränkt ein, blau = der Host erlaubt
- * zusätzlich etwas (ab Werk aus). Erklärung im Tooltip.
+ * Host-Liste: was der Host gegenüber dem Standard einschränkt (orange, selten). Rechte, die ab Werk aus sind und die ein
+ * Host zusätzlich freigibt, stehen als Icon-Reihe da (PermissionIcons).
  */
 export function PolicyBadges({ policy }: { policy: AgentPolicyReport | null | undefined }) {
   const { t } = useTranslation();
@@ -41,9 +44,8 @@ export function PolicyBadges({ policy }: { policy: AgentPolicyReport | null | un
   if (policy.allowPatch === "Security") badges.push({ key: "patch", label: t("hostPolicy.short.securityOnly"), color: "orange" });
   if (policy.allowPatch === "None") badges.push({ key: "patch", label: t("hostPolicy.short.noPatch"), color: "orange" });
   for (const key of ORDER) {
-    const value = policy[key];
-    if (value == null || value === DEFAULTS[key]) continue;
-    badges.push({ key, label: t(`hostPolicy.short.${key}`), color: value ? "blue" : "orange" });
+    if (isPermission(key) || policy[key] !== false) continue;
+    badges.push({ key, label: t(`hostPolicy.short.${key}`), color: "orange" });
   }
   if (badges.length === 0) return null;
   return (
@@ -57,18 +59,11 @@ export function PolicyBadges({ policy }: { policy: AgentPolicyReport | null | un
   );
 }
 
-/** Befehl, mit dem man einen Wert auf dem Host ändert (Lite-Agent: policy.json von Hand). */
-function policyCommand(os: OsFamily, lite: boolean): string {
-  if (lite) return os === "Windows" ? "C:\\ProgramData\\AIOPatcher\\Agent\\policy.json" : "/var/lib/aiopatcher-agent/policy.json";
-  return os === "Windows"
-    ? "& \"$env:ProgramFiles\\AIOPatcher\\aiopatcher-agent.exe\" policy set allowReboot false"
-    : "sudo aiopatcher-agent policy set allowReboot false";
-}
-
 /** Host-Seite → Einstellungen: alle Werte der lokalen policy.json, wie der Agent sie meldet. */
-export function HostPolicyCard({ policy, os, agentVersion }: { policy: AgentPolicyReport | null | undefined; os: OsFamily; agentVersion: string | null }) {
+export function HostPolicyCard({ host }: { host: PermissionHost }) {
   const { t } = useTranslation();
-  const lite = agentVersion?.endsWith("-lite") ?? false;
+  const { policy } = host;
+  const example = policyCommand("allowReboot", false, host.osFamily, host.agentVersion);
   const icon = (value: boolean | null | undefined) =>
     value == null ? <IconCircleMinus size={16} opacity={0.5} />
       : value ? <IconCircleCheck size={16} color="var(--mantine-color-teal-4)" />
@@ -88,8 +83,11 @@ export function HostPolicyCard({ policy, os, agentVersion }: { policy: AgentPoli
           <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="xs" verticalSpacing={6}>
             {ORDER.map((key) => (
               <Group key={key} gap={6} wrap="nowrap">
-                {icon(policy[key])}
-                <Text size="sm" c={policy[key] == null ? "dimmed" : undefined}>{t(`hostPolicy.keys.${key}`)}</Text>
+                {/* Rechte, die ab Werk aus sind: dieselben Icons wie in der Host-Liste (22 px breit, die Häkchen ebenso) */}
+                {isPermission(key)
+                  ? <PermissionIcon permission={key} state={permissionState(key, host).state} label={t(`hostPolicy.state.${permissionState(key, host).state}`)} />
+                  : <Center w={22} style={{ flexShrink: 0 }}>{icon(policy[key])}</Center>}
+                <Text size="sm" c={policy[key] == null || (isPermission(key) && permissionState(key, host).state === "unavailable") ? "dimmed" : undefined}>{t(`hostPolicy.keys.${key}`)}</Text>
                 {policy[key] != null && policy[key] !== DEFAULTS[key] && <Badge size="xs" color="gray" style={{ flexShrink: 0 }}>{t("hostPolicy.changed")}</Badge>}
               </Group>
             ))}
@@ -98,7 +96,7 @@ export function HostPolicyCard({ policy, os, agentVersion }: { policy: AgentPoli
             <Text size="sm">{t("hostPolicy.disabledModules")}: {policy.disabledModules!.join(", ")}</Text>
           )}
           <Text size="xs" c="dimmed">
-            {lite ? t("hostPolicy.changeLite") : t("hostPolicy.change")} <Code fz="xs">{policyCommand(os, lite)}</Code>
+            {example.file ? t("hostPolicy.changeLite") : t("hostPolicy.change")} <Code fz="xs">{example.file ?? example.code}</Code>
           </Text>
         </Stack>
       )}

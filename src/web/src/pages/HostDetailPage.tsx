@@ -637,7 +637,7 @@ export function HostDetailPage() {
             </Card>
             <PlanCard host={h} modules={host.modules} otherPlans={host.otherPlans} onChanged={() => void load()} />
             <HostScanCard host={host} onSaved={() => void load()} />
-            <HostPolicyCard policy={h.policy} os={h.osFamily} agentVersion={h.agentVersion} />
+            <HostPolicyCard host={h} />
             {!simple && <MappingCard host={host} onSaved={() => void load()} />}
             {!simple && <AgentModulesCard hostId={h.id} protocol={host.agentProtocol} modules={host.modules ?? []} onChanged={() => void load()} />}
             {can.operate && (

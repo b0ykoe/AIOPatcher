@@ -8,6 +8,17 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Improved
+
+- **The host list shows what each host allows as icons:** every host has the same eight icons in the same order, such as system
+  changes, container management or release upgrade. Lit means on, dark means off. Hover over an icon or tap it to see what it
+  allows and to copy the command that turns it on on the host. A dash means this does not exist on that host, a question mark that
+  the host has not reported it. **Host → Settings → Local policy** uses the same icons.
+
+### Fixed
+
+- **Host list:** long notes no longer stick out past the right edge of the table.
+
 ## [0.27.0] - 2026-12-19
 
 ### Added
