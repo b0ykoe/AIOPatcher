@@ -326,6 +326,29 @@ public sealed class ContainerPlanTests : IDisposable
         Assert.Equal("shop", match.Container);
     }
 
+    /// <summary>Was Debian für unwichtig hält, startet keinen Plan; das gleichnamige Paket eines anderen schon. Aktiv Ausgenutztes startet immer.</summary>
+    [Fact]
+    public async Task DebianRating_StopsThePlan_OnlyForDebiansOwnPackages()
+    {
+        _db.CveInfos.AddRange(new CveInfo { Id = "CVE-2026-1000", Cvss = 9.8, Epss = 0.5 }, new CveInfo { Id = "CVE-2026-2000", IsKev = true, Cvss = 7 });
+        _db.DebianUrgencies.AddRange(new DebianCveUrgency { Source = "openssl", CveId = "CVE-2026-1000", Urgency = "unimportant" },
+            new DebianCveUrgency { Source = "openssl", CveId = "CVE-2026-2000", Urgency = "unimportant" });
+        Vulnerable("debian", "CVE-2026-1000", debian: true);
+        Vulnerable("alpine", "CVE-2026-1000", debian: false);
+        Vulnerable("exploited", "CVE-2026-2000", debian: true);
+        var plan = Plan(_ => { }, new PlanTrigger(PlanTriggerKind.Cvss, 9), new PlanTrigger(PlanTriggerKind.Epss, 10), new PlanTrigger(PlanTriggerKind.Kev));
+        await _db.SaveChangesAsync();
+
+        var matches = await ReactivePlans.MatchAsync(_db, plan, _now, default);
+        Assert.Equal([("alpine", PlanTriggerKind.Cvss), ("alpine", PlanTriggerKind.Epss), ("exploited", PlanTriggerKind.Kev)],
+            matches.Select(m => (m.Container!, m.Kind)).OrderBy(m => m.Item1).ThenBy(m => m.Kind == PlanTriggerKind.Epss));
+
+        void Vulnerable(string name, string cve, bool debian) => _db.ImageVulnerabilities.Add(new ImageVulnerability
+        {
+            ImageId = Container(_docker, name, $"{name}:1").ImageId!, CveId = cve, Package = "openssl", InstalledVersion = "1", FoundAt = _now, DebianBuild = debian,
+        });
+    }
+
     [Theory]
     [InlineData("running", "unhealthy", "shop is unhealthy")]
     [InlineData("restarting", null, "shop keeps restarting")]

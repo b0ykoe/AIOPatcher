@@ -138,13 +138,16 @@ public static class HostEndpoints
 
     /// <param name="State">"ok" (abgeglichen), "pending" (Paketliste oder Abgleich steht aus), "unsupported" (Image ohne
     /// prüfbare Paketdatenbank, Error sagt warum), "agent" (Agent zu alt), "off" (CVE-Abgleich ausgeschaltet).</param>
-    public sealed record ContainerVulnsDto(string State, int Count, int Kev, double? MaxEpss, string? Os, int Packages, DateTime? ScannedAt, string? Error);
+    /// <param name="Count">Offene Lücken; akzeptierte und laut Distribution unwichtige stehen daneben (<see cref="ContainerVulns.Counts"/>).</param>
+    public sealed record ContainerVulnsDto(string State, int Count, int Kev, double? MaxEpss, string? Os, int Packages, DateTime? ScannedAt, string? Error,
+        int KevNoFix = 0, int KevNotRelevant = 0, int NotRelevant = 0, int Accepted = 0);
 
     /// <param name="Package">Quellpaket, wie OSV es kennt (z. B. "apache2").</param>
     /// <param name="Installed">Was davon wirklich im Image steckt (z. B. "apache2-utils"); null, wenn es genauso heißt.</param>
-    /// <param name="Unimportant">Debian stuft die Luecke fuer dieses Paket als unwichtig ein: Dafuer kommt kein Update.</param>
+    /// <param name="Unimportant">Dasselbe wie <see cref="VulnState.NotRelevant"/>; ältere Oberflächen kennen nur dieses Feld.</param>
+    /// <param name="State">Was sich dagegen tun lässt; eingeteilt in <see cref="VulnStates"/>.</param>
     public sealed record ContainerVulnDto(string Cve, string Package, string? InstalledVersion, bool IsKev, string? KevName, double? Epss, double? EpssPercentile,
-        string? Installed = null, bool Unimportant = false);
+        string? Installed = null, bool Unimportant = false, VulnState State = VulnState.NoFix, bool Acknowledged = false);
 
     public sealed record ContainerVulnListDto(string Name, string Image, string? Os, int Packages, DateTime? ScannedAt, IReadOnlyList<ContainerVulnDto> Items);
     public sealed record AddressDto(string Address, int? PrefixLength, string? InterfaceName, string? SubnetName);
@@ -1278,12 +1281,7 @@ public static class HostEndpoints
         var sets = await db.ImagePackageSets.AsNoTracking().Where(s => imageIds.Contains(s.ImageId))
             .Select(s => new { s.ImageId, s.OsId, s.OsVersion, s.Ecosystem, s.PackageCount, s.ScannedAt, s.Error })
             .ToDictionaryAsync(s => s.ImageId, ct);
-        var vulns = (await db.ImageVulnerabilities.AsNoTracking().Where(v => imageIds.Contains(v.ImageId))
-                .GroupJoin(db.CveInfos, v => v.CveId, c => c.Id, (v, c) => new { v.ImageId, v.CveId, Info = c })
-                .SelectMany(x => x.Info.DefaultIfEmpty(), (x, c) => new { x.ImageId, x.CveId, IsKev = c != null && c.IsKev, Epss = c == null ? null : c.Epss })
-                .ToListAsync(ct))
-            .GroupBy(v => v.ImageId)
-            .ToDictionary(g => g.Key, g => g.DistinctBy(v => v.CveId).ToList());
+        var vulns = await ContainerVulns.LoadAsync(db, containers, state, DateTime.UtcNow, ct);
         var cveOn = features?.IsOn(Feature.CveLookup) ?? true;
 
         ContainerVulnsDto Vulns(ContainerInfo c)
@@ -1311,8 +1309,9 @@ public static class HostEndpoints
                 return new ContainerVulnsDto("pending", 0, 0, null, os, set.PackageCount, null, null);
             }
 
-            var list = vulns.GetValueOrDefault(c.ImageId) ?? [];
-            return new ContainerVulnsDto("ok", list.Count, list.Count(v => v.IsKev), list.Max(v => v.Epss), os, set.PackageCount, set.ScannedAt, null);
+            var counts = vulns.CountsOf(c);
+            return new ContainerVulnsDto("ok", counts.Open, counts.Kev, counts.MaxEpss, os, set.PackageCount, set.ScannedAt, null,
+                counts.KevNoFix, counts.KevNotRelevant, counts.NotRelevant, counts.Accepted);
         }
 
         ContainerRecipeDto? Recipe(ContainerInfo c)
@@ -1384,8 +1383,8 @@ public static class HostEndpoints
         bool Open(ContainerInfo c) => c.UpdateRecipe is not null ? c.UpdateRecipeAvailable is not null : state.HasNewImage(c);
     }
 
-    /// <summary>Relevante Lücken im Image eines Containers (KEV oder EPSS ab 5 %), schlimmste zuerst.</summary>
-    private static async Task<IResult> ContainerVulnerabilities(Guid id, string name, AppDbContext db, CveService cves, CancellationToken ct)
+    /// <summary>Lücken im Image eines Containers (KEV oder EPSS ab 5 %): offene zuerst, darunter die schlimmsten oben; akzeptierte am Ende.</summary>
+    public static async Task<IResult> ContainerVulnerabilities(Guid id, string name, AppDbContext db, CveService cves, CancellationToken ct)
     {
         var container = await db.Containers.AsNoTracking().FirstOrDefaultAsync(c => c.HostId == id && c.Name == name, ct);
         if (container is null)
@@ -1394,20 +1393,17 @@ public static class HostEndpoints
         }
 
         var set = container.ImageId is null ? null : await db.ImagePackageSets.AsNoTracking().FirstOrDefaultAsync(s => s.ImageId == container.ImageId, ct);
-        var rows = container.ImageId is null ? [] : await db.ImageVulnerabilities.AsNoTracking().Where(v => v.ImageId == container.ImageId).ToListAsync(ct);
-        var ids = rows.Select(r => r.CveId).Distinct().ToList();
-        var infos = await db.CveInfos.AsNoTracking().Where(c => ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct);
+        var vulns = await ContainerVulns.LoadAsync(db, [container], await ContainerUpdateState.LoadAsync(db, [container], ct), DateTime.UtcNow, ct);
         var binaries = set is null ? [] : CveService.BinaryNames(set);
-        var unimportant = await DebianTracker.UnimportantAsync(db, ids, ct);
-        var items = rows
-            .Select(r =>
+        var items = vulns.Of(container)
+            .Select(hit =>
             {
-                var info = infos.GetValueOrDefault(r.CveId);
+                var (r, info) = (hit.Row, hit.Info);
                 var epss = info?.Epss is { } e ? (e, info.EpssPercentile) : cves.EpssOf(r.CveId) is { } x ? ((double)x.Epss, (double?)x.Percentile) : ((double?)null, (double?)null);
                 return new ContainerVulnDto(r.CveId, r.Package, r.InstalledVersion, info?.IsKev == true, info?.KevName, epss.Item1, epss.Item2, Installed(r.Package),
-                    unimportant.Contains((r.Package, r.CveId)));
+                    hit.State == VulnState.NotRelevant, hit.State, hit.Acknowledged);
             })
-            .OrderByDescending(v => v.IsKev).ThenBy(v => v.Unimportant).ThenByDescending(v => v.Epss ?? 0).ThenBy(v => v.Cve)
+            .OrderBy(v => v.Acknowledged).ThenByDescending(v => v.IsKev).ThenBy(v => v.State).ThenByDescending(v => v.Epss ?? 0).ThenBy(v => v.Cve)
             .ToList();
         return Results.Ok(new ContainerVulnListDto(container.Name, container.Image, set?.OsId is null ? null : $"{set.OsId} {set.OsVersion}".Trim(),
             set?.PackageCount ?? 0, set?.ScannedAt, items));

@@ -409,6 +409,87 @@ public sealed class VulnStateTests : IDisposable
         }
     }
 
+    /// <summary>Containers-Reiter, Stacks und die Liste je Container sagen dasselbe wie die Sicherheitsseite, Lücke für Lücke.</summary>
+    [Fact]
+    public async Task ContainerTab_AgreesWithTheSecurityPage()
+    {
+        string[] more = ["CVE-2026-1003", "CVE-2026-1004", "CVE-2026-1005"];
+        Kev(Ssh, Tls, more[0], more[1]);
+        Rated("libfoo", Tls);
+        Rated("libfoo", more[2]);
+        var waiting = Container("web", Ssh);                    // kein neueres Image
+        Image(waiting, Tls, debian: true);                      // Debian: unwichtig
+        Image(waiting, more[0]);                                // akzeptiert, bis es etwas Neues gibt
+        Image(waiting, more[2], debian: true);                  // unwichtig, nicht aktiv ausgenutzt
+        var fixable = Container("proxy", Ssh);
+        Image(fixable, Tls);                                    // gleicher Name, aber nicht von Debian gebaut
+        Image(fixable, Tls, debian: true, package: "libfoo2");  // dieselbe Lücke in einem zweiten Paket zählt einmal
+        Image(fixable, more[0]);
+        Image(fixable, more[1]);                                // dauerhaft akzeptiert
+        NewImage(fixable);
+        Container("old", Tls, debian: true).State = "exited";
+        Accept(more[0], null, untilFix: true);
+        Accept(more[1], _host, untilFix: false);
+        await _db.SaveChangesAsync();
+        foreach (var c in _db.Containers.Local)
+        {
+            _db.ImagePackageSets.Add(new ImagePackageSet { ImageId = c.ImageId!, Packages = "[]", Format = "dpkg", Ecosystem = "Debian:13", PackageCount = 9, ScannedAt = _now });
+        }
+
+        await _db.SaveChangesAsync();
+
+        var tab = (await HostEndpoints.ContainersAsync(_db, _host.Id, default)).ToDictionary(c => c.Name, c => c.Vulns!);
+        Assert.Equal(("ok", 1, 0, 1, 1, 2, 1), Numbers(tab["web"]));
+        Assert.Equal(("ok", 3, 3, 0, 0, 0, 1), Numbers(tab["proxy"]));
+        Assert.Equal(("ok", 0, 0, 0, 1, 1, 0), Numbers(tab["old"]));
+
+        var page = (await List()).SelectMany(v => v.Containers.Select(c => (c.Name, v.Cve, c.State, c.Acknowledged))).Distinct().Order().ToList();
+        var lists = new List<(string, string, VulnState, bool)>();
+        foreach (var name in tab.Keys)
+        {
+            var result = (Microsoft.AspNetCore.Http.HttpResults.Ok<HostEndpoints.ContainerVulnListDto>)await HostEndpoints.ContainerVulnerabilities(_host.Id, name, _db, Service(_ => Json("{}")), default);
+            lists.AddRange(result.Value!.Items.Select(i => (name, i.Cve, i.State, i.Acknowledged)));
+        }
+
+        Assert.Equal(page, lists.Distinct().Order());
+
+        static (string, int, int, int, int, int, int) Numbers(HostEndpoints.ContainerVulnsDto v) => (v.State, v.Count, v.Kev, v.KevNoFix, v.KevNotRelevant, v.NotRelevant, v.Accepted);
+    }
+
+    /// <summary>
+    /// Nach dem Update weiß der Server erst mit dem nächsten Abgleich, wer ein Paket gebaut hat. Bis dahin bleibt es auf Debian bei dessen
+    /// Einstufung, damit weder Nachrichten kommen noch Pläne starten. In Alpine und auf Ubuntu galt sie nie zu Recht.
+    /// </summary>
+    [Fact]
+    public async Task AfterTheUpdate_DebianStaysRated_UntilTheNextScan()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync();
+        var site = new Site { Name = "Site" };
+        (string Name, string Os, string Version)[] hosts = [("debian", "Debian GNU/Linux 13 (trixie)", "13"), ("pve", "Proxmox VE", "8.3.0 (Debian GNU/Linux 12 (bookworm))"), ("ubuntu", "Ubuntu 24.04.1 LTS", "24.04")];
+        db.HostVulnerabilities.AddRange(hosts.Select(h => new HostVulnerability
+        {
+            Host = new ManagedHost { Site = site, Name = h.Name, Hostname = h.Name, CertificateThumbprint = h.Name, OsFamily = OsFamily.Linux, OsName = h.Os, OsVersion = h.Version },
+            CveId = Ssh, Package = "openssh", InstalledVersion = "1", FoundAt = _now,
+        }));
+        foreach (var ecosystem in new[] { "Debian:12", "Alpine:v3.20" })
+        {
+            db.ImagePackageSets.Add(new ImagePackageSet { ImageId = ecosystem, Packages = "[]", Ecosystem = ecosystem });
+            db.ImageVulnerabilities.Add(new ImageVulnerability { ImageId = ecosystem, CveId = Ssh, Package = "openssh", InstalledVersion = "1", FoundAt = _now });
+        }
+
+        await db.SaveChangesAsync();
+        await migrator.MigrateAsync(db.Database.GetMigrations().TakeWhile(m => !m.EndsWith("_FixWatch", StringComparison.Ordinal)).Last());
+        await migrator.MigrateAsync();
+
+        Assert.Equal([("debian", true), ("pve", true), ("ubuntu", false)],
+            (await db.HostVulnerabilities.AsNoTracking().Select(v => new { v.Host!.Name, v.DebianBuild }).ToListAsync()).Select(v => (v.Name, v.DebianBuild)).OrderBy(v => v.Name == "ubuntu").ThenBy(v => v.Name));
+        Assert.Equal(["Debian:12"], await db.ImageVulnerabilities.AsNoTracking().Where(v => v.DebianBuild).Select(v => v.ImageId).ToListAsync());
+    }
+
     [Fact]
     public async Task ExistingChannels_WithKev_GetTheNewEvent()
     {
@@ -491,6 +572,9 @@ public sealed class VulnStateTests : IDisposable
         _db.ImageVulnerabilities.Add(new ImageVulnerability { ImageId = container.ImageId, CveId = cve, Package = "libfoo", InstalledVersion = "1", FoundAt = _now, DebianBuild = debian });
         return container;
     }
+
+    private void Image(ContainerInfo container, string cve, bool debian = false, string package = "libfoo") =>
+        _db.ImageVulnerabilities.Add(new ImageVulnerability { ImageId = container.ImageId!, CveId = cve, Package = package, InstalledVersion = "1", FoundAt = _now, DebianBuild = debian });
 
     private void NewImage(ContainerInfo container) =>
         _db.ImageChecks.Add(new ImageCheck { Reference = container.Reference!, RemoteDigest = "sha256:new", CheckedAt = _now });

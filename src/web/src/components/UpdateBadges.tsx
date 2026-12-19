@@ -17,14 +17,17 @@ function TabBadge({ hostId, tab, color, size, children }: { hostId?: string; tab
     : <Badge color={color} size={size}>{children}</Badge>;
 }
 
-/** Aktiv ausgenutzte Lücke. Rot drängt nur, wogegen es etwas gibt; ohne Fix orange, laut Distribution nicht relevant grau. */
+/**
+ * Aktiv ausgenutzte Lücke. Rot drängt nur, wogegen es etwas gibt; ohne Fix orange, laut Distribution nicht relevant grau.
+ * Ohne count steht keine Zahl dabei (ein Stack, in dessen Containern dieselbe Lücke mehrfach stecken kann).
+ */
 export function KevBadge({ state = "Fixable", count, size = "sm" }: { state?: "Fixable" | "NoFix" | "NotRelevant"; count?: number; size?: Size }) {
   const { t } = useTranslation();
   return state === "Fixable"
     ? <Tooltip label={t("security.kevHint")}><Badge size={size} color="red" variant="filled">KEV</Badge></Tooltip>
     : (
       <Tooltip label={t(`updateState.kevHint.${state}`)} multiline w={300}>
-        <Badge size={size} color={state === "NoFix" ? "orange" : "gray"}>{t(`updateState.kev.${state}`, { count: count ?? 1 })}</Badge>
+        <Badge size={size} color={state === "NoFix" ? "orange" : "gray"}>{count === undefined ? t(`updateState.kevPlain.${state}`) : t(`updateState.kev.${state}`, { count })}</Badge>
       </Tooltip>
     );
 }

@@ -197,7 +197,7 @@ public static class ReactivePlans
                 var package = PatchRules.KbOf(update.Name) ?? update.SourcePackage ?? update.Name;
                 foreach (var cve in CveMapping.Split(update.Cves))
                 {
-                    result.AddRange(cves.Matching(host.Id, cve, update.SourcePackage)
+                    result.AddRange(cves.Matching(host.Id, cve, cves.IsUnimportant(update.SourcePackage, cve))
                         .Select(m => new Match(host.Id, m.Kind, $"{m.Kind}|{cve}", $"{cve} ({m.Label}) in {package}")));
                 }
             }
@@ -274,7 +274,7 @@ public static class ReactivePlans
 
                 foreach (var v in vulnerabilities[container.ImageId ?? ""])
                 {
-                    result.AddRange(cves.Matching(hostId, v.CveId, v.Package)
+                    result.AddRange(cves.Matching(hostId, v.CveId, cves.IsRated(v))
                         .Select(m => For(m.Kind, $"{v.CveId}|", L.T($"{v.CveId} ({m.Label}) in {v.Package}, Image {container.Image}", $"{v.CveId} ({m.Label}) in {v.Package}, image {container.Image}"))));
                 }
 
@@ -323,7 +323,7 @@ public static class ReactivePlans
             .ToDictionary(j => j.HostId, j => j.Id);
     }
 
-    /// <summary>CVEs, auf die einer der Auslöser passt, ohne hingenommene und solche, die Debian als unwichtig führt.</summary>
+    /// <summary>CVEs, auf die einer der Auslöser passt, ohne hingenommene und solche, die Debian als unwichtig führt (außer, sie werden aktiv ausgenutzt).</summary>
     private sealed class CveFilter(List<PlanTrigger> triggers, Dictionary<string, CveInfo> infos, List<VulnerabilityAck> acks, HashSet<(string Source, string Cve)> unimportant, DateTime now)
     {
         public bool Empty => infos.Count == 0;
@@ -347,12 +347,18 @@ public static class ReactivePlans
                 await DebianTracker.UnimportantAsync(db, infos.Where(c => !c.IsKev).Select(c => c.Id).ToList(), ct), now);
         }
 
+        public bool IsUnimportant(string? source, string cve) => source is not null && unimportant.Contains((source, cve));
+
+        /// <summary>Paket im Image eines Containers: Debians Urteil gilt nur, wenn Debian es gebaut hat, nicht für das gleichnamige aus Alpine.</summary>
+        public bool IsRated(ImageVulnerability v) => VulnStates.IsRated(v, unimportant);
+
         /// <summary>Passende Auslöser; alle tragen denselben Text, damit eine Lücke mit zwei Gründen einmal erwähnt wird.</summary>
-        public IEnumerable<(PlanTriggerKind Kind, string Label)> Matching(Guid hostId, string cve, string? source)
+        /// <param name="rated">Debian hält die Lücke bei diesem Paket für unwichtig.</param>
+        public IEnumerable<(PlanTriggerKind Kind, string Label)> Matching(Guid hostId, string cve, bool rated)
         {
             if (!infos.TryGetValue(cve, out var info)
                 || acks.Any(a => a.CveId.Equals(cve, StringComparison.OrdinalIgnoreCase) && a.Covers(hostId, now, fixAvailable: true)) // hier geht es nur um vorhandene Updates
-                || (!info.IsKev && source is not null && unimportant.Contains((source, info.Id))))
+                || (!info.IsKev && rated))
             {
                 return [];
             }

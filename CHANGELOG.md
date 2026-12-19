@@ -34,6 +34,8 @@ Written for users, not as a list of commits.
 - **Actively exploited (KEV) is only red where there is a fix.** Overview, hosts, security page, reports, CSV and shared sites show
   the same three numbers: with a fix (red), without one yet (orange), and not relevant according to Debian (gray, does not count).
   None of them disappears: the other two are always listed next to the red number.
+- **Containers tab and Inventory → Stacks use the same three levels:** a container is only red where a newer image is available.
+  Accepted vulnerabilities no longer count there either; the tooltip and the list of vulnerabilities still show them.
 - **New actively exploited vulnerabilities without a fix are reported once,** as a warning instead of an alarm. Before, hosts sent
   nothing at all and containers an alarm although there was nothing to install.
 - **Check if fixable** sums up the result: hosts with the same package and the same answer are one entry instead of the same
@@ -44,7 +46,7 @@ Written for users, not as a list of commits.
 - **"Update failed" goes away** once the stack is up to date again, for example after you updated it by hand.
 - **Accepting a vulnerability that is only in containers** now works; before, it was confirmed but nothing was saved.
 - **"Unimportant" according to Debian** now only applies to packages Debian built itself. Before, the same package in an Alpine image,
-  from NodeSource or on Ubuntu was hidden as well, although it can really be affected.
+  from NodeSource or on Ubuntu was hidden as well, although it can really be affected. Patch plans for containers follow the same rule.
 
 ### Upgrade notes
 
@@ -55,6 +57,8 @@ Written for users, not as a list of commits.
   **KEV without fix** and **KEV not relevant**.
 - After the update you get one message per site listing the actively exploited vulnerabilities that have no fix yet. Some
   vulnerabilities that were hidden as "unimportant" so far can show up again.
+- A patch plan for containers that starts on a CVSS or EPSS score can therefore start once after the update, for images that are not
+  built by Debian, such as Alpine.
 - Notification channels that report actively exploited vulnerabilities also get the new event for updates that close a vulnerability
   without a fix so far. You can turn it off under **Settings → Notifications**.
 - When you open a CVE, the server now also asks security-tracker.debian.org and ubuntu.com, with the CVE number only. If your

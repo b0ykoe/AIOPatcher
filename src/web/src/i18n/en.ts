@@ -167,6 +167,9 @@ const en: Translation = {
     cvesNone: "none",
     cvesNoneHint: "No relevant vulnerabilities in {{count}} packages ({{os}}), matched {{when}}.",
     cvesIdleHint: "The container is not running: the vulnerabilities are in its image but cannot be attacked right now.",
+    cvesAccepted: "{{count}} accepted",
+    cvesNotRelevant: "{{count}} not relevant according to Debian",
+    cvesAside: "Does not count: {{list}}.",
     cvesPending: "The image's package list is being read and matched with OSV; this takes up to 15 minutes.",
     cvesUnsupported: "cannot check",
     cvesAgent: "agent too old",
@@ -177,6 +180,7 @@ const en: Translation = {
     vulnOnlyUnimportant: "Nothing Debian considers relevant.",
     showUnimportant: "Show {{count}} that Debian rates unimportant",
     unimportantHint: "The Debian security team rates this vulnerability 'unimportant' for the package: it does not affect the distribution (for instance because Debian builds the affected part differently), so no update will ever come for it. Anything in the KEV catalog is always shown regardless.",
+    vulnNoFix: "No newer image is known yet. The page of the vulnerability shows what helps until then. As soon as there is one for an actively exploited vulnerability, you get a message.",
     vulnFix: "Fix: pull a newer image (Update) or rebuild. If the vulnerability stays, the image vendor has not shipped the fix yet.",
     colCve: "CVE",
     colPackage: "Package",
@@ -1130,6 +1134,10 @@ const en: Translation = {
     kev: {
       NoFix: "KEV: {{count}} no fix",
       NotRelevant: "KEV: {{count}} not relevant",
+    },
+    kevPlain: {
+      NoFix: "KEV no fix",
+      NotRelevant: "KEV not relevant",
     },
     kevHint: {
       NoFix: "Actively exploited according to CISA (KEV), but there is no fix yet. The page of the vulnerability shows what helps until then. As soon as an update appears, you get a message.",

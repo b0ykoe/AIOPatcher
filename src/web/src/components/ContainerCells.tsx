@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Alert, Anchor, Badge, Group, Loader, Modal, Stack, Switch, Table, Text, Tooltip, UnstyledButton } from "@mantine/core";
-import { IconAlertTriangle } from "@tabler/icons-react";
+import { IconAlertTriangle, IconEyeOff } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, formatDateTime, formatRelative, type ContainerItem, type ContainerVulnList } from "../api";
+import { api, formatDateTime, formatRelative, type ContainerItem, type ContainerVulnList, type ContainerVulns } from "../api";
 import { blockerOf, crashed, isRunning, isUpdate, lastRan } from "../containers";
+import { t as tGlobal } from "../i18n";
 import { errorText } from "./ui";
+import { KevBadge } from "./UpdateBadges";
+import { StateBadge, urgencyColor } from "./VulnActions";
 
 // Zellen der Container-Listen (Containers-Reiter und Inventar → Stacks): Status, Registry und Lücken eines Containers.
 
@@ -23,8 +26,31 @@ export const stateRank = (c: ContainerItem) => {
   return 5;
 };
 
-/** CVEs: aktiv ausgenutzte zuerst, dann nach Anzahl; was nicht läuft, ist nicht angreifbar und kommt danach. */
-export const cveRank = (c: ContainerItem) => (c.vulns?.state !== "ok" ? 1 : -(c.vulns.kev * 1000 + c.vulns.count) * (isRunning(c) ? 1000 : 1));
+/** CVEs: aktiv ausgenutzte zuerst (mit Fix vor ohne), dann nach Anzahl; was nicht läuft, ist nicht angreifbar und kommt danach. */
+export const cveRank = (c: ContainerItem) => (c.vulns?.state !== "ok" ? 1 : -(c.vulns.kev * 1e6 + (c.vulns.kevNoFix ?? 0) * 1e3 + c.vulns.count) * (isRunning(c) ? 1e9 : 1));
+
+/**
+ * Farbe und KEV-Zusatz zur Anzahl der Lücken, für einen Container oder einen ganzen Stack: rot nur, wo ein neueres Image bereitliegt, sonst
+ * orange. Läuft keiner, ist gerade nichts angreifbar: grau. Laufen einige, zählen nur sie.
+ */
+export function vulnTone(items: ContainerItem[]): { color: string; kev: string } {
+  const running = items.filter(isRunning);
+  const counted = running.length > 0 ? running : items;
+  const [fixable, noFix] = [counted.some((c) => (c.vulns?.kev ?? 0) > 0), counted.some((c) => (c.vulns?.kevNoFix ?? 0) > 0)];
+  return {
+    color: running.length === 0 ? "gray" : fixable ? "red" : "orange",
+    kev: fixable ? " · KEV" : noFix ? ` · ${tGlobal("updateState.kevPlain.NoFix")}` : "",
+  };
+}
+
+/** Was im Image steckt, aber nicht zählt, mit Grund; "" = nichts. */
+const vulnAside = (v: ContainerVulns) => {
+  const parts = [
+    v.accepted ? tGlobal("containers.cvesAccepted", { count: v.accepted }) : null,
+    v.notRelevant ? tGlobal("containers.cvesNotRelevant", { count: v.notRelevant }) : null,
+  ].filter((x) => x !== null);
+  return parts.length > 0 ? tGlobal("containers.cvesAside", { list: parts.join(", ") }) : "";
+};
 
 const stateLabel = {
   running: "containers.state_running",
@@ -110,26 +136,31 @@ export function RegistryCell({ c }: { c: ContainerItem }) {
 }
 
 /**
- * CVE-Spalte: Anzahl relevanter Lücken im Image (KEV rot), sonst warum es (noch) keine Angabe gibt. Läuft der Container nicht,
- * ist die Lücke gerade nicht angreifbar: gleiche Angabe, aber grau.
+ * CVE-Spalte: Anzahl offener Lücken im Image, sonst warum es (noch) keine Angabe gibt. Läuft der Container nicht, ist die Lücke gerade
+ * nicht angreifbar: gleiche Angabe, aber grau. Was nicht zählt, steht im Tooltip, aktiv ausgenutztes immer sichtbar daneben.
  */
 export function VulnCell({ c, onOpen }: { c: ContainerItem; onOpen: () => void }) {
   const { t } = useTranslation();
   const v = c.vulns;
   if (!v || v.state === "off") return null;
   if (v.state === "ok") {
-    return v.count === 0 ? (
-      <Tooltip label={t("containers.cvesNoneHint", { count: v.packages, os: v.os ?? "", when: formatRelative(v.scannedAt) })} multiline w={300}>
-        <Badge size="sm" variant="light" color="teal">{t("containers.cvesNone")}</Badge>
+    const [tone, aside] = [vulnTone([c]), vulnAside(v)];
+    const hint = [
+      v.count === 0 ? t("containers.cvesNoneHint", { count: v.packages, os: v.os ?? "", when: formatRelative(v.scannedAt) }) : isRunning(c) ? "" : t("containers.cvesIdleHint"),
+      aside,
+    ].filter(Boolean).join(" ");
+    const badge = (
+      <Tooltip label={hint} disabled={!hint} multiline w={300}>
+        {v.count === 0
+          ? <Badge size="sm" variant="light" color="teal" style={aside ? { cursor: "pointer" } : undefined}>{t("containers.cvesNone")}</Badge>
+          : <Badge size="sm" color={tone.color} style={{ cursor: "pointer" }}>{t("security.cveCount", { count: v.count })}{tone.kev}</Badge>}
       </Tooltip>
-    ) : (
-      <UnstyledButton onClick={onOpen} aria-label={t("containers.vulnTitle", { name: c.name })}>
-        <Tooltip label={t("containers.cvesIdleHint")} disabled={isRunning(c)} multiline w={300}>
-          <Badge size="sm" color={!isRunning(c) ? "gray" : v.kev > 0 ? "red" : "orange"} style={{ cursor: "pointer" }}>
-            {t("security.cveCount", { count: v.count })}{v.kev > 0 ? " · KEV" : ""}
-          </Badge>
-        </Tooltip>
-      </UnstyledButton>
+    );
+    return (
+      <Group gap={4} wrap="wrap">
+        {v.count === 0 && !aside ? badge : <UnstyledButton display="flex" onClick={onOpen} aria-label={t("containers.vulnTitle", { name: c.name })}>{badge}</UnstyledButton>}
+        {!!v.kevNotRelevant && <KevBadge state="NotRelevant" count={v.kevNotRelevant} />}
+      </Group>
     );
   }
   const [label, hint] = v.state === "pending" ? ["…", t("containers.cvesPending")]
@@ -142,8 +173,8 @@ export function VulnCell({ c, onOpen }: { c: ContainerItem; onOpen: () => void }
   );
 }
 
-/** Relevante Lücken im Image eines Containers. */
-export function ContainerVulnModal({ hostId, name, onClose }: { hostId: string; name: string | null; onClose: () => void }) {
+/** Lücken im Image eines Containers: offene zuerst, akzeptierte am Ende. idle = er läuft nicht, dann drängt nichts rot. */
+export function ContainerVulnModal({ hostId, name, idle, onClose }: { hostId: string; name: string | null; idle: boolean; onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const [data, setData] = useState<ContainerVulnList | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -161,6 +192,8 @@ export function ContainerVulnModal({ hostId, name, onClose }: { hostId: string; 
   const boring = (v: { unimportant: boolean; isKev: boolean }) => v.unimportant && !v.isKev;
   const hidden = (data?.items ?? []).filter(boring).length;
   const shown = (data?.items ?? []).filter((v) => showUnimportant || !boring(v));
+  const open = (data?.items ?? []).filter((v) => !v.acknowledged && !v.unimportant);
+  const kevColor = (v: ContainerVulnList["items"][number]) => (idle ? "gray" : urgencyColor([v]));
 
   return (
     <Modal opened={name !== null} onClose={onClose} size="xl" title={<Text fw={700}>{t("containers.vulnTitle", { name: name ?? "" })}</Text>}>
@@ -187,20 +220,17 @@ export function ContainerVulnModal({ hostId, name, onClose }: { hostId: string; 
                 </Table.Thead>
                 <Table.Tbody>
                   {shown.map((v) => (
-                    <Table.Tr key={`${v.cve}-${v.package}`}>
+                    <Table.Tr key={`${v.cve}-${v.package}`} style={v.acknowledged ? { opacity: 0.55 } : undefined}>
                       <Table.Td>
-                        <Group gap={6} wrap="nowrap">
+                        <Group gap={6} wrap="wrap">
                           <Anchor component={Link} to={`/cves/${v.cve}`} size="sm" ff="monospace">{v.cve}</Anchor>
                           {v.isKev && (
                             <Tooltip label={v.kevName ?? "KEV"} disabled={!v.kevName}>
-                              <Badge size="xs" color="red">KEV</Badge>
+                              <Badge size="sm" color={kevColor(v)} variant={kevColor(v) === "red" ? "filled" : undefined}>KEV</Badge>
                             </Tooltip>
                           )}
-                          {v.unimportant && (
-                            <Tooltip label={t("containers.unimportantHint")} multiline w={320}>
-                              <Badge size="xs" color="gray" variant="outline">{t("security.unimportant")}</Badge>
-                            </Tooltip>
-                          )}
+                          {v.unimportant && <StateBadge state="NotRelevant" hint={t("containers.unimportantHint")} />}
+                          {v.acknowledged && <Badge size="sm" color="gray" variant="outline" leftSection={<IconEyeOff size={10} />}>{t("vulns.acknowledged")}</Badge>}
                         </Group>
                       </Table.Td>
                       <Table.Td>
@@ -216,7 +246,7 @@ export function ContainerVulnModal({ hostId, name, onClose }: { hostId: string; 
               </Table>
             </Table.ScrollContainer>
           )}
-          <Text size="xs" c="dimmed">{t("containers.vulnFix")}</Text>
+          {open.length > 0 && <Text size="xs" c="dimmed">{t(open.every((v) => v.state === "NoFix") ? "containers.vulnNoFix" : "containers.vulnFix")}</Text>}
           {data.scannedAt && <Text size="xs" c="dimmed">{t("containers.scanned", { when: formatRelative(data.scannedAt) })}</Text>}
         </Stack>
       )}

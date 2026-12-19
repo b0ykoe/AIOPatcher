@@ -166,6 +166,9 @@ const de = {
     cvesNone: "keine",
     cvesNoneHint: "Keine relevanten Lücken in {{count}} Paketen ({{os}}), abgeglichen {{when}}.",
     cvesIdleHint: "Der Container läuft nicht: Die Lücken stecken im Image, sind gerade aber nicht angreifbar.",
+    cvesAccepted: "{{count}} akzeptiert",
+    cvesNotRelevant: "{{count}} laut Debian nicht relevant",
+    cvesAside: "Zählt nicht mit: {{list}}.",
     cvesPending: "Die Paketliste des Images wird gelesen und mit OSV abgeglichen; das dauert bis zu 15 Minuten.",
     cvesUnsupported: "nicht prüfbar",
     cvesAgent: "Agent zu alt",
@@ -176,6 +179,7 @@ const de = {
     vulnOnlyUnimportant: "Keine Lücke, die Debian für relevant hält.",
     showUnimportant: "{{count}} von Debian als unwichtig eingestuft anzeigen",
     unimportantHint: "Das Debian-Sicherheitsteam führt diese Lücke für das Paket als „unimportant“: Sie trifft die Distribution nicht (etwa weil Debian das betroffene Stück anders baut), ein Update dafür kommt nie. Was im KEV-Katalog steht, wird trotzdem immer gezeigt.",
+    vulnNoFix: "Bisher ist kein neueres Image bekannt. Was bis dahin hilft, steht auf der Seite der Lücke. Sobald es für eine aktiv ausgenutzte eins gibt, kommt eine Nachricht.",
     vulnFix: "Behebung: neueres Image ziehen (Aktualisieren) bzw. neu bauen. Bleibt die Lücke, hat der Hersteller des Images den Fix noch nicht übernommen.",
     colCve: "CVE",
     colPackage: "Paket",
@@ -1129,6 +1133,10 @@ const de = {
     kev: {
       NoFix: "KEV: {{count}} ohne Fix",
       NotRelevant: "KEV: {{count}} nicht relevant",
+    },
+    kevPlain: {
+      NoFix: "KEV ohne Fix",
+      NotRelevant: "KEV nicht relevant",
     },
     kevHint: {
       NoFix: "Wird laut CISA aktiv ausgenutzt (KEV), aber noch gibt es keinen Fix. Die Seite der Lücke zeigt, was bis dahin hilft. Sobald ein Update erscheint, kommt eine Nachricht.",

@@ -17,10 +17,11 @@ import {
 } from "../containers";
 import { FeatureOffHint, useFeatures } from "../features";
 import { confirmAction, notifyError, notifySuccess } from "./ui";
-import { ContainerVulnModal, cveRank, RegistryCell, registryRank, StateCell, stateRank, VulnCell } from "./ContainerCells";
+import { ContainerVulnModal, cveRank, RegistryCell, registryRank, StateCell, stateRank, VulnCell, vulnTone } from "./ContainerCells";
 import { protectTarget, useContainerManager } from "./ContainerManager";
 import { RecipeState } from "./RecipeState";
 import { confirmStackUpdate } from "./stackUpdate";
+import { KevBadge } from "./UpdateBadges";
 
 type SortKey = "name" | "state" | "registry" | "cves";
 
@@ -43,6 +44,10 @@ const NOTHING: ReadonlySet<string> = new Set();
 const DAY = 86_400_000;
 
 const affectedBy = (c: ContainerItem) => c.vulns?.state === "ok" && c.vulns.count > 0;
+/** Aktiv ausgenutzt, laut Debian aber nicht relevant: zählt nicht, wird trotzdem immer genannt. */
+const quietKev = (c: ContainerItem) => (c.vulns?.kevNotRelevant ?? 0) > 0;
+/** Auf dem Handy steht "keine" nur, wo dahinter doch etwas liegt (akzeptiert, nicht relevant): Ein Tipp öffnet die Liste. */
+const hasVulnInfo = (c: ContainerItem) => affectedBy(c) || (c.vulns?.state === "ok" && (c.vulns.accepted ?? 0) + (c.vulns.notRelevant ?? 0) > 0);
 const serviceOf = (c: ContainerItem) => c.compose?.split("/").slice(1).join("/") || null;
 const subtle = "1px solid var(--mantine-color-default-border)";
 
@@ -428,19 +433,19 @@ export function ContainerTable({ containers, hostId, onRechecked, host, manageme
     if (row.items.length === 0) return null;
     const affected = row.items.filter(affectedBy);
     if (row.items.length === 1 || affected.length === 0) {
-      const c = row.items.find((x) => x.vulns?.state !== "ok") ?? row.items[0];
+      const c = row.items.find(quietKev) ?? row.items.find((x) => x.vulns?.state !== "ok") ?? row.items[0];
       return <VulnCell c={c} onOpen={() => setVulnsOf(c.name)} />;
     }
-    const open = affected.filter(isRunning);
-    const kev = (open.length > 0 ? open : affected).some((c) => c.vulns!.kev > 0);
+    const tone = vulnTone(affected);
     return (
-      <UnstyledButton display="flex" onClick={() => setToggled(flip(toggled, [row.key], !!host))}>
-        <Tooltip label={affected.map((c) => `${c.name}: ${t("security.cveCount", { count: c.vulns!.count })}${c.vulns!.kev > 0 ? " · KEV" : ""}`).join("\n")} style={{ whiteSpace: "pre" }}>
-          <Badge size="sm" color={open.length === 0 ? "gray" : kev ? "red" : "orange"} style={{ cursor: "pointer" }}>
-            {t("containers.cvesIn", { count: affected.length })}{kev ? " · KEV" : ""}
-          </Badge>
-        </Tooltip>
-      </UnstyledButton>
+      <Group gap={4} wrap="wrap">
+        <UnstyledButton display="flex" onClick={() => setToggled(flip(toggled, [row.key], !!host))}>
+          <Tooltip label={affected.map((c) => `${c.name}: ${t("security.cveCount", { count: c.vulns!.count })}${vulnTone([c]).kev}`).join("\n")} style={{ whiteSpace: "pre" }}>
+            <Badge size="sm" color={tone.color} style={{ cursor: "pointer" }}>{t("containers.cvesIn", { count: affected.length })}{tone.kev}</Badge>
+          </Tooltip>
+        </UnstyledButton>
+        {row.items.some(quietKev) && <KevBadge state="NotRelevant" />}
+      </Group>
     );
   };
   /** Name eines Containers im aufgeklappten Stack. */
@@ -576,15 +581,15 @@ export function ContainerTable({ containers, hostId, onRechecked, host, manageme
         ) : (
           <Box style={{ borderTop: subtle }}>
             {/* Feste Spaltenbreiten: Die Listen aller Server fluchten */}
-            <Table.ScrollContainer minWidth={wide ? 960 : 900} visibleFrom="sm">
+            <Table.ScrollContainer minWidth={wide ? 1020 : 940} visibleFrom="sm">
               <Table layout="fixed">
                 <colgroup>
                   {selectable && <col style={{ width: 44 }} />}
                   <col />
                   {wide && <col />}
-                  <col style={{ width: wide ? 210 : 165 }} />
-                  <col style={{ width: 180 }} />
-                  {showCves && <col style={{ width: 140 }} />}
+                  <col style={{ width: wide ? 210 : 150 }} />
+                  <col style={{ width: wide ? 180 : 155 }} />
+                  {showCves && <col style={{ width: wide ? 215 : 190 }} />}
                   {actionColumn && <col style={{ width: wide ? 216 : 200 }} />}
                 </colgroup>
                 <Table.Thead>
@@ -658,7 +663,7 @@ export function ContainerTable({ containers, hostId, onRechecked, host, manageme
                           {stateBlock(row)}
                           <Group gap="xs" align="flex-start" wrap="wrap">
                             {registryBlock(row)}
-                            {showCves && row.items.some(affectedBy) && vulnBlock(row)}
+                            {showCves && row.items.some(hasVulnInfo) && vulnBlock(row)}
                           </Group>
                           {rowAction(row) && <Box>{rowAction(row)}</Box>}
                         </Stack>
@@ -674,7 +679,7 @@ export function ContainerTable({ containers, hostId, onRechecked, host, manageme
                                 <StateCell c={c} />
                                 <Group gap="xs" align="flex-start" wrap="wrap">
                                   {row.group !== "cleanup" && <RegistryCell c={c} />}
-                                  {showCves && affectedBy(c) && <VulnCell c={c} onOpen={() => setVulnsOf(c.name)} />}
+                                  {showCves && hasVulnInfo(c) && <VulnCell c={c} onOpen={() => setVulnsOf(c.name)} />}
                                 </Group>
                                 {canUpdate && row.group !== "cleanup" && action(c)}
                               </Stack>
@@ -731,7 +736,7 @@ export function ContainerTable({ containers, hostId, onRechecked, host, manageme
         </Transition>
       </Affix>
 
-      {hostId && <ContainerVulnModal hostId={hostId} name={vulnsOf} onClose={() => setVulnsOf(null)} />}
+      {hostId && <ContainerVulnModal hostId={hostId} name={vulnsOf} idle={!containers.some((c) => c.name === vulnsOf && isRunning(c))} onClose={() => setVulnsOf(null)} />}
       {manager.dialogs}
     </>
   );

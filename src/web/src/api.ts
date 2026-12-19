@@ -420,11 +420,19 @@ export interface CachedCompose {
   reportedAt: string;
 }
 
-/** Relevante Lücken im Image eines Containers (KEV oder EPSS ab 5 %). */
+/** Lücken im Image eines Containers (KEV oder EPSS ab 5 %), eingeteilt wie auf der Sicherheitsseite. Ältere geteilte Instanzen schicken die optionalen Felder nicht mit. */
 export interface ContainerVulns {
   state: "ok" | "pending" | "unsupported" | "agent" | "off";
+  /** offene, ohne akzeptierte und nicht relevante */
   count: number;
+  /** davon aktiv ausgenutzt, mit neuerem Image */
   kev: number;
+  /** davon aktiv ausgenutzt, noch ohne neueres Image */
+  kevNoFix?: number;
+  /** laut Debian nicht relevant, und wie viele davon aktiv ausgenutzt sind: zählen nicht, werden aber genannt */
+  notRelevant?: number;
+  kevNotRelevant?: number;
+  accepted?: number;
   maxEpss: number | null;
   os: string | null;
   packages: number;
@@ -451,6 +459,8 @@ export interface ContainerVulnList {
     epssPercentile: number | null;
     /** Debian stuft die Luecke fuer dieses Paket als unwichtig ein */
     unimportant: boolean;
+    state?: "Fixable" | "NoFix" | "NotRelevant";
+    acknowledged?: boolean;
   }[];
 }
 
