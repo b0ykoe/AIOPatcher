@@ -5,6 +5,8 @@ using AIOPatcher.Server.Services;
 using AIOPatcher.Server.Services.Notifications;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace AIOPatcher.Tests;
 
@@ -113,16 +115,19 @@ public sealed class NotificationDigestTests : IDisposable
 
     private Task<int> NotifierFlush(DateTime now) => NotificationDispatcher.FlushDigestsAsync(_db, null, TimeZoneInfo.Utc, now, null, CancellationToken.None);
 
+    /// <summary>Ein Kanal von vor dem Sammeln: sendet weiter sofort, und alle wichtigen Ereignisse sind vorausgewählt, auch später dazugekommene.</summary>
     [Fact]
-    public void ExistingChannels_SendInstantly_WithTheImportantEventsPreselected()
+    public async Task ExistingChannels_SendInstantly_WithTheImportantEventsPreselected()
     {
-        using var command = _connection.CreateCommand();
-        command.CommandText = "SELECT name, dflt_value FROM pragma_table_info('NotificationChannels') WHERE name IN ('DigestMinutes', 'InstantEvents') ORDER BY name";
-        using var reader = command.ExecuteReader();
-        Assert.True(reader.Read());
-        Assert.Equal("0", reader.GetString(1));
-        Assert.True(reader.Read());
-        Assert.Equal(((int)NotificationChannel.ImportantEvents).ToString(), reader.GetString(1));
+        var migrator = _db.GetService<IMigrator>();
+        // Anlegen, solange die Datenbank zum Modell passt, dann auf den Stand davor zurück: Die Spalten entstehen mit ihren Vorgaben neu
+        _db.NotificationChannels.Add(new NotificationChannel { Name = "old", ProtectedConfig = "x", DigestMinutes = 30, InstantEvents = NotificationEvents.JobSucceeded });
+        await _db.SaveChangesAsync();
+        await migrator.MigrateAsync(_db.Database.GetMigrations().TakeWhile(m => !m.EndsWith("_NotificationDigest", StringComparison.Ordinal)).Last());
+        await migrator.MigrateAsync();
+
+        var channel = await _db.NotificationChannels.AsNoTracking().SingleAsync(c => c.Name == "old");
+        Assert.Equal((0, NotificationChannel.ImportantEvents), (channel.DigestMinutes, channel.InstantEvents));
     }
 
     [Theory]

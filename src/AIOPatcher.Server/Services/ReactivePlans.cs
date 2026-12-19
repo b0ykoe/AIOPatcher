@@ -351,7 +351,7 @@ public static class ReactivePlans
         public IEnumerable<(PlanTriggerKind Kind, string Label)> Matching(Guid hostId, string cve, string? source)
         {
             if (!infos.TryGetValue(cve, out var info)
-                || acks.Any(a => a.CveId.Equals(cve, StringComparison.OrdinalIgnoreCase) && a.Covers(hostId, now))
+                || acks.Any(a => a.CveId.Equals(cve, StringComparison.OrdinalIgnoreCase) && a.Covers(hostId, now, fixAvailable: true)) // hier geht es nur um vorhandene Updates
                 || (!info.IsKev && source is not null && unimportant.Contains((source, info.Id))))
             {
                 return [];

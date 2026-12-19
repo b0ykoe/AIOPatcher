@@ -42,6 +42,7 @@ public static class NotificationFormat
         NotificationEvents.RunNeedsAttention => L.T("Patch-Plan braucht dich", "Patch plan needs you"),
         NotificationEvents.RunFinished => L.T("Patch-Plan beendet", "Patch plan finished"),
         NotificationEvents.KevDetected => L.T("Aktiv ausgenutzte Lücke (KEV)", "Actively exploited vulnerability (KEV)"),
+        NotificationEvents.FixAvailable => L.T("Update für eine Lücke ohne Fix", "Update for a vulnerability without a fix"),
         NotificationEvents.ContainerUpdates => L.T("Container-Updates", "Container updates"),
         NotificationEvents.CertificateExpiring => L.T("Zertifikat läuft ab", "Certificate expiring"),
         NotificationEvents.AgentUpdateFailed => L.T("Agent-Update fehlgeschlagen", "Agent update failed"),

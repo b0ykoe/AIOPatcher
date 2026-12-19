@@ -29,7 +29,11 @@ public sealed partial class CveLookupService(
     /// <summary>Fix je System: Debian/Ubuntu (Paket, behoben in Version; null = noch offen) bzw. Windows (KB, Build).</summary>
     public sealed record SystemFix(string System, string Package, string? FixedIn, string Source);
 
-    public sealed record AffectedHost(Guid HostId, string HostName, string? Fix, string? Package, bool Acknowledged = false);
+    /// <param name="FixedIn">Veröffentlichte Version mit Fix, die der Host noch nicht als Update meldet.</param>
+    /// <param name="State">Was sich hier tun lässt; eingeteilt in <see cref="VulnStates"/>.</param>
+    /// <param name="Distribution">OSV-Ökosystem des Hosts, z. B. "Debian:13"; null = unbekannt oder Windows.</param>
+    public sealed record AffectedHost(Guid HostId, string HostName, string? Fix, string? Package, bool Acknowledged = false, string? FixedIn = null,
+        VulnState State = VulnState.Fixable, string? Distribution = null);
 
     /// <summary>Ein Container, dessen Image diese Luecke hat (der Host selbst kann sauber sein).</summary>
     /// <param name="Package">Betroffenes Paket im Image, mit Version.</param>
@@ -39,14 +43,24 @@ public sealed partial class CveLookupService(
     /// <param name="Blocker">Es gibt ein neues Image, es lässt sich aber nicht von hier einspielen (z. B. "portainer", "recipe"); sonst null.</param>
     /// <param name="StoppedAt">Seit wann er steht; null, wenn er läuft oder nie gelaufen ist.</param>
     /// <param name="Stack">Das Update kommt über Portainer: Dieser Stack wird dafür als Ganzes neu ausgerollt.</param>
+    /// <param name="State">Was sich hier tun lässt; eingeteilt in <see cref="VulnStates"/>.</param>
+    /// <param name="Distribution">OSV-Ökosystem des Images, z. B. "Alpine:v3.20".</param>
     public sealed record AffectedContainer(Guid HostId, string HostName, string Name, string Image, string? Package, bool Update, bool Acknowledged = false,
-        bool Running = true, string? Cleanup = null, string? Blocker = null, DateTime? StoppedAt = null, string? Stack = null)
+        bool Running = true, string? Cleanup = null, string? Blocker = null, DateTime? StoppedAt = null, string? Stack = null,
+        VulnState State = VulnState.NoFix, string? Distribution = null)
     {
-        public static AffectedContainer Of(ContainerInfo c, string hostName, string? package, ContainerUpdateState state)
+        /// <summary>Für das Image gibt es etwas Neueres, ob es sich nun von hier einspielen lässt oder nicht.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool HasNewImage => Update || Blocker is not null;
+
+        /// <param name="rated">Die Distribution hält die Lücke bei diesem Paket für unwichtig (<see cref="VulnStates.IsRated(ImageVulnerability, HashSet{ValueTuple{string, string}})"/>).</param>
+        public static AffectedContainer Of(ContainerInfo c, string hostName, string? package, ContainerUpdateState state, bool rated = false, string? distribution = null)
         {
             var (running, cleanup) = (ContainerRules.IsRunning(c), state.Cleanup(c));
-            return new AffectedContainer(c.HostId, hostName, c.Name, c.Image, package, state.IsUpdate(c), false, running, cleanup,
-                cleanup is null && state.HasNewImage(c) ? state.Blocker(c) : null, running ? null : c.FinishedAt, state.IsStackUpdate(c) ? state.Stack(c)!.Name : null);
+            var result = new AffectedContainer(c.HostId, hostName, c.Name, c.Image, package, state.IsUpdate(c), false, running, cleanup,
+                cleanup is null && state.HasNewImage(c) ? state.Blocker(c) : null, running ? null : c.FinishedAt, state.IsStackUpdate(c) ? state.Stack(c)!.Name : null,
+                Distribution: distribution);
+            return result with { State = VulnStates.Of(result.HasNewImage || cleanup is not null, rated) }; // Überbleibsel: entfernen hilft
         }
     }
 
@@ -72,7 +86,11 @@ public sealed partial class CveLookupService(
         IReadOnlyList<AffectedContainer> Containers,
         bool ExternalDisabled,
         IReadOnlyList<string> Unavailable,
-        DateTime? MirrorSyncedAt);
+        DateTime? MirrorSyncedAt,
+        string? KevAction = null,
+        DateTime? KevDueDate = null,
+        IReadOnlyList<string>? KevLinks = null,
+        IReadOnlyList<DistroNote>? DistroNotes = null);
 
     public sealed record SearchHit(string Id, string? Description, DateTime? Published, double? Score, string? Severity, bool IsKev, double? Epss, int Hosts);
 
@@ -121,6 +139,7 @@ public sealed partial class CveLookupService(
         var nvd = mirrorReady ? mirror!.Get(id) : null;
         var fromMirror = nvd is not null;
         var fixes = new List<SystemFix>();
+        var notes = new List<DistroNote>();
         var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? osvSummary = null;
 
@@ -140,6 +159,7 @@ public sealed partial class CveLookupService(
 
             nvd ??= cached.Nvd;
             fixes.AddRange(cached.Fixes);
+            notes.AddRange(cached.Notes);
             aliases.UnionWith(cached.Aliases);
             osvSummary = cached.OsvSummary;
             unavailable.AddRange(cached.Unavailable);
@@ -160,6 +180,9 @@ public sealed partial class CveLookupService(
 
         var hosts = await AffectedHostsAsync(id, db, ct);
         var containers = await AffectedContainersAsync(id, db, ct);
+        // "openssh 1:10.0p1-7" → Quellpaket ohne Version
+        var affected = hosts.Select(h => (h.Distribution, h.Package)).Concat(containers.Select(c => (c.Distribution, c.Package)))
+            .Where(a => a.Package is not null).Select(a => (a.Distribution, a.Package!.Split(' ')[0])).ToList();
         var found = nvd is not null || fixes.Count > 0 || osvSummary is not null || info is not null || hosts.Count > 0 || containers.Count > 0;
 
         return new CveDetails(
@@ -184,10 +207,21 @@ public sealed partial class CveLookupService(
             containers,
             !external,
             unavailable,
-            fromMirror ? mirror!.GetStatus().SyncedAt : null);
+            fromMirror ? mirror!.GetStatus().SyncedAt : null,
+            info?.KevAction,
+            info?.KevDueDate,
+            KevLinks(info?.KevNotes),
+            notes.Select(n => n.For(affected)).Where(n => !n.IsEmpty).ToList());
     }
 
-    private sealed record ExternalData(NvdRecord? Nvd, List<SystemFix> Fixes, List<string> Aliases, string? OsvSummary, List<string> Unavailable);
+    [GeneratedRegex(@"https://[^\s;,]+")]
+    private static partial Regex HttpsLink();
+
+    /// <summary>Links aus den Hinweisen von CISA; die NVD-Seite steht ohnehin bei den Quellen.</summary>
+    public static List<string> KevLinks(string? notes) => HttpsLink().Matches(notes ?? "").Select(m => m.Value.TrimEnd('.', ')'))
+        .Where(u => !u.Contains("nvd.nist.gov", StringComparison.OrdinalIgnoreCase)).Distinct().Take(8).ToList();
+
+    private sealed record ExternalData(NvdRecord? Nvd, List<SystemFix> Fixes, List<string> Aliases, string? OsvSummary, List<string> Unavailable, List<DistroNote> Notes);
 
     private async Task<ExternalData> FetchExternalAsync(string id, bool askNvd, CancellationToken ct)
     {
@@ -202,9 +236,25 @@ public sealed partial class CveLookupService(
         var msrcTask = GetJsonAsync("MSRC", $"https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct?$filter={msrcFilter}", nvdKey: false, ct);
         await Task.WhenAll(nvdTask, osvTask, debianTask, ubuntuTask, msrcTask);
 
-        var unavailable = new[] { nvdTask, osvTask, debianTask, ubuntuTask, msrcTask }
-            .Where(t => t.Result.Failed is not null)
-            .Select(t => t.Result.Failed!)
+        // Begründung der Distributionen, nur wenn sie die Lücke überhaupt führen
+        var debianNotes = (await debianTask).Node is null ? Task.FromResult<(string? Text, string? Failed)>((null, null)) : GetTextAsync("Debian", DistroNote.DebianUrl(id), ct);
+        var ubuntuNotes = (await ubuntuTask).Node is null ? Task.FromResult<(JsonNode? Node, string? Failed)>((null, null)) : GetJsonAsync("Ubuntu", DistroNote.UbuntuApi(id), nvdKey: false, ct);
+        await Task.WhenAll(debianNotes, ubuntuNotes);
+        var notes = new List<DistroNote>();
+        if ((await debianNotes).Text is { } html && DistroNote.ParseDebian(id, html) is { } debian)
+        {
+            notes.Add(debian);
+        }
+
+        if ((await ubuntuNotes).Node is { } json && DistroNote.ParseUbuntu(id, json) is { } ubuntu)
+        {
+            notes.Add(ubuntu);
+        }
+
+        var unavailable = new[] { nvdTask, osvTask, debianTask, ubuntuTask, msrcTask, ubuntuNotes }
+            .Select(t => t.Result.Failed)
+            .Append((await debianNotes).Failed)
+            .OfType<string>()
             .Distinct()
             .ToList();
 
@@ -234,7 +284,7 @@ public sealed partial class CveLookupService(
             fixes.AddRange(ParseMsrcAffected(msrc));
         }
 
-        return new ExternalData(nvd, fixes, aliases, summary, unavailable);
+        return new ExternalData(nvd, fixes, aliases, summary, unavailable, notes);
     }
 
     private async Task<(double, double)?> FetchEpssAsync(string id, CancellationToken ct)
@@ -256,16 +306,19 @@ public sealed partial class CveLookupService(
             .ToListAsync(ct);
         var withoutUpdate = await db.HostVulnerabilities
             .Where(v => v.CveId == id && !v.Host!.IsRevoked)
-            .Select(v => new { v.HostId, HostName = v.Host!.Name, v.Package, v.InstalledVersion })
+            .Select(v => new { v.HostId, HostName = v.Host!.Name, v.Host.OsName, v.Host.OsVersion, Row = v })
+            .AsNoTracking()
             .ToListAsync(ct);
 
+        var unimportant = await DebianTracker.UnimportantAsync(db, [id], ct);
         var now = DateTime.UtcNow;
         var acks = await db.VulnerabilityAcks.AsNoTracking().Where(a => a.CveId == id).ToListAsync(ct);
         return withUpdate
             .Where(u => CveMapping.Split(u.Cves).Contains(id, StringComparer.OrdinalIgnoreCase)) // "CVE-2024-1" steckt auch in "CVE-2024-12"
             .Select(u => new AffectedHost(u.HostId, u.HostName, u.Name, null))
-            .Concat(withoutUpdate.Select(v => new AffectedHost(v.HostId, v.HostName, null, $"{v.Package} {v.InstalledVersion}".Trim())))
-            .Select(h => h with { Acknowledged = acks.Any(a => a.Covers(h.HostId, now)) })
+            .Concat(withoutUpdate.Select(v => new AffectedHost(v.HostId, v.HostName, null, $"{v.Row.Package} {v.Row.InstalledVersion}".Trim(), FixedIn: v.Row.FixedIn,
+                State: VulnStates.Of(v.Row.FixedIn is not null, VulnStates.IsRated(v.Row, unimportant)), Distribution: CveMapping.EcosystemForHost(v.OsName, v.OsVersion))))
+            .Select(h => h with { Acknowledged = acks.Any(a => a.Covers(h.HostId, now, h.State == VulnState.Fixable)) })
             .DistinctBy(h => (h.HostId, h.Fix, h.Package))
             .OrderBy(h => h.HostName, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -281,7 +334,7 @@ public sealed partial class CveLookupService(
         var rows = await db.ImageVulnerabilities
             .Where(v => v.CveId == id)
             .Join(db.Containers.Where(c => !c.Host!.IsRevoked), v => v.ImageId, c => c.ImageId,
-                (v, c) => new { Container = c, HostName = c.Host!.Name, v.Package, v.InstalledVersion })
+                (v, c) => new { Container = c, HostName = c.Host!.Name, v.Package, v.InstalledVersion, Row = v })
             .AsNoTracking()
             .ToListAsync(ct);
         if (rows.Count == 0)
@@ -290,14 +343,16 @@ public sealed partial class CveLookupService(
         }
 
         var state = await ContainerUpdateState.LoadAsync(db, rows.Select(r => r.Container).ToList(), ct);
+        var imageIds = rows.Select(r => r.Row.ImageId).Distinct().ToList();
+        var systems = await db.ImagePackageSets.AsNoTracking().Where(s => imageIds.Contains(s.ImageId)).ToDictionaryAsync(s => s.ImageId, s => s.Ecosystem, ct);
+        var unimportant = await DebianTracker.UnimportantAsync(db, [id], ct);
         var now = DateTime.UtcNow;
         var acks = await db.VulnerabilityAcks.AsNoTracking().Where(a => a.CveId == id).ToListAsync(ct);
 
         return rows
-            .Select(r => AffectedContainer.Of(r.Container, r.HostName, $"{r.Package} {r.InstalledVersion}".Trim(), state) with
-            {
-                Acknowledged = acks.Any(a => a.Covers(r.Container.HostId, now)),
-            })
+            .Select(r => AffectedContainer.Of(r.Container, r.HostName, $"{r.Package} {r.InstalledVersion}".Trim(), state, VulnStates.IsRated(r.Row, unimportant),
+                systems.GetValueOrDefault(r.Row.ImageId)))
+            .Select(c => c with { Acknowledged = acks.Any(a => a.Covers(c.HostId, now, c.HasNewImage)) })
             .DistinctBy(c => (c.HostId, c.Name, c.Package))
             .OrderByDescending(c => c.Running)
             .ThenByDescending(c => c.Update)
@@ -490,6 +545,29 @@ public sealed partial class CveLookupService(
 
             response.EnsureSuccessStatusCode();
             return (await response.Content.ReadFromJsonAsync<JsonNode>(cts.Token), null);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning("CVE lookup at {Source} failed: {Error}", source, ex.Message);
+            return (null, source);
+        }
+    }
+
+    /// <summary>Seite als Text (Debian-Tracker); Fehler und 404 wie bei <see cref="GetJsonAsync"/>.</summary>
+    private async Task<(string? Text, string? Failed)> GetTextAsync(string source, string url, CancellationToken ct)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(20));
+            using var response = await Http.GetAsync(url, cts.Token);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return (null, null);
+            }
+
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadAsStringAsync(cts.Token), null);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

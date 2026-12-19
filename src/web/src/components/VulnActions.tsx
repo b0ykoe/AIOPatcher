@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
-import { Alert, Anchor, Badge, Button, Card, Code, Group, Modal, SegmentedControl, Select, Stack, Table, Text, Textarea, Tooltip } from "@mantine/core";
-import { IconEyeOff, IconInfoCircle, IconServer, IconShieldCheck, IconShieldSearch, IconX } from "@tabler/icons-react";
+import { Alert, Anchor, Badge, Button, Card, Code, Group, Modal, Select, SimpleGrid, Stack, Table, Text, Textarea, Tooltip } from "@mantine/core";
+import { IconBulb, IconExternalLink, IconEyeOff, IconServer, IconShieldCheck, IconShieldSearch, IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, formatDateTime, formatRelative } from "../api";
 import { useCan } from "../App";
 import { blockerLong, blockerShort } from "../containers";
 import { t as tGlobal } from "../i18n";
 import { CardTitle, notifyError, notifySuccess } from "./ui";
+
+/** Was sich gegen eine Lücke gerade tun lässt. Teilt der Server ein (VulnState), hier wird nur angezeigt. */
+export type VulnState = "Fixable" | "NoFix" | "NotRelevant";
 
 /** Ein Container, dessen Image diese Luecke hat (der Host selbst kann sauber sein). */
 export interface VulnContainer {
@@ -28,6 +31,7 @@ export interface VulnContainer {
   stoppedAt?: string | null;
   /** das Update kommt über Portainer: dieser Stack wird dafür als Ganzes neu ausgerollt */
   stack?: string | null;
+  state?: VulnState;
 }
 
 /** Für das Image gibt es etwas Neueres, ob es sich nun von hier einspielen lässt oder nicht. */
@@ -40,6 +44,12 @@ export const containerRemedy = (c: VulnContainer) =>
     : c.blocker ? `${tGlobal("cveLookup.imageUpdate")} · ${blockerShort(c.blocker)}`
     : tGlobal("cveLookup.imageLatest");
 
+/** Rot drängt nur, wo sich etwas tun lässt; ohne Fix orange; was nicht relevant oder akzeptiert ist, bleibt grau. */
+export const urgencyColor = (items: { state?: VulnState; acknowledged?: boolean }[]) => {
+  const open = items.filter((x) => !x.acknowledged);
+  return open.some((x) => (x.state ?? "Fixable") === "Fixable") ? "red" : open.some((x) => x.state === "NoFix") ? "orange" : "gray";
+};
+
 /** Läuft der Container? Ältere Server (geteilte Sites) melden es nicht: dann gilt er als laufend, damit nichts untergeht. */
 export const isActive = (c: VulnContainer) => c.running !== false;
 
@@ -49,6 +59,37 @@ export interface VulnHost {
   fix: string | null;
   package: string | null;
   acknowledged?: boolean;
+  /** veröffentlichte Version mit Fix, die der Host noch nicht als Update meldet */
+  fixedIn?: string | null;
+  state?: VulnState;
+  /** OSV-Ökosystem, z. B. "Debian:13" */
+  distribution?: string | null;
+}
+
+/** Begründung der Distribution zu einer Lücke, im Wortlaut (englisch). */
+export interface DistroNote {
+  source: string;
+  url: string;
+  text: string | null;
+  mitigation: string | null;
+  entries: { release: string; package: string; state: string; reason: string | null }[];
+}
+
+/** "Debian:13" → "Debian 13" */
+const distroName = (ecosystem: string | null | undefined) => ecosystem?.replace(":", " ") ?? tGlobal("vulns.theDistribution");
+
+/** Was ohne Update dasteht: Fix veröffentlicht, noch keiner da oder laut Distribution nicht relevant. */
+export const openStateKey = (state: VulnState | undefined, published: boolean) => (published ? "Published" : state === "NotRelevant" ? "NotRelevant" : "NoFix");
+
+/** Stand ohne Update als Badge, mit der Erklärung im Tooltip. */
+export function StateBadge({ state, published = false, hint }: { state: VulnState | undefined; published?: boolean; hint: string }) {
+  const { t } = useTranslation();
+  const key = openStateKey(state, published);
+  return (
+    <Tooltip label={hint} multiline w={300}>
+      <Badge size="sm" color={key === "NotRelevant" ? "gray" : "orange"} style={{ cursor: "help", minWidth: "max-content" }}>{t(`vulns.state.${key}`)}</Badge>
+    </Tooltip>
+  );
 }
 
 export interface VulnAck {
@@ -60,6 +101,8 @@ export interface VulnAck {
   createdBy: string;
   createdAt: string;
   expiresAt: string | null;
+  /** endet von selbst, sobald es einen Fix gibt */
+  untilFix?: boolean;
 }
 
 type Verdict = "Resolved" | "FalsePositive" | "UpdateAvailable" | "FixPublished" | "NoFixYet" | "Unknown";
@@ -73,14 +116,33 @@ interface FixCheck {
   distribution: string | null;
   verdict: Verdict;
   scanStarted: boolean;
+  /** laut Distribution bei diesem Paket nicht relevant */
+  notRelevant?: boolean;
 }
 
-const verdictColor: Record<Verdict, string> = { Resolved: "teal", FalsePositive: "teal", UpdateAvailable: "teal", FixPublished: "orange", NoFixYet: "gray", Unknown: "gray" };
+const verdictColor: Record<Verdict, string> = { Resolved: "teal", FalsePositive: "teal", UpdateAvailable: "teal", FixPublished: "orange", NoFixYet: "orange", Unknown: "gray" };
 
-/** Lücke akzeptieren: für einen Host, alle betroffenen Hosts oder überall (auch künftige Hosts), dauerhaft oder befristet. */
-export function AckModal({ cve, hosts, opened, onClose, onDone }: { cve: string; hosts: VulnHost[]; opened: boolean; onClose: () => void; onDone: () => void }) {
+/** Hosts, für die eine Freigabe gilt: betroffene Hosts und die, auf denen ein betroffener Container läuft. */
+function ackTargets(hosts: VulnHost[], containers: VulnContainer[]): { hostId: string; hostName: string; fixable: boolean }[] {
+  const counting = hosts.length > 0 || containers.some(isActive) ? containers.filter(isActive) : containers;
+  const all = [
+    ...hosts.map((h) => ({ hostId: h.hostId, hostName: h.hostName, fixable: !!h.fix || !!h.fixedIn })),
+    ...counting.map((c) => ({ hostId: c.hostId, hostName: c.hostName, fixable: hasNewImage(c) })),
+  ];
+  return all.filter((h, i) => all.findIndex((x) => x.hostId === h.hostId) === i)
+    .map((h) => ({ ...h, fixable: all.some((x) => x.hostId === h.hostId && x.fixable) }));
+}
+
+/**
+ * Lücke akzeptieren: für einen Host, alle betroffenen Hosts oder überall (auch künftige Hosts), dauerhaft, befristet oder bis es
+ * einen Fix gibt. Letzteres ist die Vorgabe, solange nirgends etwas hilft.
+ */
+export function AckModal({ cve, hosts, containers = [], untilFix = false, opened, onClose, onDone }: {
+  cve: string; hosts: VulnHost[]; containers?: VulnContainer[]; untilFix?: boolean; opened: boolean; onClose: () => void; onDone: () => void;
+}) {
   const { t } = useTranslation();
-  const unique = hosts.filter((h, i, a) => a.findIndex((x) => x.hostId === h.hostId) === i);
+  const unique = ackTargets(hosts, containers);
+  const waiting = unique.some((h) => !h.fixable);
   const [scope, setScope] = useState("affected");
   const [days, setDays] = useState("90");
   const [note, setNote] = useState("");
@@ -89,16 +151,19 @@ export function AckModal({ cve, hosts, opened, onClose, onDone }: { cve: string;
   useEffect(() => {
     if (opened) {
       setScope(unique.length === 1 ? unique[0].hostId : "affected");
+      setDays(unique.length > 0 && (untilFix ? waiting : unique.every((h) => !h.fixable)) ? "fix" : "90");
       setNote("");
     }
-  }, [opened, cve]);
+  }, [opened, cve, untilFix]);
 
   const save = async () => {
     setBusy(true);
     try {
       const targets: (string | null)[] = scope === "affected" ? unique.map((h) => h.hostId) : scope === "all" ? [null] : [scope];
       for (const hostId of targets) {
-        await api.post("/api/vulnerabilities/acks", { cve, hostId, note: note.trim() || null, days: days === "0" ? null : Number(days) });
+        await api.post("/api/vulnerabilities/acks", {
+          cve, hostId, note: note.trim() || null, days: days === "0" || days === "fix" ? null : Number(days), untilFix: days === "fix",
+        });
       }
       notifySuccess(t("vulns.acked"));
       onDone();
@@ -126,19 +191,22 @@ export function AckModal({ cve, hosts, opened, onClose, onDone }: { cve: string;
           ]}
         />
         <div>
-          <Text size="sm" fw={500} mb={4}>{t("vulns.duration")}</Text>
-          <SegmentedControl
-            fullWidth
+          <Select
+            label={t("vulns.duration")}
             value={days}
-            onChange={setDays}
+            onChange={(v) => setDays(v ?? "90")}
+            allowDeselect={false}
             data={[
+              ...(waiting ? [{ value: "fix", label: t("vulns.untilFix") }] : []),
               { value: "30", label: t("vulns.days", { count: 30 }) },
               { value: "90", label: t("vulns.days", { count: 90 }) },
               { value: "365", label: t("vulns.year") },
               { value: "0", label: t("vulns.forever") },
             ]}
           />
-          <Text size="xs" c="dimmed" mt={4}>{t("vulns.durationHint")}</Text>
+          <Text size="xs" c="dimmed" mt={4}>
+            {days !== "fix" ? t("vulns.durationHint") : unique.some((h) => h.fixable) ? t("vulns.untilFixPartly") : t("vulns.untilFixHint")}
+          </Text>
         </div>
         <Textarea label={t("vulns.note")} placeholder={t("vulns.notePlaceholder")} value={note} onChange={(e) => setNote(e.currentTarget.value)} maxLength={500} autosize minRows={2} />
         <Group justify="flex-end">
@@ -150,22 +218,112 @@ export function AckModal({ cve, hosts, opened, onClose, onDone }: { cve: string;
   );
 }
 
-/** Ergebnis von "Prüfen, ob behebbar" in Klartext. */
-function CheckResult({ r }: { r: FixCheck }) {
+/** So viele Hosts nennt ein Ergebnis gleich, der Rest klappt auf. */
+const SHOWN_HOSTS = 8;
+
+/** Ergebnisse von "Prüfen, ob behebbar" zusammenfassen: dasselbe Paket mit demselben Ergebnis ist ein Eintrag mit allen Hosts. */
+function groupChecks(results: FixCheck[]): FixCheck[][] {
+  const groups = new Map<string, FixCheck[]>();
+  for (const r of results) {
+    const key = [r.verdict, !!r.notRelevant, r.package, r.installed, r.fixedIn, r.distribution].join("|");
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  return [...groups.values()].sort((a, b) => b.length - a.length);
+}
+
+/** Ein Ergebnis von "Prüfen, ob behebbar" in Klartext, für alle Hosts, auf die es zutrifft. */
+function CheckResult({ group }: { group: FixCheck[] }) {
   const { t } = useTranslation();
-  const vars = { host: r.hostName, package: r.package ?? "?", installed: r.installed ?? "?", fixedIn: r.fixedIn ?? "?", distribution: r.distribution ?? "?" };
+  const [all, setAll] = useState(false);
+  const r = group[0];
+  const hosts = group.filter((x, i) => group.findIndex((y) => y.hostId === x.hostId) === i);
+  const scans = hosts.filter((x) => x.scanStarted).length;
+  const verdict = r.notRelevant ? "NotRelevant" : r.verdict;
+  const vars = { package: r.package ?? "?", installed: r.installed ?? "?", fixedIn: r.fixedIn ?? "?", distribution: distroName(r.distribution) };
   return (
-    <Group gap="sm" wrap="nowrap" align="flex-start">
-      <Badge size="sm" color={verdictColor[r.verdict]} style={{ flexShrink: 0 }} mt={2}>{t(`vulns.verdict.${r.verdict}`)}</Badge>
-      <div>
-        <Text size="sm">
-          <Anchor component={Link} to={`/hosts/${r.hostId}`} size="sm" fw={600}>{r.hostName}</Anchor>
-          {r.package && <> · <Code>{r.package} {r.installed}</Code></>}
-        </Text>
-        <Text size="sm" c="dimmed">{t(`vulns.explain.${r.verdict}`, vars)}</Text>
-        {r.scanStarted && <Text size="xs" c="dimmed">{t("vulns.scanStarted")}</Text>}
-      </div>
-    </Group>
+    <div>
+      <Group gap="xs">
+        <Badge size="sm" color={r.notRelevant ? "gray" : verdictColor[r.verdict]}>{t(`vulns.verdict.${verdict}`)}</Badge>
+        <Text size="sm" fw={600}>{t("vulns.onHosts", { count: hosts.length })}</Text>
+        {r.package && <Code>{r.package} {r.installed}</Code>}
+      </Group>
+      <Text size="sm" mt={4}>{t(`vulns.explain.${verdict}`, vars)}</Text>
+      {scans > 0 && <Text size="xs" c="dimmed">{t("vulns.scanStarted", { count: scans })}</Text>}
+      <Group gap="xs" mt={4}>
+        {(all ? hosts : hosts.slice(0, SHOWN_HOSTS)).map((h) => (
+          <Anchor key={h.hostId} component={Link} to={`/hosts/${h.hostId}`} size="xs">{h.hostName}</Anchor>
+        ))}
+        {hosts.length > SHOWN_HOSTS && (
+          <Anchor component="button" type="button" size="xs" c="dimmed" onClick={() => setAll(!all)}>
+            {all ? t("cveLookup.less") : t("vulns.moreHosts", { count: hosts.length - SHOWN_HOSTS })}
+          </Anchor>
+        )}
+      </Group>
+    </div>
+  );
+}
+
+/** Überschrift und Text eines Schritts in „Das hilft jetzt“. */
+function Step({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <Text size="sm" fw={600}>{title}</Text>
+      <Text size="sm" c="dimmed" component="div" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{children}</Text>
+    </div>
+  );
+}
+
+/** Warum es kein Update gibt und was bis dahin hilft. Erscheint nur, solange etwas Offenes ohne Update dasteht. */
+function Advice({ isKev, hosts, containers, notes, onAccept }: {
+  isKev: boolean; hosts: VulnHost[]; containers: VulnContainer[]; notes: DistroNote[]; onAccept?: () => void;
+}) {
+  const { t } = useTranslation();
+  const published = hosts.find((h) => h.fixedIn);
+  const waiting = [...hosts, ...containers].filter((x) => x.state === "NoFix");
+  const noFix = waiting.length > 0;
+  const packages = waiting.map((x) => x.package?.split(" ")[0]).filter((p, i, a): p is string => !!p && a.indexOf(p) === i);
+  return (
+    <Card>
+      <CardTitle icon={<IconBulb size={18} />}>{t(noFix ? "vulns.advice.titleNoFix" : published ? "vulns.advice.titlePublished" : "vulns.advice.titleNotRelevant")}</CardTitle>
+      <SimpleGrid cols={{ base: 1, md: notes.length > 0 ? 2 : 1 }} spacing="md">
+        {notes.length > 0 && (
+          <Stack gap="sm">
+            {notes.map((n) => (
+              <div key={n.source}>
+                <Step title={t("vulns.advice.reason", { source: n.source })}>
+                  {n.text}
+                  {n.entries.map((e) => (
+                    <div key={`${e.release}-${e.package}`}>
+                      {e.release} · {e.package}: {t(`vulns.distroState.${e.state}`, { defaultValue: e.state })}{e.reason ? ` (${e.reason})` : ""}
+                    </div>
+                  ))}
+                </Step>
+                <Anchor href={n.url} target="_blank" rel="noreferrer" size="sm" display="inline-flex" style={{ alignItems: "center", gap: 4 }}>
+                  {t("vulns.advice.tracker", { source: n.source })}<IconExternalLink size={14} />
+                </Anchor>
+              </div>
+            ))}
+          </Stack>
+        )}
+        <Stack gap="sm">
+          {published && (
+            <Step title={t("vulns.advice.published")}>{t("vulns.advice.publishedText", { distribution: distroName(published.distribution), fixedIn: published.fixedIn })}</Step>
+          )}
+          {notes.filter((n) => n.mitigation).map((n) => (
+            <Step key={n.source} title={t("vulns.advice.mitigation", { source: n.source })}>{n.mitigation}</Step>
+          ))}
+          {noFix && <Step title={t("vulns.advice.limit")}>{t("vulns.advice.limitText", { packages: packages.slice(0, 3).join(", ") })}</Step>}
+          {containers.some((c) => c.state === "NoFix") && <Step title={t("vulns.advice.image")}>{t("vulns.advice.imageText")}</Step>}
+          {!noFix && !published && <Step title={t("vulns.advice.nothing")}>{t("vulns.advice.nothingText")}</Step>}
+          {onAccept && (
+            <div>
+              <Step title={t("vulns.advice.accept")}>{t("vulns.advice.acceptText")}{isKev && ` ${t("vulns.advice.kevWatch")}`}</Step>
+              <Button mt="xs" size="compact-xs" variant="light" leftSection={<IconEyeOff size={14} />} onClick={onAccept}>{t("vulns.ack")}…</Button>
+            </div>
+          )}
+        </Stack>
+      </SimpleGrid>
+    </Card>
   );
 }
 
@@ -191,6 +349,7 @@ function ContainerState({ c }: { c: VulnContainer }) {
           <Badge size="sm" color={c.update ? "blue" : "gray"} style={{ minWidth: "max-content" }}>{containerRemedy(c)}</Badge>
         </Tooltip>
       )}
+      {c.state === "NotRelevant" && <StateBadge state={c.state} hint={t("vulns.stateHint.NotRelevant")} />}
       <Text size="sm" ff="monospace" lineClamp={1}>{c.package}</Text>
     </Group>
   );
@@ -234,10 +393,12 @@ function VulnContainerTable({ containers }: { containers: VulnContainer[] }) {
 }
 
 /** "Deine Hosts" auf der CVE-Seite: betroffene Hosts, Prüfen-ob-behebbar, akzeptieren und Freigaben. */
-export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChanged }: {
+export function VulnHostsPanel({ cve, isKev = false, hosts, containers = [], notes = [], autoCheck, onChanged }: {
   cve: string;
+  isKev?: boolean;
   hosts: VulnHost[];
   containers?: VulnContainer[];
+  notes?: DistroNote[];
   autoCheck?: boolean;
   onChanged: () => void;
 }) {
@@ -246,12 +407,17 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
   const [acks, setAcks] = useState<VulnAck[]>([]);
   const [checking, setChecking] = useState(false);
   const [results, setResults] = useState<FixCheck[] | null>(null);
-  const [ackOpen, setAckOpen] = useState(false);
+  const [ackOpen, setAckOpen] = useState<"fix" | "any" | null>(null);
   const noFix = hosts.some((h) => !h.fix);
   // Nur was läuft, ist ein Befund; gestoppte Container stehen getrennt darunter
   const active = containers.filter(isActive);
   const idle = containers.filter((c) => !isActive(c));
   const affected = hosts.length + active.length;
+  // Was offen ist und wofür es kein Update gibt: Dafür steht oben, was bis dahin hilft
+  const openHosts = hosts.filter((h) => !h.fix && !h.acknowledged);
+  const openContainers = active.filter((c) => !c.acknowledged && c.state !== "Fixable");
+  // Akzeptieren steht dann oben beim Rat, nicht noch einmal in der Karte darunter
+  const adviseAccept = can.operate && [...openHosts, ...openContainers].some((x) => x.state !== "Fixable");
 
   const loadAcks = useCallback(() => {
     api.get<VulnAck[]>(`/api/vulnerabilities/acks?cve=${encodeURIComponent(cve)}`).then(setAcks).catch(() => setAcks([]));
@@ -275,6 +441,12 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
     // nur beim Öffnen mit ?check=1
   }, [autoCheck, cve]);
 
+  /** Gibt es überall, wo die Freigabe galt, inzwischen einen Fix? Dann ist die Lücke dort wieder offen. */
+  const ended = (a: VulnAck) => {
+    const targets = ackTargets(hosts, containers).filter((h) => a.hostId === null || a.hostId === h.hostId);
+    return targets.length > 0 && targets.every((h) => h.fixable);
+  };
+
   const unack = async (id: number) => {
     try {
       await api.delete(`/api/vulnerabilities/acks/${id}`);
@@ -286,12 +458,16 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
   };
 
   return (
+    <>
+    {openHosts.length + openContainers.length > 0 && (
+      <Advice isKev={isKev} hosts={openHosts} containers={openContainers} notes={notes} onAccept={adviseAccept ? () => setAckOpen("fix") : undefined} />
+    )}
     <Card p={0}>
       <CardTitle
         inset
         icon={<IconServer size={18} />}
-        badge={<Badge size="sm" color={affected ? "red" : "teal"}>{affected}</Badge>}
-        actions={can.operate && hosts.length > 0 && (
+        badge={<Badge size="sm" color={affected ? urgencyColor([...hosts, ...active]) : "teal"}>{affected}</Badge>}
+        actions={can.operate && affected > 0 && (
           <>
             {noFix && (
               <Tooltip label={t("vulns.checkHint")} multiline w={300}>
@@ -300,7 +476,9 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
                 </Button>
               </Tooltip>
             )}
-            <Button size="compact-xs" variant="light" leftSection={<IconEyeOff size={14} />} onClick={() => setAckOpen(true)}>{t("vulns.ack")}…</Button>
+            {!adviseAccept && (
+              <Button size="compact-xs" variant="light" leftSection={<IconEyeOff size={14} />} onClick={() => setAckOpen("any")}>{t("vulns.ack")}…</Button>
+            )}
           </>
         )}
       >
@@ -311,7 +489,7 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
         <Alert mx="md" mb="sm" color={results.every((r) => r.verdict === "Resolved" || r.verdict === "FalsePositive" || r.verdict === "UpdateAvailable") ? "teal" : "blue"} icon={<IconShieldSearch size={18} />}
           title={t("vulns.checkTitle")} withCloseButton onClose={() => setResults(null)}>
           <Stack gap="sm">
-            {results.length === 0 ? <Text size="sm">{t("vulns.checkNothing")}</Text> : results.map((r, i) => <CheckResult key={i} r={r} />)}
+            {results.length === 0 ? <Text size="sm">{t("vulns.checkNothing")}</Text> : groupChecks(results).map((g, i) => <CheckResult key={i} group={g} />)}
           </Stack>
         </Alert>
       )}
@@ -326,7 +504,7 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
                   <Text size="sm">
                     {t("vulns.ackedFor", { scope: a.hostName ?? t("vulns.allHosts") })}
                     {" · "}
-                    {a.expiresAt ? t("vulns.until", { date: formatDateTime(a.expiresAt).split(",")[0] }) : t("vulns.forever")}
+                    {a.expiresAt ? t("vulns.until", { date: formatDateTime(a.expiresAt).split(",")[0] }) : a.untilFix ? t(ended(a) ? "vulns.untilFixEnded" : "vulns.untilFix") : t("vulns.forever")}
                   </Text>
                   <Text size="xs" c="dimmed" truncate>
                     {a.createdBy}, {formatDateTime(a.createdAt)}{a.note ? ` – ${a.note}` : ""}
@@ -372,7 +550,8 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
                       </Group>
                     ) : (
                       <Group gap="xs" wrap="nowrap">
-                        <Badge size="sm" color="gray">{t("security.noFix")}</Badge>
+                        <StateBadge state={h.state} published={!!h.fixedIn}
+                          hint={t(`vulns.stateHint.${openStateKey(h.state, !!h.fixedIn)}`, { distribution: distroName(h.distribution), package: h.package?.split(" ")[0], fixedIn: h.fixedIn })} />
                         <Text size="sm" ff="monospace">{h.package}</Text>
                       </Group>
                     )}
@@ -403,14 +582,8 @@ export function VulnHostsPanel({ cve, hosts, containers = [], autoCheck, onChang
         </>
       )}
 
-      {noFix && !results && (
-        <Group px="md" pb="md" gap={6} wrap="nowrap" align="flex-start">
-          <IconInfoCircle size={16} color="var(--mantine-color-dimmed)" style={{ flexShrink: 0, marginTop: 2 }} />
-          <Text size="xs" c="dimmed">{t("vulns.noFixSteps")}</Text>
-        </Group>
-      )}
-
-      <AckModal cve={cve} hosts={hosts} opened={ackOpen} onClose={() => setAckOpen(false)} onDone={() => { loadAcks(); onChanged(); }} />
+      <AckModal cve={cve} hosts={hosts} containers={containers} untilFix={ackOpen === "fix"} opened={ackOpen !== null} onClose={() => setAckOpen(null)} onDone={() => { loadAcks(); onChanged(); }} />
     </Card>
+    </>
   );
 }

@@ -19,6 +19,17 @@ public sealed class CveInfo
     public string? KevName { get; set; }
     public bool KevRansomware { get; set; }
 
+    /// <summary>Was CISA verlangt ("requiredAction", englisch), z. B. Gegenmaßnahmen des Herstellers oder abschalten.</summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(1000)]
+    public string? KevAction { get; set; }
+
+    /// <summary>Frist, die CISA US-Behörden setzt: ein Anhaltspunkt, wie dringend es ist.</summary>
+    public DateTime? KevDueDate { get; set; }
+
+    /// <summary>Hinweise von CISA, vor allem Links zu Hersteller und Richtlinien.</summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(2000)]
+    public string? KevNotes { get; set; }
+
     public DateTime? EpssUpdatedAt { get; set; }
 }
 
@@ -178,11 +189,48 @@ public sealed class HostVulnerability
     /// <summary>Version des Quellpakets.</summary>
     public string? InstalledVersion { get; set; }
     public DateTime FoundAt { get; set; }
+
+    /// <summary>
+    /// Version, in der die Distribution die Lücke behoben hat, die dieser Host aber noch nicht als Update meldet; null = noch kein Fix.
+    /// Meist kommt das Update mit dem nächsten Scan, sonst fehlt eine Paketquelle.
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(200)]
+    public string? FixedIn { get; set; }
+
+    /// <summary>Debian hat diese Version selbst gebaut. Nur dann gilt dessen Einstufung (<see cref="DebianCveUrgency"/>).</summary>
+    public bool DebianBuild { get; set; }
+}
+
+/// <summary>
+/// Lücke ohne Fix, auf die jemand wartet (siehe <see cref="AIOPatcher.Server.Services.Security.FixWatch"/>): Erscheint ein Update,
+/// geht eine Nachricht raus, und der Eintrag verschwindet.
+/// </summary>
+public sealed class VulnerabilityWatch
+{
+    public long Id { get; set; }
+    public Guid HostId { get; set; }
+    public ManagedHost? Host { get; set; }
+
+    [System.ComponentModel.DataAnnotations.MaxLength(40)]
+    public required string CveId { get; set; }
+
+    /// <summary>Container, in dessen Image sie steckt; leer = Paket des Hosts.</summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(200)]
+    public string Container { get; set; } = "";
+
+    /// <summary>Seit wann sie ohne Fix offen ist (soweit AIOPatcher es weiß).</summary>
+    public DateTime Since { get; set; }
+
+    /// <summary>Seit wann die Distribution einen Fix veröffentlicht hat, den der Host noch nicht als Update meldet.</summary>
+    public DateTime? PublishedAt { get; set; }
+
+    /// <summary>Dass der veröffentlichte Fix nicht ankommt, wurde schon gemeldet.</summary>
+    public bool StuckNotified { get; set; }
 }
 
 /// <summary>
 /// Bewusst hingenommene Lücke: wird auf der Sicherheitsseite ausgeblendet. HostId null = auf allen Hosts (auch künftigen).
-/// ExpiresAt: danach wieder sichtbar (z. B. "in 30 Tagen nachsehen, ob es einen Fix gibt").
+/// ExpiresAt: danach wieder sichtbar (z. B. "in 30 Tagen nachsehen, ob es einen Fix gibt"). UntilFix: sichtbar, sobald es einen gibt.
 /// </summary>
 public sealed class VulnerabilityAck
 {
@@ -195,7 +243,12 @@ public sealed class VulnerabilityAck
     public DateTime CreatedAt { get; set; }
     public DateTime? ExpiresAt { get; set; }
 
-    public bool Covers(Guid hostId, DateTime now) => (HostId is null || HostId == hostId) && (ExpiresAt is null || ExpiresAt > now);
+    /// <summary>Gilt nur, solange nichts hilft: Mit einem Update, einem neueren Image oder einem veröffentlichten Fix ist die Lücke wieder offen.</summary>
+    public bool UntilFix { get; set; }
+
+    /// <param name="fixAvailable">Gibt es dort inzwischen ein Update, ein neueres Image oder einen veröffentlichten Fix?</param>
+    public bool Covers(Guid hostId, DateTime now, bool fixAvailable) =>
+        (HostId is null || HostId == hostId) && (ExpiresAt is null || ExpiresAt > now) && !(UntilFix && fixAvailable);
 }
 
 /// <summary>Installiertes Programm bzw. Paket eines Hosts (vom Agent, ersetzt bei jedem Inventar-Scan).</summary>
@@ -298,6 +351,9 @@ public sealed class ImageVulnerability
     public string? InstalledVersion { get; set; }
 
     public DateTime FoundAt { get; set; }
+
+    /// <inheritdoc cref="HostVulnerability.DebianBuild"/>
+    public bool DebianBuild { get; set; }
 }
 
 /// <summary>

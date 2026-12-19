@@ -23,7 +23,7 @@ import { useTranslation } from "react-i18next";
 import { api, formatRelative } from "../api";
 import { useCan } from "../App";
 import { CardTitle, EmptyState, errorText, notifyError, PageHeader } from "../components/ui";
-import { VulnHostsPanel, type VulnContainer, type VulnHost } from "../components/VulnActions";
+import { isActive, urgencyColor, VulnHostsPanel, type DistroNote, type VulnContainer, type VulnHost } from "../components/VulnActions";
 import { epssColor, pct, severityColor } from "../severity";
 
 interface CveScore {
@@ -65,6 +65,11 @@ interface CveDetails {
   externalDisabled: boolean;
   unavailable: string[];
   mirrorSyncedAt: string | null;
+  /** Empfehlung der CISA im Wortlaut (englisch) */
+  kevAction: string | null;
+  kevDueDate: string | null;
+  kevLinks: string[] | null;
+  distroNotes: DistroNote[] | null;
 }
 
 interface SearchHit {
@@ -170,6 +175,9 @@ export function CveLookupPage() {
     </>
   );
 }
+
+/** Beschriftung eines Links: die Website. */
+const siteOf = (url: string) => /^https:\/\/(?:www\.)?([^/]+)/.exec(url)?.[1] ?? url;
 
 const formatSize = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
 
@@ -414,13 +422,26 @@ function CveDetail({ id }: { id: string }) {
       </Card>
 
       {data.isKev && (
-        <Alert color="red" icon={<IconBug size={18} />} title={t("cveLookup.kevTitle")}>
+        <Alert color={urgencyColor([...data.hosts, ...(data.containers ?? []).filter(isActive)])} icon={<IconBug size={18} />} title={t("cveLookup.kevTitle")}>
           {t("cveLookup.kevText", { date: date(data.kevDateAdded) })}
           {data.kevName && <Text size="sm" fw={600} mt={4}>{data.kevName}</Text>}
+          {data.kevAction && (
+            <Text size="sm" mt={4}><Text span size="sm" fw={600}>{t("cveLookup.kevAction")}</Text> {data.kevAction}</Text>
+          )}
+          {(data.kevDueDate || (data.kevLinks ?? []).length > 0) && (
+            <Group gap="sm" mt={4}>
+              {data.kevDueDate && <Text size="xs" c="dimmed">{t("cveLookup.kevDue", { date: date(data.kevDueDate) })}</Text>}
+              {(data.kevLinks ?? []).map((l) => (
+                <Anchor key={l} href={l} target="_blank" rel="noreferrer" size="xs" display="inline-flex" style={{ alignItems: "center", gap: 4 }}>
+                  {siteOf(l)}<IconExternalLink size={12} />
+                </Anchor>
+              ))}
+            </Group>
+          )}
         </Alert>
       )}
 
-      <VulnHostsPanel cve={data.id} hosts={data.hosts} containers={data.containers ?? []} autoCheck={autoCheck} onChanged={reload} />
+      <VulnHostsPanel cve={data.id} isKev={data.isKev} hosts={data.hosts} containers={data.containers ?? []} notes={data.distroNotes ?? []} autoCheck={autoCheck} onChanged={reload} />
 
       {data.found && (linuxFixes.length > 0 || windowsFixes.length > 0) && (
         <SimpleGrid cols={{ base: 1, lg: linuxFixes.length && windowsFixes.length ? 2 : 1 }} spacing="md">

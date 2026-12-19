@@ -43,6 +43,9 @@ public enum NotificationEvents
 
     /// <summary>OPNsense: neue Firmware-Version verfügbar.</summary>
     FirmwareUpdates = 131072,
+
+    /// <summary>Für eine Lücke, die bisher keinen Fix hatte, gibt es jetzt einen (KEV oder „akzeptiert, bis ein Update da ist“).</summary>
+    FixAvailable = 262144,
 }
 
 public enum ChannelType
@@ -104,7 +107,7 @@ public sealed class NotificationChannel
     /// <summary>Vorgabe für "sofort trotz Sammeln".</summary>
     public const NotificationEvents ImportantEvents = NotificationEvents.JobFailed | NotificationEvents.HostOffline | NotificationEvents.RunNeedsAttention |
         NotificationEvents.KevDetected | NotificationEvents.CertificateExpiring | NotificationEvents.AgentUpdateFailed | NotificationEvents.RebootCheckFailed |
-        NotificationEvents.ContainerStopped | NotificationEvents.MonitoringDisconnected | NotificationEvents.BackupProblem;
+        NotificationEvents.ContainerStopped | NotificationEvents.MonitoringDisconnected | NotificationEvents.BackupProblem | NotificationEvents.FixAvailable;
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? LastSentAt { get; set; }

@@ -269,7 +269,9 @@ tested against real systems, but against mocked APIs and unit tests):
 - **Security page**: all vulnerabilities across all hosts with source links (NVD, OSV, Debian/Ubuntu, MSRC, KEV, EPSS)
 - **CVE mapping** for pending updates (OSV.dev for Debian/Ubuntu, Microsoft MSRC for Windows KBs),
   rated with **CISA KEV** (actively exploited) and **EPSS**; plus **vulnerabilities without an update** in installed packages
-  (only KEV or EPSS ≥ 5 %, otherwise the kernel alone would be thousands of entries)
+  (only KEV or EPSS ≥ 5 %, otherwise the kernel alone would be thousands of entries). Each one says what you can do:
+  an update is there, no fix yet (with the distribution's reason, the mitigation recommended by CISA or Ubuntu and
+  **accept until an update is available**) or not relevant on Debian. As soon as a fix appears, you get a message.
 - **CVE lookup** with a **local CVE database** (all CVEs from the NVD data feeds, synced every 2 hours, full-text search
   without any outbound request): look up a CVE number or keyword (vendor, product, package): description and CVSS,
   fixed in which package version per Debian/Ubuntu release (OSV.dev) or by which KB per Windows version

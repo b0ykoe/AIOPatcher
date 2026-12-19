@@ -535,11 +535,22 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<bool>("IsKev")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("KevAction")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("KevDateAdded")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("KevDueDate")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("KevName")
                         .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KevNotes")
+                        .HasMaxLength(2000)
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("KevRansomware")
@@ -903,6 +914,13 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("DebianBuild")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FixedIn")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("FoundAt")
                         .HasColumnType("TEXT");
 
@@ -1013,6 +1031,9 @@ namespace AIOPatcher.Server.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("DebianBuild")
+                        .HasColumnType("INTEGER");
 
                     b.Property<DateTime>("FoundAt")
                         .HasColumnType("TEXT");
@@ -3254,6 +3275,9 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("UntilFix")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CveId");
@@ -3261,6 +3285,42 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.HasIndex("HostId");
 
                     b.ToTable("VulnerabilityAcks");
+                });
+
+            modelBuilder.Entity("AIOPatcher.Server.Data.VulnerabilityWatch", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Container")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CveId")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("HostId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("PublishedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("Since")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("StuckNotified")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HostId", "CveId", "Container")
+                        .IsUnique();
+
+                    b.ToTable("VulnerabilityWatches");
                 });
 
             modelBuilder.Entity("AIOPatcher.Server.Services.FeatureToggle", b =>
@@ -3781,6 +3841,17 @@ namespace AIOPatcher.Server.Data.Migrations
                         .WithMany()
                         .HasForeignKey("HostId")
                         .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Host");
+                });
+
+            modelBuilder.Entity("AIOPatcher.Server.Data.VulnerabilityWatch", b =>
+                {
+                    b.HasOne("AIOPatcher.Server.Data.ManagedHost", "Host")
+                        .WithMany()
+                        .HasForeignKey("HostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("Host");
                 });

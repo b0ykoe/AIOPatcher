@@ -117,6 +117,7 @@ public sealed class CveService(
 
         await TryAsync("CVSS (NVD mirror)", () => RefreshCvssAsync(db, ct), ct);
         await ApplyScoresAsync(db, notifier, ct);
+        await FixWatch.RunAsync(db, notifier, this, now, ct);
     }
 
     /// <summary>
@@ -189,10 +190,15 @@ public sealed class CveService(
             var name = $"{node["vendorProject"]} {node["product"]}: {node["vulnerabilityName"]}";
             info.KevName = name.Length > 300 ? name[..300] : name;
             info.KevRansomware = string.Equals((string?)node["knownRansomwareCampaignUse"], "Known", StringComparison.OrdinalIgnoreCase);
+            info.KevAction = Cut((string?)node["requiredAction"], 1000);
+            info.KevNotes = Cut((string?)node["notes"], 2000);
+            info.KevDueDate = DateTime.TryParse((string?)node["dueDate"], CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var due) ? due : null;
         }
 
         await db.SaveChangesAsync(ct);
         logger.LogInformation("CISA KEV catalog: {Count} entries", entries.Count);
+
+        static string? Cut(string? text, int max) => string.IsNullOrWhiteSpace(text) ? null : text.Trim() is var t && t.Length > max ? t[..max] : t;
     }
 
     // --- 2) Zuordnung Update → CVEs --------------------------------------------------------------------
@@ -549,12 +555,13 @@ public sealed class CveService(
         var hosts = await db.Hosts.Where(h => !h.IsRevoked && h.OsFamily == OsFamily.Linux).ToListAsync(ct);
         var kev = (await db.CveInfos.Where(c => c.IsKev).Select(c => c.Id).ToListAsync(ct)).ToHashSet();
         var aliasBudget = MaxAliasFetchesPerRun;
+        var records = Records();
 
         foreach (var host in hosts)
         {
             try
             {
-                aliasBudget = await ScanInstalledHostAsync(db, host, kev, aliasBudget, refresh: null, now, ct);
+                aliasBudget = await ScanInstalledHostAsync(db, host, kev, aliasBudget, refresh: null, records, onlyCve: null, now, ct);
             }
             catch (HttpRequestException ex)
             {
@@ -567,7 +574,8 @@ public sealed class CveService(
     /// "Prüfen, ob behebbar": installierte Pakete eines Hosts sofort neu abgleichen; Abfragen, die diese CVE enthielten,
     /// werden frisch bei OSV gestellt (Debian kann inzwischen einen Fix eingetragen haben).
     /// </summary>
-    public async Task RescanInstalledAsync(AppDbContext db, Guid hostId, string cve, CancellationToken ct)
+    /// <param name="records">Für mehrere Hosts dieselben übergeben, dann wird der Eintrag der Distribution nur einmal geholt.</param>
+    public async Task RescanInstalledAsync(AppDbContext db, Guid hostId, string cve, CancellationToken ct, DistroRecords? records = null)
     {
         var host = await db.Hosts.FirstOrDefaultAsync(h => h.Id == hostId && !h.IsRevoked && h.OsFamily == OsFamily.Linux, ct);
         if (host is null)
@@ -576,8 +584,12 @@ public sealed class CveService(
         }
 
         var kev = (await db.CveInfos.Where(c => c.IsKev).Select(c => c.Id).ToListAsync(ct)).ToHashSet();
-        await ScanInstalledHostAsync(db, host, kev, MaxAliasFetchesPerRun, lookup => CveMapping.Split(lookup.Cves).Contains(cve, StringComparer.OrdinalIgnoreCase), DateTime.UtcNow, ct);
+        await ScanInstalledHostAsync(db, host, kev, MaxAliasFetchesPerRun, lookup => CveMapping.Split(lookup.Cves).Contains(cve, StringComparer.OrdinalIgnoreCase),
+            records ?? Records(), cve, DateTime.UtcNow, ct);
     }
+
+    /// <summary>OSV-Einträge der Distributionen für einen Durchlauf.</summary>
+    public DistroRecords Records() => new(Http, logger);
 
     /// <summary>
     /// Installierte dpkg-Pakete als (Quellpaket, Quellversion). OSV kennt für Debian/Ubuntu nur Quellpakete und deren Versionen;
@@ -596,7 +608,9 @@ public sealed class CveService(
             .Distinct()
             .ToList();
 
-    private async Task<int> ScanInstalledHostAsync(AppDbContext db, ManagedHost host, HashSet<string> kev, int aliasBudget, Func<VulnLookup, bool>? refresh, DateTime now, CancellationToken ct)
+    /// <param name="onlyCve">Nur zu dieser Lücke den Eintrag der Distribution neu holen, die übrigen behalten ihren Stand.</param>
+    private async Task<int> ScanInstalledHostAsync(AppDbContext db, ManagedHost host, HashSet<string> kev, int aliasBudget, Func<VulnLookup, bool>? refresh,
+        DistroRecords records, string? onlyCve, DateTime now, CancellationToken ct)
     {
         if (CveMapping.EcosystemForHost(host.OsName, host.OsVersion) is not { } ecosystem)
         {
@@ -619,8 +633,10 @@ public sealed class CveService(
             .SelectMany(CveMapping.Split)
             .ToHashSet();
 
-        await db.HostVulnerabilities.Where(v => v.HostId == host.Id).ExecuteDeleteAsync(ct);
-        foreach (var (key, package) in keys)
+        // Erst alles nachschlagen, dann ersetzen: Dazwischen stünde der Host sonst ohne Lücken da
+        var before = (await db.HostVulnerabilities.AsNoTracking().Where(v => v.HostId == host.Id).ToListAsync(ct)).ToLookup(v => (v.CveId, v.Package, v.InstalledVersion));
+        var found = new List<HostVulnerability>();
+        foreach (var (key, package) in keys.OrderByDescending(k => cached.TryGetValue(k.Key, out var l) && CveMapping.Split(l.Cves).Any(kev.Contains)))
         {
             if (!cached.TryGetValue(key, out var lookup))
             {
@@ -629,13 +645,24 @@ public sealed class CveService(
 
             foreach (var cve in CveMapping.Split(lookup.Cves).Where(c => !fixable.Contains(c)))
             {
-                db.HostVulnerabilities.Add(new HostVulnerability { HostId = host.Id, CveId = cve, Package = package.Package, InstalledVersion = package.Version, FoundAt = now });
+                var last = before[(cve, package.Package, package.Version)].FirstOrDefault();
+                var record = last is null || onlyCve is null || cve.Equals(onlyCve, StringComparison.OrdinalIgnoreCase) ? await records.GetAsync(ecosystem, cve, ct) : null;
+                found.Add(new HostVulnerability
+                {
+                    HostId = host.Id, CveId = cve, Package = package.Package, InstalledVersion = package.Version, FoundAt = now,
+                    FixedIn = record is null ? last?.FixedIn : record.MissingFix(ecosystem, package.Package, package.Version),
+                    DebianBuild = record is null ? last?.DebianBuild == true : IsDebian(ecosystem) && record.IsDebianBuild(package.Package, package.Version),
+                });
             }
         }
 
+        await db.HostVulnerabilities.Where(v => v.HostId == host.Id).ExecuteDeleteAsync(ct);
+        db.HostVulnerabilities.AddRange(found);
         await db.SaveChangesAsync(ct);
         return aliasBudget;
     }
+
+    private static bool IsDebian(string ecosystem) => ecosystem.StartsWith("Debian:", StringComparison.Ordinal);
 
     /// <summary>
     /// Installierte (Quell-)Pakete eines Ökosystems bei OSV nachschlagen; gecacht in VulnLookups (gemeinsam für Hosts und
@@ -713,11 +740,12 @@ public sealed class CveService(
 
         var kev = (await db.CveInfos.Where(c => c.IsKev).Select(c => c.Id).ToListAsync(ct)).ToHashSet();
         var aliasBudget = MaxAliasFetchesPerRun;
+        var records = Records();
         foreach (var set in sets)
         {
             try
             {
-                aliasBudget = await ScanImageAsync(db, set, kev, aliasBudget, now, ct);
+                aliasBudget = await ScanImageAsync(db, set, kev, aliasBudget, records, now, ct);
             }
             catch (HttpRequestException ex)
             {
@@ -729,12 +757,17 @@ public sealed class CveService(
         await NotifyImageKevAsync(db, notifier, sets, ct);
     }
 
-    private async Task<int> ScanImageAsync(AppDbContext db, ImagePackageSet set, HashSet<string> kev, int aliasBudget, DateTime now, CancellationToken ct)
+    private async Task<int> ScanImageAsync(AppDbContext db, ImagePackageSet set, HashSet<string> kev, int aliasBudget, DistroRecords records, DateTime now, CancellationToken ct)
     {
         var packages = ImageSourcePackages(set);
         (var keys, var cached, aliasBudget) = await LookupInstalledAsync(db, set.Ecosystem!, packages, kev, aliasBudget, null, now, ct);
 
-        await db.ImageVulnerabilities.Where(v => v.ImageId == set.ImageId).ExecuteDeleteAsync(ct);
+        // Woher ein Paket stammt, zählt nur dort, wo Debian eine Einstufung hat: Nur dafür den Eintrag holen
+        var ids = keys.Keys.Select(cached.GetValueOrDefault).OfType<VulnLookup>().SelectMany(l => CveMapping.Split(l.Cves)).Distinct().ToList();
+        var rated = IsDebian(set.Ecosystem!) ? await DebianTracker.UnimportantAsync(db, ids, ct) : [];
+        var before = (await db.ImageVulnerabilities.AsNoTracking().Where(v => v.ImageId == set.ImageId && v.DebianBuild).ToListAsync(ct))
+            .Select(v => (v.CveId, v.Package, v.InstalledVersion)).ToHashSet();
+        var found = new List<ImageVulnerability>();
         foreach (var (key, package) in keys)
         {
             if (!cached.TryGetValue(key, out var lookup))
@@ -744,17 +777,22 @@ public sealed class CveService(
 
             foreach (var cve in CveMapping.Split(lookup.Cves))
             {
-                db.ImageVulnerabilities.Add(new ImageVulnerability
+                var (name, version) = (package.Package.Length > 200 ? package.Package[..200] : package.Package, package.Version.Length > 200 ? package.Version[..200] : package.Version);
+                var record = rated.Contains((name, cve)) ? await records.GetAsync(set.Ecosystem!, cve, ct) : DistroRecord.Empty;
+                found.Add(new ImageVulnerability
                 {
                     ImageId = set.ImageId,
                     CveId = cve,
-                    Package = package.Package.Length > 200 ? package.Package[..200] : package.Package,
-                    InstalledVersion = package.Version.Length > 200 ? package.Version[..200] : package.Version,
+                    Package = name,
+                    InstalledVersion = version,
                     FoundAt = now,
+                    DebianBuild = record is null ? before.Contains((cve, name, version)) : record.IsDebianBuild(name, version),
                 });
             }
         }
 
+        await db.ImageVulnerabilities.Where(v => v.ImageId == set.ImageId).ExecuteDeleteAsync(ct);
+        db.ImageVulnerabilities.AddRange(found);
         set.ScannedAt = now;
         await db.SaveChangesAsync(ct);
         return aliasBudget;
@@ -838,8 +876,10 @@ public sealed class CveService(
             if (fresh.Count > 0)
             {
                 var containers = (await db.Containers.Include(c => c.Host).Where(c => c.ImageId == set.ImageId).ToListAsync(ct)).Where(ContainerRules.IsRunning).ToList();
+                var state = await ContainerUpdateState.LoadAsync(db, containers, ct);
                 var open = containers
-                    .Select(c => (Container: c, Hits: fresh.Where(h => !acks[h.CveId].Any(a => a.Covers(c.HostId, now))).ToList()))
+                    .Select(c => (Container: c, NewImage: CveLookupService.AffectedContainer.Of(c, c.Host!.Name, null, state).HasNewImage))
+                    .Select(c => (c.Container, Hits: fresh.Where(h => !acks[h.CveId].Any(a => a.Covers(c.Container.HostId, now, c.NewImage))).ToList()))
                     .Where(o => o.Hits.Count > 0).ToList();
                 current = current.Where(h => !fresh.Contains(h) || open.Any(o => o.Hits.Contains(h))).ToList();
 
@@ -886,14 +926,17 @@ public sealed class CveService(
         var kevByHost = updates.Where(u => u.IsKev)
             .GroupBy(u => u.HostId)
             .ToDictionary(g => g.Key, g => g.SelectMany(u => CveMapping.Split(u.Cves))
-                .Where(id => infos.GetValueOrDefault(id)?.IsKev == true && !acks[id].Any(a => a.Covers(g.Key, now))).Distinct().ToList());
+                .Where(id => infos.GetValueOrDefault(id)?.IsKev == true && !acks[id].Any(a => a.Covers(g.Key, now, fixAvailable: true))).Distinct().ToList());
+        // War die Lücke bisher ohne Fix bekannt, meldet FixWatch das Update; sonst käme dieselbe Nachricht zweimal
+        var watched = (await db.VulnerabilityWatches.AsNoTracking().Where(w => w.Container == "").Select(w => new { w.HostId, w.CveId }).ToListAsync(ct))
+            .Select(w => (w.HostId, w.CveId)).ToHashSet();
         var kevHostIds = kevByHost.Keys.ToList();
         var hosts = await db.Hosts.Include(h => h.Site).Where(h => h.NotifiedKevCves != null || kevHostIds.Contains(h.Id)).ToListAsync(ct);
         foreach (var host in hosts)
         {
             var current = kevByHost.GetValueOrDefault(host.Id) ?? [];
             var alreadyNotified = CveMapping.Split(host.NotifiedKevCves).ToHashSet();
-            var fresh = current.Where(id => !alreadyNotified.Contains(id)).ToList();
+            var fresh = current.Where(id => !alreadyNotified.Contains(id) && !watched.Contains((host.Id, id))).ToList();
             if (fresh.Count > 0)
             {
                 var details = fresh.Take(5).Select(id => $"{id} ({infos[id].KevName})");

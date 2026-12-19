@@ -16,19 +16,35 @@ Written for users, not as a list of commits.
   it in the "…" menu of the stack, the container or the server; it needs admin rights.
 - **Pick several stacks at once:** checkboxes in the stack list, with a bar to start, restart, stop, update, protect or delete
   everything you picked on a server. For old ones, **Select** picks what has not been used for 90 days or a year.
+- **Vulnerabilities without a fix say what helps now:** the CVE page shows why there is no update (the note of the Debian or
+  Ubuntu security team), what CISA and Ubuntu recommend until then, and how to limit the risk.
+- **Accept until an update is available:** hides a vulnerability you cannot fix yet. As soon as there is a fix, it is back in the
+  list on its own.
+- **New notification "Update for a vulnerability that had no fix until now":** comes once when an update or a newer image
+  appears for an actively exploited vulnerability, or for one you accepted until then. It also tells you when the fix has been out
+  for two days but a host still does not offer it, usually because of a missing package source.
 
 ### Improved
 
 - **Inventory → Stacks, rebuilt as a compact list:** tiles at the top show every server and what needs attention there, a click
   shows only that server. Below, one row per stack that expands to its containers, grouped into **Active**, **Stopped** and
   **Clean up**, with search and filters. The Containers tab of a host uses the same list.
+- **Each vulnerability shows where it stands:** update available, fix published but not offered by the host yet, no fix yet, or not
+  relevant according to Debian. On the CVE page, red is now reserved for what you can fix.
+- **Check if fixable** sums up the result: hosts with the same package and the same answer are one entry instead of the same
+  sentence for every host.
 
 ### Fixed
 
 - **"Update failed" goes away** once the stack is up to date again, for example after you updated it by hand.
+- **Accepting a vulnerability that is only in containers** now works; before, it was confirmed but nothing was saved.
 
 ### Upgrade notes
 
+- Notification channels that report actively exploited vulnerabilities also get the new event for updates that close a vulnerability
+  without a fix so far. You can turn it off under **Settings → Notifications**.
+- When you open a CVE, the server now also asks security-tracker.debian.org and ubuntu.com, with the CVE number only. If your
+  firewall limits outgoing connections, allow both; without them only the reason is missing.
 - Protected volumes are also skipped by the agent itself from this version on; until a host's agent is updated, only the
   server checks this.
 

@@ -10,7 +10,7 @@ import { api, formatDateTime } from "../api";
 import { useCan } from "../App";
 import { useFeatures } from "../features";
 import { confirmAction, EmptyState, notifyError, notifySuccess, PageHeader, StatCard } from "../components/ui";
-import { AckModal, containerRemedy, hasNewImage, isActive, type VulnContainer, type VulnHost } from "../components/VulnActions";
+import { AckModal, containerRemedy, hasNewImage, isActive, openStateKey, StateBadge, type VulnContainer, type VulnHost, type VulnState } from "../components/VulnActions";
 import { cvssColor, epssColor, pct } from "../severity";
 
 
@@ -40,6 +40,8 @@ interface Vulnerability {
   unimportant: boolean;
   /** steckt nur in Containern, die nicht laufen: gerade nicht angreifbar, zählt nicht */
   inactive?: boolean;
+  /** was sich tun lässt, über alles, was noch offen ist */
+  state?: VulnState;
 }
 
 /** Container, die wirklich betroffen sind: laufende; bei einer Lücke, die nur in gestoppten steckt, eben diese. */
@@ -236,7 +238,7 @@ export function SecurityPage() {
                         {v.kevName && <Text size="xs" c="dimmed" lineClamp={1} maw={320}>{v.kevName}</Text>}
                       </Table.Td>
                       <Table.Td>
-                        <Group gap="xs" wrap="nowrap">
+                        <Group gap="xs" wrap="wrap">
                           {v.cvss !== null && (
                             <Tooltip label={t("security.cvssHint")}>
                               <Badge size="sm" color={cvssColor(v.cvss)}>CVSS {v.cvss.toFixed(1)}</Badge>
@@ -248,8 +250,8 @@ export function SecurityPage() {
                             </Tooltip>
                           )}
                           {v.kevRansomware && <Badge size="sm" color="red">{t("security.ransomware")}</Badge>}
-                          {/* Debians Urteil bleibt sichtbar, gerade wenn die Zeile trotzdem steht (KEV) */}
-                          {v.unimportant && (
+                          {/* Debians Urteil bleibt sichtbar, gerade wenn die Zeile trotzdem steht (KEV); „Nicht relevant“ sagt der Status selbst */}
+                          {v.unimportant && v.state !== "NotRelevant" && (
                             <Tooltip label={t("security.unimportantHint")} multiline w={320}>
                               <Badge size="sm" color="gray" variant="outline">{t("security.unimportant")}</Badge>
                             </Tooltip>
@@ -276,7 +278,7 @@ export function SecurityPage() {
                                 <Text key={i} size="xs">
                                   <Anchor component={Link} to={`/hosts/${h.hostId}`} size="xs">{h.hostName}</Anchor>
                                   {" · "}
-                                  {h.fix ?? `${t("security.noFix")}: ${h.package}`}
+                                  {h.fix ?? `${t(`vulns.state.${openStateKey(h.state, !!h.fixedIn)}`)}: ${h.package}`}
                                   {h.acknowledged && ` · ${t("vulns.acknowledged")}`}
                                 </Text>
                               ))}
@@ -319,9 +321,8 @@ export function SecurityPage() {
                             <Badge size="sm" color="gray">{containerRemedy(countingContainers(v).find(hasNewImage)!)}</Badge>
                           </Tooltip>
                         ) : (
-                          <Tooltip label={t("security.noFixHint")} multiline w={280}>
-                            <Badge size="sm" color="gray">{t("security.noFix")}</Badge>
-                          </Tooltip>
+                          <StateBadge state={v.state} published={v.state === "Fixable"}
+                            hint={t(v.state === "Fixable" ? "security.publishedHint" : v.state === "NotRelevant" ? "vulns.stateHint.NotRelevant" : "security.noFixHint")} />
                         )}
                       </Table.Td>
                       <Table.Td>
@@ -356,7 +357,7 @@ export function SecurityPage() {
         </Card>
         <Text size="xs" c="dimmed">{t("security.explain")}</Text>
       </Stack>
-      {ackFor && <AckModal cve={ackFor.cve} hosts={ackFor.hosts} opened onClose={() => setAckFor(null)} onDone={load} />}
+      {ackFor && <AckModal cve={ackFor.cve} hosts={ackFor.hosts} containers={ackFor.containers ?? []} opened onClose={() => setAckFor(null)} onDone={load} />}
     </>
   );
 }

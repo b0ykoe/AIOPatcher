@@ -39,6 +39,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<InstalledApp> InstalledApps => Set<InstalledApp>();
     public DbSet<HostVulnerability> HostVulnerabilities => Set<HostVulnerability>();
     public DbSet<VulnerabilityAck> VulnerabilityAcks => Set<VulnerabilityAck>();
+    public DbSet<VulnerabilityWatch> VulnerabilityWatches => Set<VulnerabilityWatch>();
     public DbSet<AIOPatcher.Server.Services.FeatureToggle> FeatureToggles => Set<AIOPatcher.Server.Services.FeatureToggle>();
     public DbSet<HostCompliance> HostCompliance => Set<HostCompliance>();
     public DbSet<HostReleaseReadiness> ReleaseReadiness => Set<HostReleaseReadiness>();
@@ -520,6 +521,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.CreatedBy).HasMaxLength(200);
             e.HasOne(x => x.Host).WithMany().HasForeignKey(x => x.HostId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => x.CveId);
+        });
+
+        b.Entity<VulnerabilityWatch>(e =>
+        {
+            e.HasOne(x => x.Host).WithMany().HasForeignKey(x => x.HostId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.HostId, x.CveId, x.Container }).IsUnique();
         });
 
         b.Entity<InstalledApp>(e =>
