@@ -312,7 +312,7 @@ public sealed class SharingService(
             var open = updates[h.Id];
             return new RemoteHostDto(h.Id, h.Name, h.Hostname, h.OsFamily.ToString(), h.OsName, h.OsVersion, h.AgentVersion,
                 h.LastSeenAt, h.LastScanAt, h.RebootRequired, open.System, open.Security, open.KevUpdates, h.IsRevoked, h.Tags, h.Offline,
-                open.Held, open.Containers, open.Programs, open.KevCves.Count);
+                open.Held, open.Containers, open.Programs, open.KevCves.Count, open.KevNoFix.Count, open.KevNotRelevant.Count);
         }).ToList();
     }
 

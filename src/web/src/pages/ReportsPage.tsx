@@ -7,6 +7,7 @@ import { api, formatDateTime, openKev } from "../api";
 import { useSiteScope } from "../siteScope";
 import { useReload } from "../reload";
 import { EmptyState, errorText, notifyError, PageHeader, StatCard } from "../components/ui";
+import { KevAside, KevBadge } from "../components/UpdateBadges";
 
 const tabular = { fontVariantNumeric: "tabular-nums" } as const;
 
@@ -21,6 +22,8 @@ interface ReportRow {
   securityUpdates: number;
   kevUpdates: number;
   kevCves?: number;
+  kevNoFix?: number;
+  kevNotRelevant?: number;
   heldUpdates?: number;
   containerUpdates?: number;
   programUpdates?: number;
@@ -39,7 +42,7 @@ interface PatchReport {
   to: string;
   siteName: string | null;
   slaDays: number;
-  summary: { hosts: number; compliant: number; compliancePercent: number; securityUpdates: number; kevUpdates: number; kevCves?: number; jobsSucceeded: number; jobsFailed: number };
+  summary: { hosts: number; compliant: number; compliancePercent: number; securityUpdates: number; kevUpdates: number; kevCves?: number; kevNoFix?: number; kevNotRelevant?: number; jobsSucceeded: number; jobsFailed: number };
   hosts: ReportRow[];
 }
 
@@ -121,7 +124,7 @@ export function ReportsPage() {
           <SimpleGrid cols={{ base: 2, md: 4 }} spacing="md">
             <StatCard label={t("reports.compliance")} value={`${s!.compliancePercent}%`} icon={<IconCircleCheck size={20} />} color={s!.compliancePercent >= 90 ? "teal" : s!.compliancePercent >= 70 ? "yellow" : "red"} hint={t("reports.compliantOf", { compliant: s!.compliant, total: s!.hosts })} />
             <StatCard label={t("overview.securityUpdates")} value={s!.securityUpdates} icon={<IconShieldExclamation size={20} />} color="pink" />
-            <StatCard label={t("overview.kev")} value={openKev(s!)} icon={<IconBug size={20} />} color="red" />
+            <StatCard label={t("overview.kev")} value={openKev(s!)} icon={<IconBug size={20} />} color="red" hint={<KevAside kev={s!} />} />
             <StatCard label={t("reports.patchJobs")} value={`${s!.jobsSucceeded} / ${s!.jobsFailed}`} icon={<IconListCheck size={20} />} color="violet" hint={t("reports.okFailed")} />
           </SimpleGrid>
 
@@ -166,9 +169,11 @@ export function ReportsPage() {
                         </Table.Td>
                         <Table.Td ta="right">
                           <Group gap="xs" justify="flex-end" wrap="nowrap">
-                            {openKev(r) > 0 && <Badge size="sm" color="red" variant="filled">KEV</Badge>}
+                            {openKev(r) > 0 && <KevBadge />}
                             <Text size="sm" style={tabular}>{r.securityUpdates}</Text>
                           </Group>
+                          {(r.kevNoFix ?? 0) > 0 && <Text size="xs" c="orange" fw={600} style={{ whiteSpace: "nowrap" }}>{t("updateState.kev.NoFix", { count: r.kevNoFix })}</Text>}
+                          {(r.kevNotRelevant ?? 0) > 0 && <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>{t("updateState.kev.NotRelevant", { count: r.kevNotRelevant })}</Text>}
                         </Table.Td>
                         <Table.Td ta="right">
                           <Text size="sm" style={tabular} c={r.oldestSecurityDays !== null && r.oldestSecurityDays >= report.slaDays ? "red" : undefined}>

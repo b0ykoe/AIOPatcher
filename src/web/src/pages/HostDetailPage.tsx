@@ -212,13 +212,24 @@ export function HostDetailPage() {
       </Alert>,
     );
   }
-  // Dieselbe Zahl wie Startseite und Sicherheitsseite: auch Lücken in Containern und solche ohne Update
+  // Dieselben Zahlen wie Startseite und Sicherheitsseite, auch Lücken in Containern. Rot nur, wogegen es etwas gibt.
+  const kevLink = `/security?kev=1&q=${encodeURIComponent(h.name)}`;
   if (openKev(h) > 0) {
     attention.push(
       <Alert key="kev" color="red" icon={<IconBug size={18} />}>
         <Group justify="space-between" gap="xs" wrap="wrap">
           <Text size="sm">{t("updateState.kevOpen", { count: openKev(h) })}</Text>
-          <Button size="compact-xs" variant="light" color="red" component={Link} to={`/security?kev=1&q=${encodeURIComponent(h.name)}`}>{t("simple.showRun")}</Button>
+          <Button size="compact-xs" variant="light" color="red" component={Link} to={kevLink}>{t("simple.showRun")}</Button>
+        </Group>
+      </Alert>,
+    );
+  }
+  if ((h.kevNoFix ?? 0) > 0) {
+    attention.push(
+      <Alert key="kevNoFix" color="orange" icon={<IconBug size={18} />}>
+        <Group justify="space-between" gap="xs" wrap="wrap">
+          <Text size="sm">{t("updateState.kevNoFixOpen", { count: h.kevNoFix ?? 0 })}</Text>
+          <Button size="compact-xs" variant="light" color="orange" component={Link} to={`${kevLink}&fix=nofix`}>{t("simple.showRun")}</Button>
         </Group>
       </Alert>,
     );
@@ -391,6 +402,15 @@ export function HostDetailPage() {
             <Stack gap="md">
               {attention.length > 0 ? attention : (
                 <Alert color="teal" icon={<IconCircleCheck size={18} />}>{t("hostDetail.allGood")}</Alert>
+              )}
+              {/* Braucht niemanden, soll aber nicht stillschweigend fehlen */}
+              {(h.kevNotRelevant ?? 0) > 0 && (
+                <Alert color="gray" icon={<IconBug size={18} />}>
+                  <Group justify="space-between" gap="xs" wrap="wrap">
+                    <Text size="sm">{t("updateState.kevNotRelevantOpen", { count: h.kevNotRelevant ?? 0 })}</Text>
+                    <Button size="compact-xs" variant="light" color="gray" component={Link} to={kevLink}>{t("simple.showRun")}</Button>
+                  </Group>
+                </Alert>
               )}
               <PlanCard host={h} modules={host.modules} otherPlans={host.otherPlans} onChanged={() => void load()} />
               <Card p={0}>

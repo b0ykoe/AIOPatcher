@@ -30,7 +30,12 @@ Written for users, not as a list of commits.
   shows only that server. Below, one row per stack that expands to its containers, grouped into **Active**, **Stopped** and
   **Clean up**, with search and filters. The Containers tab of a host uses the same list.
 - **Each vulnerability shows where it stands:** update available, fix published but not offered by the host yet, no fix yet, or not
-  relevant according to Debian. On the CVE page, red is now reserved for what you can fix.
+  relevant according to Debian.
+- **Actively exploited (KEV) is only red where there is a fix.** Overview, hosts, security page, reports, CSV and shared sites show
+  the same three numbers: with a fix (red), without one yet (orange), and not relevant according to Debian (gray, does not count).
+  None of them disappears: the other two are always listed next to the red number.
+- **New actively exploited vulnerabilities without a fix are reported once,** as a warning instead of an alarm. Before, hosts sent
+  nothing at all and containers an alarm although there was nothing to install.
 - **Check if fixable** sums up the result: hosts with the same package and the same answer are one entry instead of the same
   sentence for every host.
 
@@ -38,9 +43,18 @@ Written for users, not as a list of commits.
 
 - **"Update failed" goes away** once the stack is up to date again, for example after you updated it by hand.
 - **Accepting a vulnerability that is only in containers** now works; before, it was confirmed but nothing was saved.
+- **"Unimportant" according to Debian** now only applies to packages Debian built itself. Before, the same package in an Alpine image,
+  from NodeSource or on Ubuntu was hidden as well, although it can really be affected.
 
 ### Upgrade notes
 
+- **Compliance in reports:** a host with an actively exploited vulnerability without a fix becomes compliant once you accept the
+  vulnerability, best **until an update is available**. What Debian rates not relevant no longer makes a host non-compliant; the report
+  still names it.
+- The **KEV** column of the CSV files now only counts vulnerabilities with a fix. The other two numbers are in the new last columns
+  **KEV without fix** and **KEV not relevant**.
+- After the update you get one message per site listing the actively exploited vulnerabilities that have no fix yet. Some
+  vulnerabilities that were hidden as "unimportant" so far can show up again.
 - Notification channels that report actively exploited vulnerabilities also get the new event for updates that close a vulnerability
   without a fix so far. You can turn it off under **Settings → Notifications**.
 - When you open a CVE, the server now also asks security-tracker.debian.org and ubuntu.com, with the CVE number only. If your

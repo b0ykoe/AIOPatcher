@@ -127,7 +127,7 @@ function ackTargets(hosts: VulnHost[], containers: VulnContainer[]): { hostId: s
   const counting = hosts.length > 0 || containers.some(isActive) ? containers.filter(isActive) : containers;
   const all = [
     ...hosts.map((h) => ({ hostId: h.hostId, hostName: h.hostName, fixable: !!h.fix || !!h.fixedIn })),
-    ...counting.map((c) => ({ hostId: c.hostId, hostName: c.hostName, fixable: hasNewImage(c) })),
+    ...counting.map((c) => ({ hostId: c.hostId, hostName: c.hostName, fixable: hasNewImage(c) && c.state !== "NotRelevant" })),
   ];
   return all.filter((h, i) => all.findIndex((x) => x.hostId === h.hostId) === i)
     .map((h) => ({ ...h, fixable: all.some((x) => x.hostId === h.hostId && x.fixable) }));

@@ -10,7 +10,8 @@ import { api, formatDateTime } from "../api";
 import { useCan } from "../App";
 import { useFeatures } from "../features";
 import { confirmAction, EmptyState, notifyError, notifySuccess, PageHeader, StatCard } from "../components/ui";
-import { AckModal, containerRemedy, hasNewImage, isActive, openStateKey, StateBadge, type VulnContainer, type VulnHost, type VulnState } from "../components/VulnActions";
+import { AckModal, containerRemedy, hasNewImage, isActive, openStateKey, StateBadge, urgencyColor, type VulnContainer, type VulnHost, type VulnState } from "../components/VulnActions";
+import { KevAside } from "../components/UpdateBadges";
 import { cvssColor, epssColor, pct } from "../severity";
 
 
@@ -36,7 +37,7 @@ interface Vulnerability {
   hosts: VulnHost[];
   containers: VulnContainer[];
   acknowledged: boolean;
-  /** Debian stuft die Luecke fuer jedes betroffene Paket als unwichtig ein (KEV bleibt trotzdem sichtbar) */
+  /** nur für ältere geteilte Instanzen ohne state, siehe notRelevant */
   unimportant: boolean;
   /** steckt nur in Containern, die nicht laufen: gerade nicht angreifbar, zählt nicht */
   inactive?: boolean;
@@ -55,8 +56,14 @@ function updatableContainers(v: Vulnerability): VulnContainer[] {
   return countingContainers(v).some((c) => c.update) ? (v.containers ?? []).filter((c) => c.update) : [];
 }
 
+/** Laut Distribution nicht relevant: zählt nicht mit. Eine ältere geteilte Instanz zählt KEV trotzdem, dann gilt ihre Antwort. */
+const notRelevant = (v: Vulnerability) => (v.state ? v.state === "NotRelevant" : v.unimportant && !v.isKev);
+
 /** Gibt es etwas, das die Lücke schließen könnte? Systemupdate oder neueres Image; für Spalte, Filter und Kennzahl dieselbe Antwort. */
-const hasUpdate = (v: Vulnerability) => v.fixAvailable || countingContainers(v).some(hasNewImage);
+const hasUpdate = (v: Vulnerability) => !notRelevant(v) && (v.fixAvailable || countingContainers(v).some(hasNewImage));
+
+/** Rot nur, wogegen es etwas gibt und was noch offen ist */
+const kevColor = (v: Vulnerability) => (v.acknowledged || v.inactive ? "gray" : urgencyColor([{ state: v.state }]));
 
 /** Wer betroffen ist: erst Hosts, dann Container als „Name @ Host" (ohne Dopplungen). */
 function affectedNames(v: Vulnerability): string[] {
@@ -143,7 +150,7 @@ export function SecurityPage() {
     return (items ?? []).filter(
       (v) =>
         (showAcked || !v.acknowledged) &&
-        (showUnimportant || !v.unimportant || v.isKev) &&
+        (showUnimportant || !notRelevant(v) || v.isKev) &&
         (showInactive || !v.inactive) &&
         (!onlyKev || v.isKev) &&
         (fixFilter === "all" || (fixFilter === "fix" ? hasUpdate(v) : !hasUpdate(v))) &&
@@ -154,15 +161,17 @@ export function SecurityPage() {
     );
   }, [items, fixFilter, onlyKev, query, showAcked, showUnimportant, showInactive]);
 
-  // Kennzahlen ohne akzeptierte Lücken, ohne das, was Debian als unwichtig führt (KEV zählt immer mit), und ohne Lücken, die
-  // nur in gestoppten Containern stecken. Je Schalter die Zahl, die er zusätzlich einblendet.
-  const relevant = (v: Vulnerability) => !v.unimportant || v.isKev;
+  // Kennzahlen ohne akzeptierte Lücken, ohne das, was laut Distribution nicht relevant ist (KEV steht trotzdem in der Liste und
+  // wird neben der Kennzahl genannt), und ohne Lücken, die nur in gestoppten Containern stecken. Je Schalter die Zahl, die er
+  // zusätzlich einblendet. KEV ist rot nur, wogegen es etwas gibt: dieselbe Einteilung wie auf Startseite und im Bericht.
   const notAcked = (items ?? []).filter((v) => !v.acknowledged);
   const ackedCount = (items ?? []).filter((v) => v.acknowledged && !v.inactive).length;
-  const inactiveCount = notAcked.filter((v) => v.inactive && relevant(v)).length;
-  const unimportantCount = notAcked.filter((v) => !v.inactive && !relevant(v)).length;
-  const all = notAcked.filter((v) => !v.inactive && relevant(v));
-  const kev = all.filter((v) => v.isKev).length;
+  const inactiveCount = notAcked.filter((v) => v.inactive && (!notRelevant(v) || v.isKev)).length;
+  const unimportantCount = notAcked.filter((v) => !v.inactive && notRelevant(v) && !v.isKev).length;
+  const all = notAcked.filter((v) => !v.inactive && !notRelevant(v));
+  const kevNoFix = all.filter((v) => v.isKev && v.state === "NoFix").length;
+  const kev = all.filter((v) => v.isKev).length - kevNoFix;
+  const kevNotRelevant = notAcked.filter((v) => !v.inactive && v.isKev && notRelevant(v)).length;
   const high = all.filter((v) => (v.epss ?? 0) >= 0.1).length;
   const noFix = all.filter((v) => !hasUpdate(v)).length;
 
@@ -172,7 +181,7 @@ export function SecurityPage() {
       <Stack gap="md">
         <SimpleGrid cols={{ base: 2, md: 4 }} spacing="md">
           <StatCard label={t("security.statTotal")} value={items ? all.length : "…"} icon={<IconShieldCheck size={20} />} color="violet" hint={t("security.statTotalHint")} />
-          <StatCard label={t("overview.kev")} value={items ? kev : "…"} icon={<IconBug size={20} />} color="red" />
+          <StatCard label={t("overview.kev")} value={items ? kev : "…"} icon={<IconBug size={20} />} color="red" hint={<KevAside kev={{ kevNoFix, kevNotRelevant }} />} />
           <StatCard label={t("security.statHigh")} value={items ? high : "…"} icon={<IconFlame size={20} />} color="orange" hint={t("security.statHighHint")} />
           <StatCard label={t("security.statNoFix")} value={items ? noFix : "…"} icon={<IconShieldOff size={20} />} color="gray" hint={t("security.statNoFixHint")} />
         </SimpleGrid>
@@ -210,7 +219,7 @@ export function SecurityPage() {
           {!items ? (
             <Loader m="md" />
           ) : shown.length === 0 ? (
-            (items ?? []).length > 0 && all.length > 0 ? (
+            (items ?? []).length > 0 && all.length + kevNotRelevant > 0 ? (
               <EmptyState icon={<IconSearch size={28} />} title={t("hostsPage.noMatch")} text={t("hostsPage.noMatchText")} />
             ) : (
               <Text px="md" pb="md" c="dimmed" size="sm">{(items ?? []).length === 0 ? t("security.empty") : inactiveCount > 0 ? t("security.noneActive") : t("vulns.allAcked")}</Text>
@@ -246,12 +255,11 @@ export function SecurityPage() {
                           )}
                           {v.isKev && (
                             <Tooltip label={t("security.kevSince", { date: v.kevDateAdded ? formatDateTime(v.kevDateAdded).split(",")[0] : "?" })}>
-                              <Badge size="sm" color="red" variant="filled">KEV</Badge>
+                              <Badge size="sm" color={kevColor(v)} variant={kevColor(v) === "red" ? "filled" : undefined}>KEV</Badge>
                             </Tooltip>
                           )}
-                          {v.kevRansomware && <Badge size="sm" color="red">{t("security.ransomware")}</Badge>}
-                          {/* Debians Urteil bleibt sichtbar, gerade wenn die Zeile trotzdem steht (KEV); „Nicht relevant“ sagt der Status selbst */}
-                          {v.unimportant && v.state !== "NotRelevant" && (
+                          {v.kevRansomware && <Badge size="sm" color={kevColor(v)}>{t("security.ransomware")}</Badge>}
+                          {v.unimportant && !v.state && (
                             <Tooltip label={t("security.unimportantHint")} multiline w={320}>
                               <Badge size="sm" color="gray" variant="outline">{t("security.unimportant")}</Badge>
                             </Tooltip>
@@ -303,6 +311,8 @@ export function SecurityPage() {
                           <Tooltip label={t("security.inactiveHint")} multiline w={300}>
                             <Badge size="sm" color="gray" variant="outline">{t("security.inactive")}</Badge>
                           </Tooltip>
+                        ) : v.state === "NotRelevant" ? (
+                          <StateBadge state={v.state} hint={t("vulns.stateHint.NotRelevant")} />
                         ) : v.fixAvailable ? (
                           <Badge size="sm" color="teal">{t("security.fixAvailable")}</Badge>
                         ) : updatableContainers(v).length > 0 ? (
@@ -322,7 +332,7 @@ export function SecurityPage() {
                           </Tooltip>
                         ) : (
                           <StateBadge state={v.state} published={v.state === "Fixable"}
-                            hint={t(v.state === "Fixable" ? "security.publishedHint" : v.state === "NotRelevant" ? "vulns.stateHint.NotRelevant" : "security.noFixHint")} />
+                            hint={t(v.state === "Fixable" ? "security.publishedHint" : "security.noFixHint")} />
                         )}
                       </Table.Td>
                       <Table.Td>

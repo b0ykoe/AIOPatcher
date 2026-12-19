@@ -510,7 +510,9 @@ function HostHints({ host: h }: { host: HostSummary }) {
   const hints: { key: string; node: React.ReactNode; label: string }[] = [];
   const programs = h.programUpdates ?? 0;
   const held = h.heldUpdates ?? 0;
+  const [noFix, notRelevant] = [h.kevNoFix ?? 0, h.kevNotRelevant ?? 0];
   if (openKev(h) > 0) hints.push({ key: "kev", label: "KEV", node: <KevBadge /> });
+  if (noFix > 0) hints.push({ key: "kevNoFix", label: t("updateState.kev.NoFix", { count: noFix }), node: <KevBadge state="NoFix" count={noFix} /> });
   if (h.rebootRequired) hints.push({ key: "reboot", label: t("jobType.reboot"), node: <Badge size="sm" color="yellow" leftSection={<IconRefresh size={12} />}>{t("jobType.reboot")}</Badge> });
   if (h.containerUpdates > 0) hints.push({ key: "containers", label: t("security.containerBadge", { count: h.containerUpdates }), node: <ContainerUpdatesBadge hostId={h.id} count={h.containerUpdates} /> });
   if (programs > 0) hints.push({ key: "programs", label: t("updateState.programs", { count: programs }), node: <ProgramUpdatesBadge hostId={h.id} count={programs} /> });
@@ -520,6 +522,7 @@ function HostHints({ host: h }: { host: HostSummary }) {
   else if (h.agentUpdate === "updating") hints.push({ key: "agent", label: t("hostsPage.agentUpdating"), node: <Badge size="sm" color="blue">{t("hostsPage.agentUpdating")}</Badge> });
   else if (h.agentUpdate === "unavailable") hints.push({ key: "agent", label: t("hostsPage.agentOutdated", { version: h.agentVersion }), node: <Tooltip label={t(`hostDetail.agentReason_${h.agentUpdateReason ?? "unknown"}`)} multiline maw={300}><Badge size="sm" color="gray">{t("hostsPage.agentOutdated", { version: h.agentVersion })}</Badge></Tooltip> });
   else if (h.agentUpdate === "outdated") hints.push({ key: "agent", label: t("hostsPage.agentOutdated", { version: h.agentVersion }), node: <Tooltip label={t("hostsPage.agentOutdatedHint")}><Badge size="sm" color="blue">{t("hostsPage.agentOutdated", { version: h.agentVersion })}</Badge></Tooltip> });
+  if (notRelevant > 0) hints.push({ key: "kevNotRelevant", label: t("updateState.kev.NotRelevant", { count: notRelevant }), node: <KevBadge state="NotRelevant" count={notRelevant} /> });
   const rest = hints.slice(2);
   return (
     <Group gap="xs">

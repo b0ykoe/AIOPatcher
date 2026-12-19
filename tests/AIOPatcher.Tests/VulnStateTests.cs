@@ -251,7 +251,12 @@ public sealed class VulnStateTests : IDisposable
         var second = Host("deb02");
         var rows = new[] { Open(_host, Ssh, "openssh"), Open(second, Ssh, "openssh") };
         await Watch();
-        Assert.Empty(Messages()); // noch nichts zu tun
+        var found = Assert.Single(Messages()); // entdeckt, ohne Fix: eine Warnung für beide Hosts
+        Assert.Equal((NotificationEvents.KevDetected, $"/cves/{Ssh}", NotificationSeverity.Warning), (found.Event, found.LinkPath, found.Severity));
+        Assert.Contains("no fix yet", found.Title);
+        Assert.Contains("deb01, deb02", found.Message);
+        await Watch(hours: 12);
+        Assert.Empty(Messages()); // nur einmal
 
         _db.HostVulnerabilities.RemoveRange(rows);
         Update(_host, "openssh-server", Ssh);
@@ -303,6 +308,7 @@ public sealed class VulnStateTests : IDisposable
         var container = Container("web", Tls);
         await Watch();
         Assert.Equal("web", Assert.Single(_db.VulnerabilityWatches).Container);
+        Assert.Contains("deb01/web", Assert.Single(Messages()).Message);
 
         container.State = "exited";
         NewImage(container);
@@ -320,6 +326,9 @@ public sealed class VulnStateTests : IDisposable
         Kev(Ssh);
         Open(_host, Ssh, "openssh", fixedIn: "1:10.0p1-7+deb13u5");
         await Watch();
+        var found = Assert.Single(Messages());
+        Assert.Equal((NotificationEvents.KevDetected, NotificationSeverity.Critical), (found.Event, found.Severity));
+        Assert.Contains("fix published", found.Title);
         await Watch(hours: 1);
         Assert.Empty(Messages()); // der nächste Scan bringt es meist
         await Watch(hours: 50);
@@ -334,6 +343,70 @@ public sealed class VulnStateTests : IDisposable
         Update(_host, "openssh-server", Ssh);
         await Watch(hours: 101);
         Assert.Contains("an update is available", Assert.Single(Messages()).Title);
+    }
+
+    /// <summary>Was Debian bei sich für unwichtig hält, meldet sich nicht; erst wenn es doch einen Fix oder ein anderes Urteil gibt.</summary>
+    [Fact]
+    public async Task NotRelevant_StaysQuiet_UntilThatChanges()
+    {
+        Kev(Ssh, Tls);
+        Rated("openssh", Ssh);
+        Rated("libfoo", Tls);
+        var row = Open(_host, Ssh, "openssh", debian: true);
+        var container = Container("web", Tls, debian: true);
+        NewImage(container); // neueres Image, aber kein Fix dafür: Debian hält die Lücke ja für unwichtig
+        await Watch();
+        await CveService.NotifyImageKevAsync(_db, _notifier, [Scanned(container)], default);
+        Assert.Empty(Messages());
+        Assert.All(await List(), v => Assert.Equal((VulnState.NotRelevant, true), (v.State, v.Unimportant)));
+
+        await _db.DebianUrgencies.Where(u => u.Source == "openssh").ExecuteDeleteAsync();
+        await Watch(hours: 1);
+        var message = Assert.Single(Messages());
+        Assert.Equal((NotificationEvents.KevDetected, NotificationSeverity.Warning), (message.Event, message.Severity));
+
+        _db.HostVulnerabilities.Remove(row);
+        Update(_host, "openssh-server", Ssh);
+        await Watch(hours: 2);
+        Assert.Equal(NotificationEvents.FixAvailable, Assert.Single(Messages()).Event);
+    }
+
+    /// <summary>Image-Abgleich und FixWatch teilen sich die Arbeit: zu jeder Lücke im Image genau eine Nachricht je Schritt.</summary>
+    [Fact]
+    public async Task ImageVulnerability_IsReportedOnce_WithAndWithoutANewerImage()
+    {
+        Kev(Ssh, Tls);
+        var waiting = Container("web", Tls);
+        var fixable = Container("proxy", Ssh);
+        NewImage(fixable);
+        ImagePackageSet[] sets = [Scanned(waiting), Scanned(fixable)];
+        var first = await Run(hours: 0);
+        Assert.Equal([(NotificationSeverity.Warning, false), (NotificationSeverity.Critical, true)],
+            first.Select(m => (m.Severity, m.Title.Contains("proxy"))).Order());
+        Assert.All(first, m => Assert.Equal(NotificationEvents.KevDetected, m.Event));
+        Assert.Empty(await Run(hours: 12));
+
+        NewImage(waiting);
+        Assert.Equal(NotificationEvents.FixAvailable, Assert.Single(await Run(hours: 24)).Event);
+        Assert.Empty(await Run(hours: 36));
+
+        // Wer auf das Update gewartet hat, bekommt ebenfalls nur die eine Nachricht
+        var accepted = Container("wiki", "CVE-2026-1003");
+        Kev("CVE-2026-1003");
+        Accept("CVE-2026-1003", null, untilFix: true);
+        sets = [Scanned(accepted)];
+        Assert.Empty(await Run(hours: 48));
+        NewImage(accepted);
+        Assert.Equal(NotificationEvents.FixAvailable, Assert.Single(await Run(hours: 60)).Event);
+        Assert.Empty(await Run(hours: 72));
+
+        async Task<List<Notification>> Run(double hours)
+        {
+            await _db.SaveChangesAsync();
+            await CveService.NotifyImageKevAsync(_db, _notifier, [.. sets], default);
+            await Watch(hours);
+            return Messages();
+        }
     }
 
     [Fact]
@@ -400,7 +473,14 @@ public sealed class VulnStateTests : IDisposable
     private void Installed(string name, string source, string version) =>
         _db.InstalledApps.Add(new InstalledApp { Host = _host, Name = name, Version = version, Source = "dpkg", PackageId = source });
 
-    private ContainerInfo Container(string name, string cve)
+    private ImagePackageSet Scanned(ContainerInfo container)
+    {
+        var set = new ImagePackageSet { ImageId = container.ImageId!, Packages = "[]", Format = "dpkg" };
+        _db.ImagePackageSets.Add(set);
+        return set;
+    }
+
+    private ContainerInfo Container(string name, string cve, bool debian = false)
     {
         var container = new ContainerInfo
         {
@@ -408,7 +488,7 @@ public sealed class VulnStateTests : IDisposable
             Recreate = RecreateState.Ok,
         };
         _db.Containers.Add(container);
-        _db.ImageVulnerabilities.Add(new ImageVulnerability { ImageId = container.ImageId, CveId = cve, Package = "libfoo", InstalledVersion = "1", FoundAt = _now });
+        _db.ImageVulnerabilities.Add(new ImageVulnerability { ImageId = container.ImageId, CveId = cve, Package = "libfoo", InstalledVersion = "1", FoundAt = _now, DebianBuild = debian });
         return container;
     }
 

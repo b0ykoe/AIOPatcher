@@ -228,19 +228,26 @@ public sealed class ContainerRulesTests : IDisposable
             Content = new StringContent("{ \"results\": [ { \"vulns\": [ { \"id\": \"DEBIAN-" + Cve + "\" } ] } ] }", System.Text.Encoding.UTF8, "application/json"),
         }), new AIOPatcherOptions(), notifier, NullLogger<CveService>.Instance);
 
-        await service.ScanImagesAsync(_db, false, _now, default);
+        await Scan(hours: 0);
         Assert.Equal(Cve, (await _db.ImageVulnerabilities.SingleAsync()).CveId);
         Assert.False(notifier.Reader.TryRead(out _)); // gestoppt: kein Alarm
         Assert.Null(set.NotifiedKevCves);
 
         tool.State = "running";
         await _db.SaveChangesAsync();
-        await service.ScanImagesAsync(_db, false, _now.AddHours(12), default);
+        await Scan(hours: 12);
         Assert.True(notifier.Reader.TryRead(out var message));
         Assert.Contains("old-tool", message.Title);
+        Assert.Equal((NotificationEvents.KevDetected, NotificationSeverity.Critical), (message.Event, message.Severity)); // ein neueres Image liegt bereit
 
-        await service.ScanImagesAsync(_db, false, _now.AddHours(24), default);
+        await Scan(hours: 24);
         Assert.False(notifier.Reader.TryRead(out _)); // nur einmal
+
+        async Task Scan(int hours)
+        {
+            await service.ScanImagesAsync(_db, false, _now.AddHours(hours), default);
+            await FixWatch.RunAsync(_db, notifier, service, _now.AddHours(hours), default);
+        }
     }
 
     // --- Hilfen --------------------------------------------------------------------------------------

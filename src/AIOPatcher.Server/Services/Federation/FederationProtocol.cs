@@ -215,11 +215,12 @@ public sealed record SharesResponse(string InstanceName, string Version, string[
 
 /// <param name="HeldUpdates">Ab hier neuere Felder: Eine ältere Gegenstelle schickt sie nicht mit, dann gilt der Vorgabewert.</param>
 /// <param name="KevCves">Offene KEV-Lücken wie auf der Sicherheitsseite; null = ältere Gegenstelle, dann gilt KevUpdates.</param>
+/// <param name="KevNoFix">Noch ohne Fix; null = ältere Gegenstelle, dort stecken sie in KevCves.</param>
 public sealed record RemoteHostDto(
     Guid Id, string Name, string Hostname, string OsFamily, string? OsName, string? OsVersion, string? AgentVersion,
     DateTime? LastSeenAt, DateTime? LastScanAt, bool RebootRequired, int PendingUpdates, int SecurityUpdates, int KevUpdates,
     bool IsRevoked, string? Tags, bool Offline,
-    int HeldUpdates = 0, int ContainerUpdates = 0, int ProgramUpdates = 0, int? KevCves = null);
+    int HeldUpdates = 0, int ContainerUpdates = 0, int ProgramUpdates = 0, int? KevCves = null, int? KevNoFix = null, int? KevNotRelevant = null);
 
 public sealed record RemoteJobDto(
     Guid Id, Guid HostId, string HostName, string Type, string Scope, bool AllowReboot, string Status, string RequestedBy,

@@ -53,6 +53,10 @@ public sealed partial class CveLookupService(
         [System.Text.Json.Serialization.JsonIgnore]
         public bool HasNewImage => Update || Blocker is not null;
 
+        /// <summary>Das neuere Image könnte diese Lücke schließen. Hält die Distribution sie für unwichtig, kommt auch mit ihm kein Fix.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool HasFix => HasNewImage && State != VulnState.NotRelevant;
+
         /// <param name="rated">Die Distribution hält die Lücke bei diesem Paket für unwichtig (<see cref="VulnStates.IsRated(ImageVulnerability, HashSet{ValueTuple{string, string}})"/>).</param>
         public static AffectedContainer Of(ContainerInfo c, string hostName, string? package, ContainerUpdateState state, bool rated = false, string? distribution = null)
         {
@@ -60,7 +64,7 @@ public sealed partial class CveLookupService(
             var result = new AffectedContainer(c.HostId, hostName, c.Name, c.Image, package, state.IsUpdate(c), false, running, cleanup,
                 cleanup is null && state.HasNewImage(c) ? state.Blocker(c) : null, running ? null : c.FinishedAt, state.IsStackUpdate(c) ? state.Stack(c)!.Name : null,
                 Distribution: distribution);
-            return result with { State = VulnStates.Of(result.HasNewImage || cleanup is not null, rated) }; // Überbleibsel: entfernen hilft
+            return result with { State = VulnStates.Of(!rated && (result.HasNewImage || cleanup is not null), rated) }; // Überbleibsel: entfernen hilft
         }
     }
 
@@ -352,7 +356,7 @@ public sealed partial class CveLookupService(
         return rows
             .Select(r => AffectedContainer.Of(r.Container, r.HostName, $"{r.Package} {r.InstalledVersion}".Trim(), state, VulnStates.IsRated(r.Row, unimportant),
                 systems.GetValueOrDefault(r.Row.ImageId)))
-            .Select(c => c with { Acknowledged = acks.Any(a => a.Covers(c.HostId, now, c.HasNewImage)) })
+            .Select(c => c with { Acknowledged = acks.Any(a => a.Covers(c.HostId, now, c.HasFix)) })
             .DistinctBy(c => (c.HostId, c.Name, c.Package))
             .OrderByDescending(c => c.Running)
             .ThenByDescending(c => c.Update)

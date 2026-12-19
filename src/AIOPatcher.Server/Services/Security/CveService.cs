@@ -856,8 +856,9 @@ public sealed class CveService(
     }
 
     /// <summary>
-    /// Neue KEV-Treffer in einem Image melden (einmal je CVE und Image), mit den laufenden Containern, die es nutzen. Läuft
-    /// keiner, bleibt der Treffer offen: Gemeldet wird er, sobald einer wieder läuft. Ebenso, solange er auf allen Hosts akzeptiert ist.
+    /// Neue KEV-Treffer in einem Image melden, gegen die ein neueres Image bereitliegt (einmal je CVE und Image), mit den laufenden
+    /// Containern, die es nutzen. Läuft keiner, bleibt der Treffer offen: Gemeldet wird er, sobald einer wieder läuft. Ebenso, solange
+    /// er auf allen Hosts akzeptiert ist. Gibt es noch kein neueres Image, übernimmt <see cref="FixWatch"/>, sonst käme die Nachricht zweimal.
     /// </summary>
     public static async Task NotifyImageKevAsync(AppDbContext db, Notifier notifier, List<ImagePackageSet> sets, CancellationToken ct)
     {
@@ -866,8 +867,12 @@ public sealed class CveService(
         var imageIds = sets.Select(s => s.ImageId).ToList();
         var kevHits = await db.ImageVulnerabilities
             .Where(v => imageIds.Contains(v.ImageId))
-            .Join(db.CveInfos.Where(c => c.IsKev), v => v.CveId, c => c.Id, (v, c) => new { v.ImageId, v.CveId, c.KevName })
-            .ToListAsync(ct);
+            .Join(db.CveInfos.Where(c => c.IsKev), v => v.CveId, c => c.Id, (v, c) => new { v.ImageId, v.CveId, c.KevName, Row = v })
+            .AsNoTracking().ToListAsync(ct);
+        var unimportant = await DebianTracker.UnimportantAsync(db, kevHits.Select(h => h.CveId).Distinct().ToList(), ct);
+        var rated = kevHits.GroupBy(h => (h.ImageId, h.CveId)).Where(g => g.All(h => VulnStates.IsRated(h.Row, unimportant))).Select(g => g.Key).ToHashSet();
+        var watched = (await db.VulnerabilityWatches.AsNoTracking().Where(w => w.Container != "").Select(w => new { w.HostId, w.CveId, w.Container }).ToListAsync(ct))
+            .Select(w => (w.HostId, w.CveId, w.Container)).ToHashSet();
         foreach (var set in sets)
         {
             var current = kevHits.Where(h => h.ImageId == set.ImageId).DistinctBy(h => h.CveId).ToList();
@@ -877,11 +882,12 @@ public sealed class CveService(
             {
                 var containers = (await db.Containers.Include(c => c.Host).Where(c => c.ImageId == set.ImageId).ToListAsync(ct)).Where(ContainerRules.IsRunning).ToList();
                 var state = await ContainerUpdateState.LoadAsync(db, containers, ct);
-                var open = containers
-                    .Select(c => (Container: c, NewImage: CveLookupService.AffectedContainer.Of(c, c.Host!.Name, null, state).HasNewImage))
-                    .Select(c => (c.Container, Hits: fresh.Where(h => !acks[h.CveId].Any(a => a.Covers(c.Container.HostId, now, c.NewImage))).ToList()))
-                    .Where(o => o.Hits.Count > 0).ToList();
-                current = current.Where(h => !fresh.Contains(h) || open.Any(o => o.Hits.Contains(h))).ToList();
+                var affected = containers.SelectMany(c => fresh.Select(h => (Container: c, Hit: h,
+                        Fix: CveLookupService.AffectedContainer.Of(c, c.Host!.Name, null, state, rated.Contains((h.ImageId, h.CveId))).HasFix)))
+                    .Where(x => !acks[x.Hit.CveId].Any(a => !a.UntilFix && a.Covers(x.Container.HostId, now, x.Fix))).ToList();
+                current = current.Where(h => !fresh.Contains(h) || affected.Any(x => x.Hit == h)).ToList();
+                var open = affected.Where(x => x.Fix && !watched.Contains((x.Container.HostId, x.Hit.CveId, x.Container.Name)))
+                    .GroupBy(x => x.Container).Select(g => (Container: g.Key, Hits: g.Select(x => x.Hit).ToList())).ToList();
 
                 foreach (var group in open.GroupBy(o => o.Container.Host!.SiteId))
                 {

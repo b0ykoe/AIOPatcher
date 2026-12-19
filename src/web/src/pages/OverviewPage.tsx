@@ -13,7 +13,7 @@ import { useFeatures } from "../features";
 import { levelColor, levelOf } from "../components/metrics/charts";
 import { AssignPlanModal } from "../components/plans/AssignPlanModal";
 import { openSetupWizard } from "../components/SetupWizard";
-import { UpdateBadges } from "../components/UpdateBadges";
+import { KevAside, UpdateBadges } from "../components/UpdateBadges";
 import { UpdateBanner } from "../components/UpdateBanner";
 import { CardTitle, confirmAction, HostStatusLabel, JobStatusBadge, notifyError, notifySuccess, reportBulk, StatCard } from "../components/ui";
 import { TemplatePicker } from "./PlansPage";
@@ -103,7 +103,8 @@ export function OverviewPage() {
 
   const active = hosts.filter((h) => h.status !== "Revoked");
   const kev = active.filter((h) => openKev(h) > 0);
-  const kevPatchable = kev.filter((h) => h.kevUpdates > 0); // der Rest steckt in Containern, ist zurückgehalten oder hat kein Update
+  const kevPatchable = kev.filter((h) => h.kevUpdates > 0); // der Rest steckt in Containern, ist zurückgehalten oder der Host meldet den Fix noch nicht
+  const kevNoFix = active.filter((h) => (h.kevNoFix ?? 0) > 0);
   const security = active.filter((h) => h.securityUpdates > 0 && h.kevUpdates === 0);
   const reboot = active.filter((h) => h.rebootRequired);
   // Release ohne Sicherheitsunterstützung: zählt wie eine offene Lücke, nur dass kein Patch sie schließt.
@@ -221,6 +222,14 @@ export function OverviewPage() {
           <Button size="compact-xs" component={Link} to="/security?kev=1" variant="subtle" color="red">{t("simple.showRun")}</Button>
         </Group>
       ),
+    });
+  }
+  // Orange statt rot: Patchen hilft hier nicht, gesehen haben sollte es trotzdem jemand. Akzeptiert ist die Zeile weg.
+  if (kevNoFix.length > 0) {
+    todos.push({
+      key: "kevNoFix", color: "orange", icon: <IconBug size={14} />, title: t("simple.kevNoFixTitle", { count: kevNoFix.length }),
+      text: `${t("simple.kevNoFixText")} ${names(kevNoFix)}`,
+      action: <Button size="compact-xs" component={Link} to="/security?kev=1&fix=nofix" variant="subtle" color="orange">{t("simple.showRun")}</Button>,
     });
   }
   if (security.length > 0) {
@@ -371,7 +380,7 @@ export function OverviewPage() {
           <StatCard label={t("overview.pendingUpdates")} value={totalUpdates(o)} icon={<IconPackage size={20} />} color="cyan"
             hint={totalUpdates(o) > 0 ? t("updateState.breakdown", { system: o.pendingUpdates, containers: o.containerUpdates, programs: o.programUpdates ?? 0 }) : undefined} />
           <StatCard label={t("overview.securityUpdates")} value={o.securityUpdates} icon={<IconShieldExclamation size={20} />} color="pink" hint={o.hostsWithSecurityUpdates > 0 ? t("overview.onHosts", { count: o.hostsWithSecurityUpdates }) : undefined} />
-          <StatCard label={t("overview.kev")} value={openKev(o)} icon={<IconBug size={20} />} color="red" hint={o.kevHosts > 0 ? t("overview.onHosts", { count: o.kevHosts }) : undefined} />
+          <StatCard label={t("overview.kev")} value={openKev(o)} icon={<IconBug size={20} />} color="red" hint={<KevAside kev={o} hosts={o.kevHosts} />} />
           <StatCard label={t("overview.rebootRequired")} value={o.rebootRequired} icon={<IconRefresh size={20} />} color="yellow" />
           <StatCard label={t("overview.withAutoPatch")} value={`${o.autoPatchHosts} / ${o.hosts}`} icon={<IconClockPlay size={20} />} color="violet" />
         </SimpleGrid>

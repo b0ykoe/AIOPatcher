@@ -163,8 +163,12 @@ export interface UpdateCounts {
   securityUpdates: number;
   /** davon Updates, die eine aktiv ausgenutzte Lücke schließen: Patchen hilft sofort */
   kevUpdates: number;
-  /** offene, aktiv ausgenutzte Lücken wie auf der Sicherheitsseite (auch in Containern und ohne Update, ohne akzeptierte) */
+  /** offene, aktiv ausgenutzte Lücken wie auf der Sicherheitsseite, gegen die es etwas gibt (auch in Containern, ohne akzeptierte) */
   kevCves?: number | null;
+  /** davon getrennt: noch ohne Fix */
+  kevNoFix?: number | null;
+  /** davon getrennt: laut Distribution nicht relevant; zählt nicht, wird aber genannt */
+  kevNotRelevant?: number | null;
   containerUpdates?: number;
   programUpdates?: number;
   /** von Regeln zurückgehalten, in pendingUpdates nicht enthalten */
@@ -172,7 +176,7 @@ export interface UpdateCounts {
   heldSecurityUpdates?: number;
 }
 
-/** Offene KEV-Lücken; ältere geteilte Instanzen kennen nur die Zahl der Updates dazu. */
+/** Offene KEV-Lücken, gegen die es etwas gibt: nur die sind rot. Ältere geteilte Instanzen kennen nur die Zahl der Updates dazu. */
 export const openKev = (c: { kevUpdates: number; kevCves?: number | null }) => c.kevCves ?? c.kevUpdates;
 
 /** Alles, was sich installieren lässt: System, Container und Programme. */
@@ -896,8 +900,11 @@ export interface Overview {
   activeFreeze: { id: string; name: string; siteId: string | null; endsAt: string } | null;
   kevHosts: number;
   kevUpdates: number;
-  /** verschiedene offene KEV-Lücken, dieselbe Zahl wie auf der Sicherheitsseite */
+  /** verschiedene offene KEV-Lücken, dieselben Zahlen wie auf der Sicherheitsseite: mit Fix, ohne Fix, nicht relevant */
   kevCves?: number;
+  kevNoFix?: number;
+  kevNoFixHosts?: number;
+  kevNotRelevant?: number;
   containerUpdates: number;
   programUpdates?: number;
   heldUpdates?: number;

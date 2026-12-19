@@ -252,7 +252,7 @@ public sealed class RemoteSites(AppDbContext db, FederationClient client, Server
         }
     }
 
-    private void NotifyChanges(RemoteSite site, RemoteInstance instance, SiteSnapshot before, SiteSnapshot after)
+    public void NotifyChanges(RemoteSite site, RemoteInstance instance, SiteSnapshot before, SiteSnapshot after)
     {
         var old = before.Hosts.ToDictionary(h => h.Id);
         var where = L.T($"Geteilte Site {DisplayName(site)} ({instance.Name})", $"Shared site {DisplayName(site)} ({instance.Name})");
@@ -278,11 +278,17 @@ public sealed class RemoteSites(AppDbContext db, FederationClient client, Server
                     L.T($"{host.Name}: {host.SecurityUpdates} Sicherheitsupdates", $"{host.Name}: {host.SecurityUpdates} security updates"), where, NotificationSeverity.Warning);
             }
 
-            // Nach einem Update der Gegenstelle zählt sie anders (mit Containern): Das ist noch keine neue Lücke
+            // Nach einem Update der Gegenstelle zählt sie anders (mit Containern, ohne Fix getrennt): Das ist noch keine neue Lücke
             if (host.KevCves is { } kev && was.KevCves is { } wasKev ? kev > wasKev : host.KevUpdates > was.KevUpdates)
             {
                 Publish(site, NotificationEvents.KevDetected,
                     L.T($"{host.Name}: Lücke aus dem KEV-Katalog offen", $"{host.Name}: known exploited vulnerability open"), where, NotificationSeverity.Critical);
+            }
+
+            if (host.KevNoFix is { } noFix && was.KevNoFix is { } wasNoFix && noFix > wasNoFix)
+            {
+                Publish(site, NotificationEvents.KevDetected,
+                    L.T($"{host.Name}: aktiv ausgenutzte Lücke, noch ohne Fix", $"{host.Name}: actively exploited vulnerability, no fix yet"), where, NotificationSeverity.Warning);
             }
         }
     }

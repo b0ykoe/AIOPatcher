@@ -10,14 +10,14 @@ public enum VulnState
 {
     /// <summary>
     /// Es gibt etwas, das hilft: ein Update (auch ein zurückgehaltenes), ein neueres Image (auch eines, das sich nicht von hier
-    /// einspielen lässt) oder einen veröffentlichten Fix, den der Host noch nicht als Update meldet.
+    /// einspielen lässt) oder einen veröffentlichten Fix, den der Host noch nicht als Update meldet. Nur das ist rot.
     /// </summary>
     Fixable,
 
-    /// <summary>Betroffen, und noch gibt es keinen Fix.</summary>
+    /// <summary>Betroffen, und noch gibt es keinen Fix. Konform ist der Host bei einer KEV-Lücke erst, wenn sie jemand akzeptiert hat.</summary>
     NoFix,
 
-    /// <summary>Die Distribution führt das Paket als betroffen, hält die Lücke bei sich aber für unwichtig; ein Update kommt dafür nicht.</summary>
+    /// <summary>Die Distribution führt das Paket als betroffen, hält die Lücke bei sich aber für unwichtig; ein Update kommt dafür nicht. Zählt nicht, wird aber genannt.</summary>
     NotRelevant,
 }
 

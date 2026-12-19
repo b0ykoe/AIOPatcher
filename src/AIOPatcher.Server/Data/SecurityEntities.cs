@@ -224,6 +224,9 @@ public sealed class VulnerabilityWatch
     /// <summary>Seit wann die Distribution einen Fix veröffentlicht hat, den der Host noch nicht als Update meldet.</summary>
     public DateTime? PublishedAt { get; set; }
 
+    /// <summary>Dass sie hier offen ist, wurde schon gemeldet (nur KEV und nur, solange sie niemand akzeptiert hat).</summary>
+    public bool Reported { get; set; }
+
     /// <summary>Dass der veröffentlichte Fix nicht ankommt, wurde schon gemeldet.</summary>
     public bool StuckNotified { get; set; }
 }

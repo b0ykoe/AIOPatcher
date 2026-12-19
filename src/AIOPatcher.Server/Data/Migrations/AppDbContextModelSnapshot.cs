@@ -3309,6 +3309,9 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("Reported")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime>("Since")
                         .HasColumnType("TEXT");
 

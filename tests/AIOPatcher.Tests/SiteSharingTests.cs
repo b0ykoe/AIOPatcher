@@ -243,10 +243,14 @@ public sealed class SiteSharingTests : IDisposable
         Assert.Null(await service.HostDetailAsync(share, _secret.Id, CancellationToken.None)); // Host einer anderen Site
         Assert.Null(await service.FindShareAsync(peer, _shared.Id, _now.AddDays(31), CancellationToken.None)); // abgelaufen
 
+        _db.CveInfos.Add(new CveInfo { Id = "CVE-2026-3000", IsKev = true, KevName = "Example" });
+        _db.HostVulnerabilities.Add(new HostVulnerability { HostId = (await _db.Hosts.SingleAsync(h => h.Name == "web01")).Id, CveId = "CVE-2026-3000", Package = "foo", InstalledVersion = "1" });
+        await _db.SaveChangesAsync();
         var snapshot = await service.SnapshotAsync(share, _now, CancellationToken.None);
         var host = Assert.Single(snapshot.Hosts);
         Assert.Equal("web01", host.Name);
         Assert.Equal(1, host.SecurityUpdates);
+        Assert.Equal((0, 1, 0), (host.KevCves, host.KevNoFix, host.KevNotRelevant)); // KEV getrennt nach „Fix da“, „noch keiner“ und „nicht relevant“
 
         share.EndedAt = _now;
         await _db.SaveChangesAsync();
@@ -515,6 +519,39 @@ public sealed class SiteSharingTests : IDisposable
         peer.RevokedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
         Assert.Contains("Access ended", (await FederationGate.AuthenticateAsync(Signed(peerCert), _ca, access, _db)).Error);
+    }
+
+    /// <summary>Bei geteilten Sites dieselbe Einteilung: mit Fix kritisch, ohne eine Warnung. Zählt die Gegenstelle erst seit ihrem Update getrennt, ist das nichts Neues.</summary>
+    [Fact]
+    public void RemoteKev_AlarmsOnlyWhereThereIsAFix()
+    {
+        var notifier = new Notifier();
+        var remote = new RemoteSites(_db, null!, null!, null!, notifier, NullLogger<RemoteSites>.Instance);
+        var site = new RemoteSite { Name = "Firma X", CreatedBy = "admin:b" };
+        var instance = new RemoteInstance { Name = "A", BaseUrl = "https://a", CaFingerprint = "x", CaCertificatePem = "", ProtectedKey = "", CertificatePem = "", CreatedBy = "admin:b" };
+
+        Assert.Empty(Change((null, null, null), (1, 1, 1)));
+        Assert.Empty(Change((1, 1, 0), (1, 1, 1))); // nicht relevant: kein Anlass
+        Assert.Equal([NotificationSeverity.Warning], Change((0, 0, 0), (0, 1, 0)));
+        Assert.Equal([NotificationSeverity.Critical], Change((0, 1, 0), (1, 0, 0))); // der Fix ist da
+        Assert.Empty(Change((1, 1, 0), (0, 0, 0)));
+
+        List<NotificationSeverity> Change((int?, int?, int?) before, (int?, int?, int?) after)
+        {
+            remote.NotifyChanges(site, instance, Snapshot(before), Snapshot(after));
+            var messages = new List<NotificationSeverity>();
+            while (notifier.Reader.TryRead(out var message))
+            {
+                Assert.Equal(NotificationEvents.KevDetected, message.Event);
+                messages.Add(message.Severity);
+            }
+
+            return messages;
+        }
+
+        SiteSnapshot Snapshot((int? Fixable, int? NoFix, int? NotRelevant) kev) => new(Guid.Empty, "Firma X", _now,
+            [new RemoteHostDto(Guid.Empty, "web01", "web01", "Linux", null, null, null, _now, _now, false, 0, 0, 0, false, null, false,
+                KevCves: kev.Fixable, KevNoFix: kev.NoFix, KevNotRelevant: kev.NotRelevant)], []);
     }
 
     [Fact]

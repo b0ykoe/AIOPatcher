@@ -97,6 +97,7 @@ Use the status components, do not rebuild them: `HostStatusLabel`, `JobStatusBad
 ## 7. Badges
 
 - Variant: theme default (light); `filled` only for KEV, `outline` for tags and "accepted".
+- KEV (`KevBadge`): red and filled only where something helps, orange without a fix, gray when the distribution rates it not relevant.
 - Size: **`sm` in tables and lists**, `xs` in small tiles, `md` only in the header of a detail page.
 - One badge = one short state (1–3 words). Explanations belong in a tooltip.
 

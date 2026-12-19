@@ -17,13 +17,28 @@ namespace AIOPatcher.Server.Services;
 /// <param name="Containers">Container-Updates, siehe <see cref="ContainerRules.CountUpdatesAsync"/>.</param>
 /// <param name="Programs">Programme mit Update (winget).</param>
 /// <param name="KevUpdates">Systemupdates (ohne zurückgehaltene), die eine der <paramref name="KevCves"/> schließen: Patchen hilft sofort.</param>
-/// <param name="KevCves">Offene, aktiv ausgenutzte Lücken wie auf der Sicherheitsseite: auch in laufenden Containern und ohne
-/// Update, ohne akzeptierte.</param>
+/// <param name="KevCves">Offene, aktiv ausgenutzte Lücken, gegen die es etwas gibt (<see cref="VulnState.Fixable"/>): auch in laufenden
+/// Containern und zurückgehalten, ohne akzeptierte. Nur sie sind rot. Jede Lücke steht je Host in genau einer der drei Mengen.</param>
+/// <param name="KevNoFix">Offene, aktiv ausgenutzte Lücken, für die es noch keinen Fix gibt (<see cref="VulnState.NoFix"/>).</param>
+/// <param name="KevNotRelevant">Aktiv ausgenutzte Lücken, die die Distribution bei sich für unwichtig hält (<see cref="VulnState.NotRelevant"/>):
+/// zählen nirgends mit, werden aber genannt.</param>
 /// <param name="OldestSecurity">Seit wann das älteste Sicherheitsupdate aussteht. Zurückgehaltene zählen mit: Das Risiko bleibt.</param>
 public sealed record HostUpdates(int System, int Security, int Held, int HeldSecurity, int Containers, int Programs, int KevUpdates,
-    IReadOnlySet<string> KevCves, DateTime? OldestSecurity)
+    IReadOnlySet<string> KevCves, IReadOnlySet<string> KevNoFix, IReadOnlySet<string> KevNotRelevant, DateTime? OldestSecurity)
 {
-    public static readonly HostUpdates None = new(0, 0, 0, 0, 0, 0, 0, new HashSet<string>(), null);
+    public static readonly HostUpdates None = new(0, 0, 0, 0, 0, 0, 0, new HashSet<string>(), new HashSet<string>(), new HashSet<string>(), null);
+
+    /// <summary>Keine aktiv ausgenutzte Lücke mehr zu klären: Wogegen es nichts gibt, muss jemand gesehen und akzeptiert haben.</summary>
+    public bool KevSettled => KevCves.Count == 0 && KevNoFix.Count == 0;
+
+    /// <summary>Verschiedene Lücken über mehrere Hosts, jede einmal und dort, wo sie am meisten drängt: dieselben Zahlen wie auf der Sicherheitsseite.</summary>
+    public static (int Fixable, int NoFix, int NotRelevant) KevTotals(IReadOnlyCollection<HostUpdates> hosts)
+    {
+        var fixable = hosts.SelectMany(h => h.KevCves).ToHashSet();
+        var noFix = hosts.SelectMany(h => h.KevNoFix).Where(c => !fixable.Contains(c)).ToHashSet();
+        var rest = hosts.SelectMany(h => h.KevNotRelevant).Where(c => !fixable.Contains(c) && !noFix.Contains(c)).ToHashSet();
+        return (fixable.Count, noFix.Count, rest.Count);
+    }
 
     /// <summary>Stand je Host; jeder angefragte Host ist enthalten.</summary>
     public static async Task<Dictionary<Guid, HostUpdates>> LoadAsync(AppDbContext db, IReadOnlyCollection<Guid> hostIds, DateTime now, CancellationToken ct)
@@ -42,7 +57,8 @@ public sealed record HostUpdates(int System, int Security, int Held, int HeldSec
             var patterns = holds.PatternsFor(s.Key, s.Value);
             var all = updates[s.Key].Select(u => (Update: u, Held: HoldSet.IsHeld(patterns, u.Name))).ToList();
             var open = all.Where(u => !u.Held).Select(u => u.Update).ToList();
-            var cves = kev.GetValueOrDefault(s.Key) ?? None.KevCves;
+            var kevs = kev.GetValueOrDefault(s.Key) ?? [];
+            var cves = In(VulnState.Fixable);
             return new HostUpdates(
                 open.Count,
                 open.Count(u => u.IsSecurity),
@@ -52,17 +68,24 @@ public sealed record HostUpdates(int System, int Security, int Held, int HeldSec
                 programs.GetValueOrDefault(s.Key),
                 cves.Count == 0 ? 0 : open.Count(u => CveMapping.Split(u.Cves).Any(cves.Contains)),
                 cves,
+                In(VulnState.NoFix),
+                In(VulnState.NotRelevant),
                 all.Where(u => u.Update.IsSecurity).Min(u => (DateTime?)u.Update.FirstSeenAt));
+
+            HashSet<string> In(VulnState state) => kevs.Where(k => k.Value == state).Select(k => k.Key).ToHashSet();
         });
     }
 
-    /// <summary>Welche Hosts eine Lücke wirklich offen haben: nicht akzeptiert, und bei Containern nur, solange sie laufen.</summary>
-    private static Dictionary<Guid, HashSet<string>> KevByHost(IEnumerable<VulnerabilityEndpoints.VulnerabilityDto> list) => list
-        .SelectMany(v => v.Hosts.Where(h => !h.Acknowledged).Select(h => h.HostId)
-            .Concat(v.Containers.Where(c => c.Running && !c.Acknowledged).Select(c => c.HostId))
-            .Select(id => (Host: id, v.Cve)))
-        .GroupBy(x => x.Host)
-        .ToDictionary(g => g.Key, g => g.Select(x => x.Cve).ToHashSet());
+    /// <summary>
+    /// Welche Hosts eine Lücke wirklich offen haben: nicht akzeptiert, und bei Containern nur, solange sie laufen. Steckt sie
+    /// auf einem Host mehrfach, zählt der dringendste Stand.
+    /// </summary>
+    private static Dictionary<Guid, Dictionary<string, VulnState>> KevByHost(IEnumerable<VulnerabilityEndpoints.VulnerabilityDto> list) => list
+        .SelectMany(v => v.Hosts.Where(h => !h.Acknowledged).Select(h => (h.HostId, h.State))
+            .Concat(v.Containers.Where(c => c.Running && !c.Acknowledged).Select(c => (c.HostId, c.State)))
+            .Select(x => (x.HostId, x.State, v.Cve)))
+        .GroupBy(x => x.HostId)
+        .ToDictionary(g => g.Key, g => g.GroupBy(x => x.Cve).ToDictionary(c => c.Key, c => c.Min(x => x.State)));
 }
 
 /// <summary>Regeln zum Zurückhalten, einmal geladen für viele Hosts (Host, seine Site oder global; ohne abgelaufene).</summary>

@@ -271,7 +271,8 @@ tested against real systems, but against mocked APIs and unit tests):
   rated with **CISA KEV** (actively exploited) and **EPSS**; plus **vulnerabilities without an update** in installed packages
   (only KEV or EPSS ≥ 5 %, otherwise the kernel alone would be thousands of entries). Each one says what you can do:
   an update is there, no fix yet (with the distribution's reason, the mitigation recommended by CISA or Ubuntu and
-  **accept until an update is available**) or not relevant on Debian. As soon as a fix appears, you get a message.
+  **accept until an update is available**) or not relevant on Debian. As soon as a fix appears, you get a message. KEV is red
+  only where there is a fix; without one it is listed next to it in orange, and the host is compliant once you accept it.
 - **CVE lookup** with a **local CVE database** (all CVEs from the NVD data feeds, synced every 2 hours, full-text search
   without any outbound request): look up a CVE number or keyword (vendor, product, package): description and CVSS,
   fixed in which package version per Debian/Ubuntu release (OSV.dev) or by which KB per Windows version
@@ -325,7 +326,7 @@ tested against real systems, but against mocked APIs and unit tests):
     `/etc/os-release` and the dpkg/apk database into a temporary folder; nothing runs inside the container). The server
     matches it with OSV like the packages of a host and shows relevant vulnerabilities (KEV or EPSS of 5 % or more) per
     container. Supported: Debian, Ubuntu and Alpine based images; language packages (npm, pip, Go, Java) are not covered.
-    New KEV findings are reported like on hosts. A vulnerability that is only in stopped containers cannot be attacked right
+    New KEV findings are reported like on hosts: as an alarm when a newer image is available, otherwise once as a warning. A vulnerability that is only in stopped containers cannot be attacked right
     now: it does not count under *Security*, sends no notification and is shown separately.
   - **Self-built images** (Compose with `build:`): the agent reads `docker compose config` and the `FROM` lines of the
     Dockerfile; the server checks the base image of the last stage against the registry (*New base image*), and *Rebuild*

@@ -332,6 +332,8 @@ function CveDetail({ id }: { id: string }) {
   if (!data) return <Loader />;
 
   const main = data.scores[0];
+  // Rot nur, wo sich etwas tun lässt: Badge und Hinweis sagen dasselbe wie die Liste unter Sicherheit
+  const kevColor = urgencyColor([...data.hosts, ...(data.containers ?? []).filter(isActive)]);
   const rejected = data.status?.toLowerCase() === "rejected";
   const linuxFixes = data.fixes.filter((f) => f.source === "OSV");
   const windowsFixes = data.fixes.filter((f) => f.source === "MSRC");
@@ -368,8 +370,8 @@ function CveDetail({ id }: { id: string }) {
                 </Badge>
               </Tooltip>
             )}
-            {data.isKev && <Badge size="md" color="red" variant="filled">KEV</Badge>}
-            {data.kevRansomware && <Badge size="md" color="red">{t("security.ransomware")}</Badge>}
+            {data.isKev && <Badge size="md" color={kevColor} variant={kevColor === "red" ? "filled" : undefined}>KEV</Badge>}
+            {data.kevRansomware && <Badge size="md" color={kevColor}>{t("security.ransomware")}</Badge>}
             {data.epss !== null && (
               <Tooltip label={t("security.epssHint", { percentile: Math.round((data.epssPercentile ?? 0) * 100) })}>
                 <Badge size="md" color={epssColor(data.epss)}>EPSS {pct(data.epss)}</Badge>
@@ -422,7 +424,7 @@ function CveDetail({ id }: { id: string }) {
       </Card>
 
       {data.isKev && (
-        <Alert color={urgencyColor([...data.hosts, ...(data.containers ?? []).filter(isActive)])} icon={<IconBug size={18} />} title={t("cveLookup.kevTitle")}>
+        <Alert color={kevColor} icon={<IconBug size={18} />} title={t("cveLookup.kevTitle")}>
           {t("cveLookup.kevText", { date: date(data.kevDateAdded) })}
           {data.kevName && <Text size="sm" fw={600} mt={4}>{data.kevName}</Text>}
           {data.kevAction && (

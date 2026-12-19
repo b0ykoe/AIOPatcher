@@ -110,12 +110,14 @@ public sealed class DebianTrackerTests : IDisposable
         };
         _db.Hosts.Add(host);
         _db.HostVulnerabilities.AddRange(
-            new HostVulnerability { Host = host, CveId = "CVE-2004-0230", Package = "linux", InstalledVersion = "6.12.117-1", FoundAt = DateTime.UtcNow },
-            new HostVulnerability { Host = host, CveId = "CVE-2026-123158", Package = "openssh", InstalledVersion = "1:10.0p1-7", FoundAt = DateTime.UtcNow },
+            new HostVulnerability { Host = host, CveId = "CVE-2004-0230", Package = "linux", InstalledVersion = "6.12.117-1", FoundAt = DateTime.UtcNow, DebianBuild = true },
+            new HostVulnerability { Host = host, CveId = "CVE-2026-123158", Package = "openssh", InstalledVersion = "1:10.0p1-7", FoundAt = DateTime.UtcNow, DebianBuild = true },
+            new HostVulnerability { Host = host, CveId = "CVE-2019-6110", Package = "openssh", InstalledVersion = "1:9.9-1vendor1", FoundAt = DateTime.UtcNow },
             new HostVulnerability { Host = host, CveId = "CVE-2026-50000", Package = "linux", InstalledVersion = "6.12.117-1", FoundAt = DateTime.UtcNow });
         _db.DebianUrgencies.AddRange(
             new DebianCveUrgency { Source = "linux", CveId = "CVE-2004-0230", Urgency = "unimportant" },
-            new DebianCveUrgency { Source = "openssh", CveId = "CVE-2026-123158", Urgency = "unimportant" });
+            new DebianCveUrgency { Source = "openssh", CveId = "CVE-2026-123158", Urgency = "unimportant" },
+            new DebianCveUrgency { Source = "openssh", CveId = "CVE-2019-6110", Urgency = "unimportant" });
         _db.CveInfos.Add(new CveInfo { Id = "CVE-2026-123158", IsKev = true, KevName = "OpenSSH" });
         await _db.SaveChangesAsync();
 
@@ -123,6 +125,7 @@ public sealed class DebianTrackerTests : IDisposable
 
         Assert.True(Row(list, "CVE-2004-0230").Unimportant); // Debian: unwichtig → Dashboard blendet sie aus
         Assert.False(Row(list, "CVE-2026-50000").Unimportant); // nicht eingestuft → bleibt stehen
+        Assert.False(Row(list, "CVE-2019-6110").Unimportant); // Paket aus fremder Quelle → Debians Urteil gilt dafür nicht
         var kev = Row(list, "CVE-2026-123158");
         Assert.True(kev.Unimportant); // Urteil wird gezeigt …
         Assert.True(kev.IsKev); // … die Zeile selbst blendet das Dashboard aber nie aus

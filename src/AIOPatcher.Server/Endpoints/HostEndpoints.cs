@@ -61,7 +61,9 @@ public static class HostEndpoints
         int HeldSecurityUpdates = 0,
         int ProgramUpdates = 0,
         int KevCves = 0,
-        string? AgentUpdateReason = null);
+        string? AgentUpdateReason = null,
+        int KevNoFix = 0,
+        int KevNotRelevant = 0);
 
     /// <summary>Zuordnung zu einer Proxmox-VM bzw. einem Hetzner-Server, für Listen ("pve · VM 131").</summary>
     public sealed record HostMappingDto(Guid IntegrationId, string IntegrationName, IntegrationType Type, string ExternalId, bool Manual);
@@ -220,7 +222,10 @@ public static class HostEndpoints
         int HeldUpdates = 0,
         int ProgramUpdates = 0,
         int KevCves = 0,
-        IReadOnlyList<FirmwareUpdateDto>? Firmware = null);
+        IReadOnlyList<FirmwareUpdateDto>? Firmware = null,
+        int KevNoFix = 0,
+        int KevNoFixHosts = 0,
+        int KevNotRelevant = 0);
 
     /// <summary>OPNsense-Firewall mit offenem Firmware-Update (Einstellungen → Integrationen).</summary>
     public sealed record FirmwareUpdateDto(Guid Id, string Name, string? Current, string? Latest, int Packages);
@@ -377,6 +382,7 @@ public static class HostEndpoints
             {
                 PendingUpdates = state.System, SecurityUpdates = state.Security, HeldUpdates = state.Held, HeldSecurityUpdates = state.HeldSecurity,
                 ContainerUpdates = state.Containers, ProgramUpdates = state.Programs, KevUpdates = state.KevUpdates, KevCves = state.KevCves.Count,
+                KevNoFix = state.KevNoFix.Count, KevNotRelevant = state.KevNotRelevant.Count,
             };
 
             // Sicherheitsunterstützung des Releases: aus den gemeldeten Systemdaten, ohne Abfrage und ohne Schalter.
@@ -437,6 +443,7 @@ public static class HostEndpoints
             DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct);
         var updates = await HostUpdates.LoadAsync(db, summaries.Select(s => s.Id).ToList(), DateTime.UtcNow, ct);
         var hosts = await EnrichAsync(db, summaries, clock, agentStates, ct, updates);
+        var kev = HostUpdates.KevTotals(updates.Values);
         return new OverviewDto(
             Sites: await db.Sites.CountAsync(ct),
             Hosts: hosts.Count,
@@ -462,7 +469,10 @@ public static class HostEndpoints
             FailedJobs: await FailedJobsAsync(db, siteId, ct),
             HeldUpdates: hosts.Sum(h => h.HeldUpdates),
             ProgramUpdates: hosts.Sum(h => h.ProgramUpdates),
-            KevCves: updates.Values.SelectMany(u => u.KevCves).Distinct().Count(),
+            KevCves: kev.Fixable,
+            KevNoFix: kev.NoFix,
+            KevNoFixHosts: hosts.Count(h => h.KevNoFix > 0),
+            KevNotRelevant: kev.NotRelevant,
             Firmware: (await db.Integrations.AsNoTracking()
                     .Where(i => i.Type == IntegrationType.Opnsense && i.Enabled && (siteId == null || i.SiteId == null || i.SiteId == siteId))
                     .OrderBy(i => i.Name).ToListAsync(ct))
@@ -557,9 +567,11 @@ public static class HostEndpoints
         var sb = new System.Text.StringBuilder();
         string[] header = L.IsGerman
             ? ["Host", "Hostname", "Site", "System", "Version", "Status", "Agent", "Zuletzt gesehen (UTC)", "Zuletzt geprüft (UTC)", "Offene Updates",
-                "Security", "KEV", "Neustart nötig", "Auto-Patch", "Patch-Plan", "Eigene Updates", "Tags", "Container-Updates", "Programm-Updates", "Zurückgehalten"]
+                "Security", "KEV", "Neustart nötig", "Auto-Patch", "Patch-Plan", "Eigene Updates", "Tags", "Container-Updates", "Programm-Updates", "Zurückgehalten",
+                "KEV ohne Fix", "KEV nicht relevant"]
             : ["Host", "Hostname", "Site", "System", "Version", "Status", "Agent", "Last seen (UTC)", "Last scan (UTC)", "Pending updates",
-                "Security", "KEV", "Reboot required", "Auto-patch", "Patch plan", "Own updates", "Tags", "Container updates", "Program updates", "Held"];
+                "Security", "KEV", "Reboot required", "Auto-patch", "Patch plan", "Own updates", "Tags", "Container updates", "Program updates", "Held",
+                "KEV without fix", "KEV not relevant"];
         sb.AppendLine(Csv.Row(header, sep));
         foreach (var h in hosts)
         {
@@ -568,7 +580,7 @@ public static class HostEndpoints
                 h.Name, h.Hostname, h.SiteName, h.OsName ?? h.OsFamily.ToString(), h.OsVersion ?? "", h.Status.ToString(), h.AgentVersion ?? "",
                 Csv.Time(h.LastSeenAt), Csv.Time(h.LastScanAt), Csv.Num(h.PendingUpdates), Csv.Num(h.SecurityUpdates), Csv.Num(h.KevCves),
                 Csv.YesNo(h.RebootRequired), Csv.YesNo(h.AutoPatch.Enabled), h.ScheduledRunbook ?? "", Csv.YesNo(h.NativeAutoUpdatesEnabled), h.Tags ?? "",
-                Csv.Num(h.ContainerUpdates), Csv.Num(h.ProgramUpdates), Csv.Num(h.HeldUpdates),
+                Csv.Num(h.ContainerUpdates), Csv.Num(h.ProgramUpdates), Csv.Num(h.HeldUpdates), Csv.Num(h.KevNoFix), Csv.Num(h.KevNotRelevant),
             ], sep));
         }
 
