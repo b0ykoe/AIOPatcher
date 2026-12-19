@@ -31,6 +31,34 @@ Verbindliche Arbeitsweise in diesem Repository. Antworten an den Maintainer auf 
 - Jede Seite und jede UI-Änderung folgt [docs/STYLEGUIDE.md](docs/STYLEGUIDE.md) (Seitenaufbau, Abstände, Farben,
   Badges, Knöpfe, Werte mit Balken, Tabellen, Zustände). Die Checkliste am Ende gilt vor jedem UI-Commit.
 
+## Update-Stand: eine Quelle
+
+Ob etwas ein Update ist und wie viele es gibt, rechnet der Server an genau einer Stelle. Startseite, Listen, Host-Seite,
+Berichte, CSV, geteilte Sites, Pläne und Benachrichtigungen lesen dort und zählen nie selbst nach. Sonst zeigt eine
+Ansicht „Update verfügbar“ und die nächste nicht.
+
+| Frage | Quelle (`src/AIOPatcher.Server`) |
+| --- | --- |
+| Zahlen je Host: System, Security, zurückgehalten, Container, Programme, KEV | `Services/HostUpdates.cs` |
+| Ist ein Update zurückgehalten? | `HoldSet` in `Services/HostUpdates.cs` |
+| Container: neues Image, Update oder nicht, warum nicht | `Services/ContainerUpdateState.cs` |
+| Portainer-Stack: lässt er sich ausrollen, warum nicht | `PortainerHostStacks.BlockerOf` und `.Updates` |
+| KEV und Lücken (mit Containern, ohne akzeptierte) | `VulnerabilityEndpoints.ListAsync` |
+| Agent-Version: veraltet, läuft, gescheitert, nicht möglich | `AgentUpdateStates` in `Services/AgentUpdateStatus.cs` |
+
+- **Als Update zählt nur, was sich von hier aus installieren lässt.** Alles andere (zurückgehalten, gesperrt, angepinnt) steht
+  grau daneben, mit Grund, und zählt nicht mit.
+- **Web:** Zahlen kommen fertig vom Server. Anzeigen über `components/UpdateBadges.tsx`, Summen über `totalUpdates` und
+  `openKev` (`api.ts`), Container über `containers.ts`. Keine eigenen Filter wie `updates.length` oder `newImage && …`.
+- **Knopf und Zahl gehören zusammen:** Ein Knopf nimmt genau das mit, was seine Zahl zählt, und der Server lehnt ab, was
+  die Anzeige als gesperrt führt.
+- **Abgeschaltete Funktionen** lassen keine alten Ergebnisse stehen: verwerfen und in der Ansicht sagen, dass sie aus ist.
+- Neue Art von Update oder neue Ansicht: zuerst die Quelle erweitern, dann die Ansichten. `HostUpdatesTests` und
+  `PortainerPlanTests.EveryView_GivesTheSameAnswer` vergleichen die Ansichten miteinander; neue dort mit aufnehmen.
+- **Gemeinsame Methoden nicht direkt als Endpunkt eintragen**, wenn sie Parameter nur für Aufrufer im Server haben: ASP.NET will
+  sie aus der Anfrage lesen, und der Server startet im schlimmsten Fall nicht. Ein Lambda mit den echten Parametern davor
+  setzen. `ServerStartupTests` startet dafür den echten Server.
+
 ## Prüfen vor dem Commit
 
 - Server/Agent: `dotnet test tests/AIOPatcher.Tests` (laufenden Dev-Server vorher beenden, er sperrt die DLLs).
