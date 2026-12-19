@@ -200,6 +200,7 @@ builder.Services.AddScoped<AIOPatcher.Server.Services.Federation.SharingService>
 builder.Services.AddScoped<AIOPatcher.Server.Services.Federation.RemoteSites>();
 builder.Services.AddHostedService<AIOPatcher.Server.Services.Federation.FederationSync>();
 builder.Services.AddSingleton<ScanSchedule>();
+builder.Services.AddSingleton<AgentUpdateStates>();
 builder.Services.AddSingleton<UpdateChangelogs>();
 builder.Services.AddHttpClient("ai", c => c.Timeout = TimeSpan.FromMinutes(5)); // lokale Modelle brauchen etwas
 builder.Services.AddSingleton<AIOPatcher.Server.Services.Ai.AiClient>();

@@ -228,6 +228,45 @@ public sealed class AgentUpdateTests : IDisposable
         static (string, string?) Pair(AgentUpdateStatus.Result r) => (r.State, r.Reason);
     }
 
+    /// <summary>Host-Liste und Host-Seite dürfen sich nicht widersprechen: "veraltet" nur, wenn das Update auch kommt.</summary>
+    [Fact]
+    public async Task HostList_SaysWhyAnAgentStaysOld_AndFollowsTheLastOffer()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        db.Database.Migrate();
+        using var key = UpdateSigningKey.LoadOrCreate(Path.Combine(_dir, "ca"), NullLogger.Instance);
+        var downloads = Downloads(key, releaseSignature: false);
+        var now = DateTime.UtcNow;
+        var old = StatusHost("0.0.1");
+        var lite = StatusHost("1.0-lite");
+        (lite.Name, lite.CertificateThumbprint, lite.Site) = ("lite", "y", old.Site);
+        var revoked = StatusHost("0.0.1");
+        (revoked.Name, revoked.CertificateThumbprint, revoked.Site, revoked.IsRevoked) = ("gone", "z", old.Site, true);
+        db.Hosts.AddRange(old, lite, revoked);
+        await db.SaveChangesAsync();
+
+        Assert.Equal(("outdated", null), await Of(old, new AIOPatcherOptions()));
+        Assert.Equal((null, null), await Of(lite, new AIOPatcherOptions()));
+        Assert.Equal((null, null), await Of(revoked, new AIOPatcherOptions()));
+        Assert.Equal(("unavailable", "featureOff"), await Of(old, new AIOPatcherOptions { AgentAutoUpdate = false }));
+
+        db.AgentTasks.Add(new AgentTaskRecord { HostId = old.Id, Module = AgentModules.Agent, Action = ModuleActions.Update, Status = JobStatus.Succeeded, CreatedAt = now.AddHours(-9) });
+        db.AgentTasks.Add(new AgentTaskRecord { HostId = old.Id, Module = AgentModules.Agent, Action = ModuleActions.Update, Status = JobStatus.Running, CreatedAt = now.AddMinutes(-1) });
+        await db.SaveChangesAsync();
+        Assert.Equal(("updating", null), await Of(old, new AIOPatcherOptions()));
+
+        async Task<(string?, string?)> Of(ManagedHost host, AIOPatcherOptions options)
+        {
+            var states = new AgentUpdateStates(downloads, new FeatureFlags(options), new ScanSchedule());
+            var list = await HostEndpoints.EnrichAsync(db, await HostEndpoints.ProjectSummaries(db.Hosts, now.AddHours(-1)).ToListAsync(),
+                new ServerClock(new AIOPatcherOptions()), states, default);
+            var row = list.Single(h => h.Id == host.Id);
+            return (row.AgentUpdate, row.AgentUpdateReason);
+        }
+    }
+
     [Fact]
     public void Status_WaitingUntilNextOffer_UpdatingRightAfter_NowSkipsTheWait()
     {

@@ -101,7 +101,7 @@ export function HostsPage() {
     confirmAction({ title, message, confirmLabel: label, danger, onConfirm: run });
 
   // Veraltete oder gescheiterte Agents: allen das Update beim nächsten Abruf anbieten
-  const outdatedAgents = (hosts ?? []).filter((h) => h.agentUpdate === "outdated" || h.agentUpdate === "failed").length;
+  const outdatedAgents = (hosts ?? []).filter((h) => h.agentUpdate && h.agentUpdate !== "unavailable").length;
   const updateAllAgents = () =>
     confirmAction({
       title: t("hostsPage.agentsUpdateTitle"),
@@ -517,6 +517,8 @@ function HostHints({ host: h }: { host: HostSummary }) {
   if (held > 0) hints.push({ key: "held", label: t("updateState.held", { count: held }), node: <HeldBadge count={held} security={h.heldSecurityUpdates} /> });
   if (h.nativeAutoUpdatesEnabled) hints.push({ key: "native", label: t("hostsPage.native"), node: <Tooltip label={t("hostsPage.nativeHint")}><Badge size="sm" color="yellow">{t("hostsPage.native")}</Badge></Tooltip> });
   if (h.agentUpdate === "failed") hints.push({ key: "agent", label: t("hostsPage.agentFailed"), node: <Tooltip label={t("hostsPage.agentFailedHint")}><Badge size="sm" color="orange">{t("hostsPage.agentFailed")}</Badge></Tooltip> });
+  else if (h.agentUpdate === "updating") hints.push({ key: "agent", label: t("hostsPage.agentUpdating"), node: <Badge size="sm" color="blue">{t("hostsPage.agentUpdating")}</Badge> });
+  else if (h.agentUpdate === "unavailable") hints.push({ key: "agent", label: t("hostsPage.agentOutdated", { version: h.agentVersion }), node: <Tooltip label={t(`hostDetail.agentReason_${h.agentUpdateReason ?? "unknown"}`)} multiline maw={300}><Badge size="sm" color="gray">{t("hostsPage.agentOutdated", { version: h.agentVersion })}</Badge></Tooltip> });
   else if (h.agentUpdate === "outdated") hints.push({ key: "agent", label: t("hostsPage.agentOutdated", { version: h.agentVersion }), node: <Tooltip label={t("hostsPage.agentOutdatedHint")}><Badge size="sm" color="blue">{t("hostsPage.agentOutdated", { version: h.agentVersion })}</Badge></Tooltip> });
   const rest = hints.slice(2);
   return (

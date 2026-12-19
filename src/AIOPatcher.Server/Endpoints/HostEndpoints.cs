@@ -60,7 +60,8 @@ public static class HostEndpoints
         int HeldUpdates = 0,
         int HeldSecurityUpdates = 0,
         int ProgramUpdates = 0,
-        int KevCves = 0);
+        int KevCves = 0,
+        string? AgentUpdateReason = null);
 
     /// <summary>Zuordnung zu einer Proxmox-VM bzw. einem Hetzner-Server, für Listen ("pve · VM 131").</summary>
     public sealed record HostMappingDto(Guid IntegrationId, string IntegrationName, IntegrationType Type, string ExternalId, bool Manual);
@@ -336,8 +337,8 @@ public static class HostEndpoints
     /// "alle übrigen") samt nächstem Fenster, der Update-Stand (<see cref="HostUpdates"/>) und die letzte Auslastung.
     /// </summary>
     /// <param name="updates">Schon geladener Update-Stand; null = hier laden.</param>
-    public static async Task<List<HostSummaryDto>> EnrichAsync(AppDbContext db, IReadOnlyList<HostSummaryDto> summaries, ServerClock clock, CancellationToken ct,
-        Dictionary<Guid, HostUpdates>? updates = null)
+    public static async Task<List<HostSummaryDto>> EnrichAsync(AppDbContext db, IReadOnlyList<HostSummaryDto> summaries, ServerClock clock, AgentUpdateStates agentStates,
+        CancellationToken ct, Dictionary<Guid, HostUpdates>? updates = null)
     {
         var membership = await PatchPlans.ResolveAsync(db, ct);
         var planIds = membership.Values.Select(m => m.PlanId).Distinct().ToList();
@@ -355,10 +356,8 @@ public static class HostEndpoints
         var policies = await db.Hosts.AsNoTracking().Where(h => ids.Contains(h.Id) && h.ReportedPolicy != null)
             .Select(h => new { h.Id, h.ReportedPolicy }).ToDictionaryAsync(h => h.Id, h => PolicyReport.Parse(h.ReportedPolicy), ct);
         updates ??= await HostUpdates.LoadAsync(db, ids, DateTime.UtcNow, ct);
-        var latestAgent = AgentDownloads.AgentVersion;
-        var blockedAgents = await db.Hosts.AsNoTracking().Where(h => ids.Contains(h.Id) && h.AgentUpdateBlockedVersion == latestAgent)
-            .Select(h => h.Id).ToListAsync(ct);
         var now = DateTime.UtcNow;
+        var agents = await agentStates.LoadAsync(db, ids, now, ct);
         var today = DateOnly.FromDateTime(now);
 
         return summaries.Select(s =>
@@ -375,10 +374,12 @@ public static class HostEndpoints
 
             // Sicherheitsunterstützung des Releases: aus den gemeldeten Systemdaten, ohne Abfrage und ohne Schalter.
             s = s with { Support = DistroSupport.Status(s.OsName, s.OsVersion, null, today) };
-            if (s.AgentVersion is { } v && !v.EndsWith("-lite", StringComparison.Ordinal) && AgentDownloads.IsNewer(latestAgent, v))
+            if (s.Status != HostStatus.Revoked && agents.GetValueOrDefault(s.Id) is { } agent)
             {
-                s = s with { AgentUpdate = blockedAgents.Contains(s.Id) ? AgentUpdateStatus.Failed : "outdated" };
+                var hint = AgentHint(agent);
+                s = s with { AgentUpdate = hint, AgentUpdateReason = hint is null ? null : agent.Reason };
             }
+
             if (metrics.TryGetValue(s.Id, out var m) && m.Metrics is not null
                 && System.Text.Json.JsonSerializer.Deserialize(m.Metrics, PullJsonContext.Default.HostMetrics) is { } latest)
             {
@@ -406,17 +407,29 @@ public static class HostEndpoints
         }).ToList();
     }
 
+    /// <summary>
+    /// Agent-Version in der Host-Liste: null, wenn es nichts zu sagen gibt. Lite-Agents haben eine eigene Versionsnummer, ob sie
+    /// veraltet sind, weiß der Server nicht.
+    /// </summary>
+    private static string? AgentHint(AgentUpdateStatus.Result agent) => agent.State switch
+    {
+        AgentUpdateStatus.Current => null,
+        AgentUpdateStatus.Waiting => "outdated",
+        AgentUpdateStatus.Unavailable when agent.Reason is "lite" or "unknown" => null,
+        _ => agent.State,
+    };
+
     /// <summary>Mit siteId nur Hosts, Jobs und Patch-Pausen dieser Site (globale Pausen gelten mit); die Zahl der Sites bleibt gesamt.</summary>
-    private static async Task<IResult> GetOverview(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, CancellationToken ct) =>
-        Results.Ok(await OverviewAsync(siteId, db, options, clock, ct));
+    private static async Task<IResult> GetOverview(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, AgentUpdateStates agentStates, CancellationToken ct) =>
+        Results.Ok(await OverviewAsync(siteId, db, options, clock, agentStates, ct));
 
     /// <summary>(Öffentlich für Tests.)</summary>
-    public static async Task<OverviewDto> OverviewAsync(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, CancellationToken ct)
+    public static async Task<OverviewDto> OverviewAsync(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, AgentUpdateStates agentStates, CancellationToken ct)
     {
         var summaries = await ProjectSummaries(db.Hosts.Where(h => !h.IsRevoked && (siteId == null || h.SiteId == siteId)),
             DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct);
         var updates = await HostUpdates.LoadAsync(db, summaries.Select(s => s.Id).ToList(), DateTime.UtcNow, ct);
-        var hosts = await EnrichAsync(db, summaries, clock, ct, updates);
+        var hosts = await EnrichAsync(db, summaries, clock, agentStates, ct, updates);
         return new OverviewDto(
             Sites: await db.Sites.CountAsync(ct),
             Hosts: hosts.Count,
@@ -471,7 +484,7 @@ public static class HostEndpoints
             count == 1 ? failed[0].HostName : null);
     }
 
-    private static async Task<IResult> GetHosts(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, CancellationToken ct)
+    private static async Task<IResult> GetHosts(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, AgentUpdateStates agentStates, CancellationToken ct)
     {
         var query = db.Hosts.AsQueryable();
         if (siteId is not null)
@@ -479,7 +492,7 @@ public static class HostEndpoints
             query = query.Where(h => h.SiteId == siteId);
         }
 
-        var hosts = await EnrichAsync(db, await ProjectSummaries(query, DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, ct);
+        var hosts = await EnrichAsync(db, await ProjectSummaries(query, DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, agentStates, ct);
         return Results.Ok(hosts.OrderBy(h => h.SiteName).ThenBy(h => h.Name, StringComparer.OrdinalIgnoreCase));
     }
 
@@ -514,7 +527,7 @@ public static class HostEndpoints
     }
 
     /// <summary>Hostliste als CSV, im Umfang der gewählten Site (für eine Tabelle oder die Dokumentation).</summary>
-    private static async Task<IResult> HostsCsv(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, CancellationToken ct)
+    private static async Task<IResult> HostsCsv(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, AgentUpdateStates agentStates, CancellationToken ct)
     {
         var query = db.Hosts.AsQueryable();
         if (siteId is not null)
@@ -522,7 +535,7 @@ public static class HostEndpoints
             query = query.Where(h => h.SiteId == siteId);
         }
 
-        var hosts = (await EnrichAsync(db, await ProjectSummaries(query, DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, ct))
+        var hosts = (await EnrichAsync(db, await ProjectSummaries(query, DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, agentStates, ct))
             .OrderBy(h => h.SiteName).ThenBy(h => h.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -592,7 +605,7 @@ public static class HostEndpoints
         return Csv.File(sb.ToString(), Csv.FileName($"aiopatcher-{what}-{host.Name}-{DateTime.UtcNow:yyyy-MM-dd}.csv"));
     }
 
-    private static async Task<IResult> GetHost(Guid id, AppDbContext db, AIOPatcherOptions options, ServerClock clock, FeatureFlags features, AgentDownloads downloads,
+    private static async Task<IResult> GetHost(Guid id, AppDbContext db, AIOPatcherOptions options, ServerClock clock, FeatureFlags features, AgentUpdateStates agentStates,
         ScanSchedule schedule, CancellationToken ct)
     {
         var summary = await ProjectSummaries(db.Hosts.Where(h => h.Id == id), DateTime.UtcNow - options.OfflineAfter).SingleOrDefaultAsync(ct);
@@ -601,7 +614,7 @@ public static class HostEndpoints
             return Results.NotFound();
         }
 
-        summary = (await EnrichAsync(db, [summary], clock, ct))[0];
+        summary = (await EnrichAsync(db, [summary], clock, agentStates, ct))[0];
 
         var host = await db.Hosts.AsNoTracking().Include(h => h.Integration).SingleAsync(h => h.Id == id, ct);
         var updates = await db.PendingUpdates.Where(u => u.HostId == id)
@@ -623,10 +636,7 @@ public static class HostEndpoints
         var lastScanAt = await db.AgentTasks.AsNoTracking()
             .Where(t => t.HostId == id && t.Module == AgentModules.Updates && t.Action == ModuleActions.Scan && t.Status == JobStatus.Succeeded)
             .MaxAsync(t => (DateTime?)t.FinishedAt, ct);
-        var lastUpdateTask = await db.AgentTasks.AsNoTracking()
-            .Where(t => t.HostId == id && t.Module == AgentModules.Agent && t.Action == ModuleActions.Update)
-            .OrderByDescending(t => t.CreatedAt).FirstOrDefaultAsync(ct);
-        var status = AgentUpdateStatus.Evaluate(host, downloads, features, lastUpdateTask, DateTime.UtcNow, schedule.AgentUpdateInterval);
+        var status = (await agentStates.LoadAsync(db, [id], DateTime.UtcNow, ct))[id];
         var agentUpdate = new AgentUpdateDto(latest, host.AgentVersion is not null && !host.AgentVersion.EndsWith("-lite", StringComparison.Ordinal) && AgentDownloads.IsNewer(latest, host.AgentVersion),
             string.Equals(host.AgentUpdateBlockedVersion, latest, StringComparison.Ordinal),
             host.AgentUpdateOutcome, host.AgentUpdateFromVersion, host.AgentUpdateToVersion, host.AgentUpdateMessage, host.AgentUpdateAt,

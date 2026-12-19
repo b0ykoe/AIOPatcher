@@ -16,6 +16,8 @@ Written for users, not as a list of commits.
 - **Actively exploited vulnerabilities (KEV)** are counted the same on the overview, in the host list, in reports and on the
   security page: including running containers and vulnerabilities without an update, without accepted ones. The host page
   now mentions them too. Accepted vulnerabilities no longer trigger a notification.
+- **Agent version in the host list** now agrees with the host page: if an old agent cannot update itself (for example because
+  the switch is off), the badge is gray and says why, and **Update agents** no longer counts it. A running update is shown too.
 - **Held updates** no longer count as pending, because no patch job installs them. They appear next to the pending ones as
   "held", and plans no longer start a job if only held updates are left.
 - **Portainer stacks count the same everywhere:** stacks that cannot be redeployed (stopped in Portainer, environment not

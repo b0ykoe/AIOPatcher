@@ -189,8 +189,10 @@ export interface HostSummary extends UpdateCounts {
   osName: string | null;
   osVersion: string | null;
   agentVersion: string | null;
-  /** Agent älter als der Server ("outdated") bzw. Update dorthin gescheitert ("failed"); Lite-Agents nicht */
-  agentUpdate?: "outdated" | "failed" | null;
+  /** Agent älter als der Server: wartet, läuft gerade, gescheitert oder nicht möglich (agentUpdateReason); Lite-Agents nicht */
+  agentUpdate?: "outdated" | "updating" | "failed" | "unavailable" | null;
+  /** Grund zu "unavailable", Texte wie auf der Host-Seite (hostDetail.agentReason_*) */
+  agentUpdateReason?: AgentUpdateInfo["reason"];
   lastSeenAt: string | null;
   status: HostStatus;
   rebootRequired: boolean;

@@ -154,7 +154,8 @@ public sealed class HostMappingTests : IDisposable
             null, null, HostEndpoints.HostStatus.Online, false, false, 0, 0,
             new HostEndpoints.AutoPatchDto(false, PatchScope.Security, false, 0, new TimeOnly(3, 0), 0), null, null, 0, 0, h.IntegrationId != null);
 
-        var list = await HostEndpoints.EnrichAsync(_db, [Summary(warz), Summary(free)], new ServerClock(new AIOPatcher.Server.Options.AIOPatcherOptions()), CancellationToken.None);
+        var list = await HostEndpoints.EnrichAsync(_db, [Summary(warz), Summary(free)], new ServerClock(new AIOPatcher.Server.Options.AIOPatcherOptions()),
+            HostUpdatesTests.AgentStates(), CancellationToken.None);
 
         var mapping = list.Single(s => s.Id == warz.Id).Mapping;
         Assert.NotNull(mapping);

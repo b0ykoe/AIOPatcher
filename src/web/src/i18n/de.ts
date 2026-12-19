@@ -652,6 +652,7 @@ const de = {
     agentsUpdateSkipped_other: "{{count}} Agents können sich nicht selbst aktualisieren (Grund auf der Host-Seite).",
     agentOutdated: "Agent {{version}}",
     agentOutdatedHint: "Älter als der Server; aktualisiert sich automatisch. Auf der Host-Seite: Jetzt aktualisieren.",
+    agentUpdating: "Agent wird aktualisiert",
     agentFailed: "Agent-Update gescheitert",
     agentFailedHint: "Das Self-Update ist auf diesem Host gescheitert; Grund und \"Jetzt aktualisieren\" auf der Host-Seite.",
     selNoPlan: "Ohne Patch-Plan",

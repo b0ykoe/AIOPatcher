@@ -653,6 +653,7 @@ const en: Translation = {
     agentsUpdateSkipped_other: "{{count}} agents cannot update themselves (reason on the host page).",
     agentOutdated: "Agent {{version}}",
     agentOutdatedHint: "Older than the server; updates itself automatically. On the host page: Update now.",
+    agentUpdating: "Agent is updating",
     agentFailed: "Agent update failed",
     agentFailedHint: "The self-update failed on this host; reason and \"Update now\" on the host page.",
     selNoPlan: "Without patch plan",

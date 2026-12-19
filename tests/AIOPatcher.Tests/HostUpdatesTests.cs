@@ -167,10 +167,15 @@ public sealed class HostUpdatesTests : IDisposable
 
     // --- Hilfen --------------------------------------------------------------------------------------
 
-    private async Task<List<HostEndpoints.HostSummaryDto>> Summaries() => await HostEndpoints.EnrichAsync(_db,
-        await HostEndpoints.ProjectSummaries(_db.Hosts, _now.AddHours(-1)).ToListAsync(), new ServerClock(new AIOPatcherOptions()), default);
+    /// <summary>Stand der Agent-Version wie im Betrieb, ohne Agent-Dateien auf dem Server.</summary>
+    internal static AgentUpdateStates AgentStates(AIOPatcherOptions? options = null) =>
+        new(new AgentDownloads(options ?? new AIOPatcherOptions()), new FeatureFlags(options ?? new AIOPatcherOptions()), new ScanSchedule());
 
-    private Task<HostEndpoints.OverviewDto> Overview() => HostEndpoints.OverviewAsync(null, _db, new AIOPatcherOptions(), new ServerClock(new AIOPatcherOptions()), default);
+    private async Task<List<HostEndpoints.HostSummaryDto>> Summaries(AgentUpdateStates? agents = null) => await HostEndpoints.EnrichAsync(_db,
+        await HostEndpoints.ProjectSummaries(_db.Hosts, _now.AddHours(-1)).ToListAsync(), new ServerClock(new AIOPatcherOptions()), agents ?? AgentStates(), default);
+
+    private Task<HostEndpoints.OverviewDto> Overview() =>
+        HostEndpoints.OverviewAsync(null, _db, new AIOPatcherOptions(), new ServerClock(new AIOPatcherOptions()), AgentStates(), default);
 
     private Task<ReportEndpoints.PatchReport> Report() => ReportEndpoints.BuildAsync(_db, new AIOPatcherOptions(), null, 30, 14, default);
 

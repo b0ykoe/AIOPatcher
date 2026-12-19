@@ -71,7 +71,7 @@ public sealed class PolicyReportTests : IDisposable
         var summaries = await HostEndpoints.EnrichAsync(_db, [await _db.Hosts.Select(h => new HostEndpoints.HostSummaryDto(
             h.Id, h.SiteId, "Home", h.Name, h.Hostname, h.OsFamily, null, null, null, null, null, HostEndpoints.HostStatus.Online, false, false, 0, 0,
             new HostEndpoints.AutoPatchDto(false, PatchScope.Security, false, 0, new TimeOnly(3, 0), 0), null, null, 0, 0, false)).SingleAsync()],
-            new ServerClock(new AIOPatcherOptions()), default);
+            new ServerClock(new AIOPatcherOptions()), HostUpdatesTests.AgentStates(), default);
         Assert.Equal("Security", summaries.Single().Policy!.AllowPatch);
     }
 

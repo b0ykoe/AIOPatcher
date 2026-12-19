@@ -1,6 +1,7 @@
 using AIOPatcher.Contracts;
 using AIOPatcher.Server.Data;
 using AIOPatcher.Server.Services.Modules;
+using Microsoft.EntityFrameworkCore;
 
 namespace AIOPatcher.Server.Services;
 
@@ -78,5 +79,38 @@ public static class AgentUpdateStatus
         var asked = host.AgentUpdateRequestedAt is { } requested && (lastUpdateTask is null || requested > lastUpdateTask.CreatedAt);
         var next = lastUpdateTask is null || asked ? (DateTime?)null : lastUpdateTask.CreatedAt + (offerInterval ?? ServerModule.InventoryInterval);
         return new(Waiting, null, next > now ? next : null);
+    }
+}
+
+/// <summary>
+/// Stand der Agent-Version je Host, samt letztem Angebot. Host-Liste und Host-Seite fragen hier: Wo die eine "veraltet" sagt, darf
+/// die andere nicht "Update nicht möglich" sagen.
+/// </summary>
+public sealed class AgentUpdateStates(AgentDownloads downloads, FeatureFlags features, ScanSchedule schedule)
+{
+    public async Task<Dictionary<Guid, AgentUpdateStatus.Result>> LoadAsync(AppDbContext db, IReadOnlyCollection<Guid> hostIds, DateTime now, CancellationToken ct)
+    {
+        var hosts = await db.Hosts.AsNoTracking().Where(h => hostIds.Contains(h.Id)).ToListAsync(ct);
+        var states = hosts.ToDictionary(h => h.Id, h => Evaluate(h, null));
+
+        // Das letzte Angebot zählt nur, wo überhaupt eins ansteht (meist nirgends)
+        var waiting = states.Where(s => s.Value.State == AgentUpdateStatus.Waiting).Select(s => s.Key).ToList();
+        if (waiting.Count > 0)
+        {
+            var offers = (await db.AgentTasks.AsNoTracking()
+                    .Where(t => waiting.Contains(t.HostId) && t.Module == AgentModules.Agent && t.Action == ModuleActions.Update)
+                    .ToListAsync(ct))
+                .GroupBy(t => t.HostId)
+                .ToDictionary(g => g.Key, g => g.MaxBy(t => t.CreatedAt));
+            foreach (var host in hosts.Where(h => offers.ContainsKey(h.Id)))
+            {
+                states[host.Id] = Evaluate(host, offers[host.Id]);
+            }
+        }
+
+        return states;
+
+        AgentUpdateStatus.Result Evaluate(ManagedHost host, AgentTaskRecord? offer) =>
+            AgentUpdateStatus.Evaluate(host, downloads, features, offer, now, schedule.AgentUpdateInterval);
     }
 }
