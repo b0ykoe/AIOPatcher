@@ -213,10 +213,13 @@ public sealed record ShareInfo(Guid ShareId, Guid SiteId, string SiteName, Share
 
 public sealed record SharesResponse(string InstanceName, string Version, string[] Capabilities, IReadOnlyList<ShareInfo> Shares);
 
+/// <param name="HeldUpdates">Ab hier neuere Felder: Eine ältere Gegenstelle schickt sie nicht mit, dann gilt der Vorgabewert.</param>
+/// <param name="KevCves">Offene KEV-Lücken wie auf der Sicherheitsseite; null = ältere Gegenstelle, dann gilt KevUpdates.</param>
 public sealed record RemoteHostDto(
     Guid Id, string Name, string Hostname, string OsFamily, string? OsName, string? OsVersion, string? AgentVersion,
     DateTime? LastSeenAt, DateTime? LastScanAt, bool RebootRequired, int PendingUpdates, int SecurityUpdates, int KevUpdates,
-    bool IsRevoked, string? Tags, bool Offline);
+    bool IsRevoked, string? Tags, bool Offline,
+    int HeldUpdates = 0, int ContainerUpdates = 0, int ProgramUpdates = 0, int? KevCves = null);
 
 public sealed record RemoteJobDto(
     Guid Id, Guid HostId, string HostName, string Type, string Scope, bool AllowReboot, string Status, string RequestedBy,
@@ -224,7 +227,7 @@ public sealed record RemoteJobDto(
 
 public sealed record SiteSnapshot(Guid SiteId, string SiteName, DateTime GeneratedAt, IReadOnlyList<RemoteHostDto> Hosts, IReadOnlyList<RemoteJobDto> Jobs);
 
-public sealed record RemoteUpdateDto(string Name, string? CurrentVersion, string? AvailableVersion, bool IsSecurity, bool IsKev, string? Cves);
+public sealed record RemoteUpdateDto(string Name, string? CurrentVersion, string? AvailableVersion, bool IsSecurity, bool IsKev, string? Cves, bool IsHeld = false);
 
 /// <param name="Updates">null = nicht freigegeben (Datenumfang).</param>
 public sealed record RemoteHostDetail(RemoteHostDto Host, IReadOnlyList<RemoteUpdateDto>? Updates, IReadOnlyList<RemoteJobDto> Jobs);

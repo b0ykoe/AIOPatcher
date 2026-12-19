@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { ActionIcon, Affix, Badge, Button, Card, Checkbox, Group, Menu, Modal, MultiSelect, Paper, Stack, Switch, Table, TagsInput, Text, TextInput, Tooltip, Transition } from "@mantine/core";
 import {
   IconChevronDown,
@@ -17,7 +17,7 @@ import {
   IconTags,
   IconX,
 } from "@tabler/icons-react";
-import { api, formatRelative, formatWindowStart, splitTags, type BulkJobResult, type HostSummary, type JobType, type PatchScope } from "../api";
+import { api, formatRelative, formatWindowStart, openKev, splitTags, type BulkJobResult, type HostSummary, type JobType, type PatchScope } from "../api";
 import { useTranslation } from "react-i18next";
 import { useCan, useShell, useSimple } from "../App";
 import { useFeatures } from "../features";
@@ -28,6 +28,7 @@ import { UsageCompact } from "../components/metrics/charts";
 import { OsIcon } from "../components/OsIcon";
 import { PolicyBadges } from "../components/HostPolicy";
 import { MappingBadge } from "../components/MappingBadge";
+import { ContainerUpdatesBadge, HeldBadge, KevBadge, ProgramUpdatesBadge, UpdateBadges } from "../components/UpdateBadges";
 import { confirmAction, EmptyState, HostStatusLabel, notifyError, notifySuccess, PageHeader, reportBulk } from "../components/ui";
 
 export function HostsPage() {
@@ -199,9 +200,7 @@ export function HostsPage() {
                     </Group>
                     <Text size="xs" c="dimmed" truncate>{h.siteName} · {h.osName ?? h.osFamily} · {formatRelative(h.lastSeenAt)}</Text>
                     <Group gap="xs">
-                      {h.lastScanAt && <Badge size="sm" color={h.securityUpdates > 0 ? "pink" : "gray"}>{h.pendingUpdates} Updates{h.securityUpdates > 0 ? ` · ${h.securityUpdates} Sec` : ""}</Badge>}
-                      {h.kevUpdates > 0 && <Badge size="sm" color="red" variant="filled">KEV</Badge>}
-                      {h.containerUpdates > 0 && <ContainerUpdatesBadge hostId={h.id} count={h.containerUpdates} />}
+                      <UpdateBadges host={h} hostId={h.id} />
                       {h.rebootRequired && <Badge size="sm" color="yellow">{t("overview.rebootRequired")}</Badge>}
                       {h.scheduledRunbook && <Badge size="sm" color="violet" leftSection={<IconClock size={11} />}>{h.scheduledRunbook}</Badge>}
                       {h.mapping && <MappingBadge mapping={h.mapping} />}
@@ -505,24 +504,17 @@ function BulkTagsModal({ hostIds, known, opened, onClose, onSaved }: { hostIds: 
   );
 }
 
-/** "x Container-Updates" führt direkt zum Reiter Container des Hosts (die Zeile selbst öffnet die Update-Ansicht). */
-function ContainerUpdatesBadge({ hostId, count }: { hostId: string; count: number }) {
-  const { t } = useTranslation();
-  return (
-    <Badge component={Link} to={`/hosts/${hostId}?tab=containers`} onClick={(e) => e.stopPropagation()}
-      color="blue" size="sm" style={{ cursor: "pointer" }}>
-      {t("security.containerBadge", { count })}
-    </Badge>
-  );
-}
-
 /** Hinweise einer Zeile: die zwei wichtigsten als Badge, der Rest als "+n" mit Tooltip. */
 function HostHints({ host: h }: { host: HostSummary }) {
   const { t } = useTranslation();
   const hints: { key: string; node: React.ReactNode; label: string }[] = [];
-  if (h.kevUpdates > 0) hints.push({ key: "kev", label: "KEV", node: <Tooltip label={t("security.kevHint")}><Badge size="sm" color="red" variant="filled">KEV</Badge></Tooltip> });
+  const programs = h.programUpdates ?? 0;
+  const held = h.heldUpdates ?? 0;
+  if (openKev(h) > 0) hints.push({ key: "kev", label: "KEV", node: <KevBadge /> });
   if (h.rebootRequired) hints.push({ key: "reboot", label: t("jobType.reboot"), node: <Badge size="sm" color="yellow" leftSection={<IconRefresh size={12} />}>{t("jobType.reboot")}</Badge> });
   if (h.containerUpdates > 0) hints.push({ key: "containers", label: t("security.containerBadge", { count: h.containerUpdates }), node: <ContainerUpdatesBadge hostId={h.id} count={h.containerUpdates} /> });
+  if (programs > 0) hints.push({ key: "programs", label: t("updateState.programs", { count: programs }), node: <ProgramUpdatesBadge hostId={h.id} count={programs} /> });
+  if (held > 0) hints.push({ key: "held", label: t("updateState.held", { count: held }), node: <HeldBadge count={held} security={h.heldSecurityUpdates} /> });
   if (h.nativeAutoUpdatesEnabled) hints.push({ key: "native", label: t("hostsPage.native"), node: <Tooltip label={t("hostsPage.nativeHint")}><Badge size="sm" color="yellow">{t("hostsPage.native")}</Badge></Tooltip> });
   if (h.agentUpdate === "failed") hints.push({ key: "agent", label: t("hostsPage.agentFailed"), node: <Tooltip label={t("hostsPage.agentFailedHint")}><Badge size="sm" color="orange">{t("hostsPage.agentFailed")}</Badge></Tooltip> });
   else if (h.agentUpdate === "outdated") hints.push({ key: "agent", label: t("hostsPage.agentOutdated", { version: h.agentVersion }), node: <Tooltip label={t("hostsPage.agentOutdatedHint")}><Badge size="sm" color="blue">{t("hostsPage.agentOutdated", { version: h.agentVersion })}</Badge></Tooltip> });

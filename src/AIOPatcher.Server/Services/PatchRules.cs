@@ -21,12 +21,7 @@ public static class PatchRules
 
     /// <summary>Muster aller Regeln, die für den Host gelten (Host, seine Site oder global), ohne abgelaufene.</summary>
     public static async Task<List<string>> HoldsForHostAsync(AppDbContext db, ManagedHost host, DateTime now, CancellationToken ct) =>
-        await db.PackageHolds
-            .Where(h => (h.ExpiresAt == null || h.ExpiresAt > now)
-                        && (h.HostId == host.Id || (h.HostId == null && (h.SiteId == null || h.SiteId == host.SiteId))))
-            .Select(h => h.Pattern)
-            .Distinct()
-            .ToListAsync(ct);
+        (await HoldSet.LoadAsync(db, now, ct)).PatternsFor(host.Id, host.SiteId);
 
     /// <summary>KB-Nummer aus einem Windows-Update-Titel, z. B. "… (KB5034441)" → "KB5034441".</summary>
     public static string? KbOf(string title)

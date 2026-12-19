@@ -1,6 +1,6 @@
 // Site-Sharing zwischen AIOPatcher-Instanzen: Typen der API (Seite A: /api/sharing, Seite B: /api/remote-sites).
 import type { MantineColor } from "@mantine/core";
-import type { JobStatus } from "./api";
+import type { JobStatus, UpdateCounts } from "./api";
 
 export type ShareLevel = "View" | "Scan" | "Patch" | "Reboot";
 export const shareLevels: ShareLevel[] = ["View", "Scan", "Patch", "Reboot"];
@@ -113,6 +113,8 @@ export interface RemoteSiteItem {
   hostCount: number;
   pendingUpdates: number;
   securityUpdates: number;
+  containerUpdates?: number;
+  programUpdates?: number;
   rebootRequired: number;
   offlineHosts: number;
   createdAt: string;
@@ -121,7 +123,7 @@ export interface RemoteSiteItem {
   mirror: boolean;
 }
 
-export interface RemoteHost {
+export interface RemoteHost extends UpdateCounts {
   id: string;
   name: string;
   hostname: string;
@@ -130,11 +132,7 @@ export interface RemoteHost {
   osVersion: string | null;
   agentVersion: string | null;
   lastSeenAt: string | null;
-  lastScanAt: string | null;
   rebootRequired: boolean;
-  pendingUpdates: number;
-  securityUpdates: number;
-  kevUpdates: number;
   isRevoked: boolean;
   tags: string | null;
   offline: boolean;
@@ -175,6 +173,7 @@ export interface RemoteUpdate {
   availableVersion: string | null;
   isSecurity: boolean;
   isKev: boolean;
+  isHeld?: boolean;
   cves: string | null;
 }
 

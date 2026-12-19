@@ -6,13 +6,14 @@ import {
   IconCheck, IconRefresh, IconServer, IconShieldCheck, IconShieldExclamation, IconUsersGroup, IconWand,
 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, describeJob, formatDateTime, formatRelative, formatWindowStart, type BulkJobResult, type HostSummary, type Job, type Overview, type Runbook, type RunSummary } from "../api";
+import { api, describeJob, formatDateTime, formatRelative, formatWindowStart, openKev, totalUpdates, type BulkJobResult, type HostSummary, type Job, type Overview, type Runbook, type RunSummary } from "../api";
 import { useCan, useShell, useSimple } from "../App";
 import { useSiteScope } from "../siteScope";
 import { useFeatures } from "../features";
 import { levelColor, levelOf } from "../components/metrics/charts";
 import { AssignPlanModal } from "../components/plans/AssignPlanModal";
 import { openSetupWizard } from "../components/SetupWizard";
+import { UpdateBadges } from "../components/UpdateBadges";
 import { UpdateBanner } from "../components/UpdateBanner";
 import { CardTitle, confirmAction, HostStatusLabel, JobStatusBadge, notifyError, notifySuccess, reportBulk, StatCard } from "../components/ui";
 import { TemplatePicker } from "./PlansPage";
@@ -101,7 +102,8 @@ export function OverviewPage() {
   }
 
   const active = hosts.filter((h) => h.status !== "Revoked");
-  const kev = active.filter((h) => h.kevUpdates > 0);
+  const kev = active.filter((h) => openKev(h) > 0);
+  const kevPatchable = kev.filter((h) => h.kevUpdates > 0); // der Rest steckt in Containern, ist zurückgehalten oder hat kein Update
   const security = active.filter((h) => h.securityUpdates > 0 && h.kevUpdates === 0);
   const reboot = active.filter((h) => h.rebootRequired);
   // Release ohne Sicherheitsunterstützung: zählt wie eine offene Lücke, nur dass kein Patch sie schließt.
@@ -206,9 +208,17 @@ export function OverviewPage() {
 
   if (kev.length > 0) {
     todos.push({
-      key: "kev", color: "red", icon: <IconBug size={14} />, title: t("simple.kevTitle", { count: kev.length }), text: `${t("simple.kevText")} ${names(kev)}`,
-      action: can.operate && isOn("PatchJobs") && (
-        <Button size="compact-xs" color="red" onClick={() => run(kev.map((h) => h.id), "Patch", t("simple.kevTitle", { count: kev.length }), names(kev))}>{t("simple.patchNow")}</Button>
+      key: "kev", color: "red", icon: <IconBug size={14} />, title: t("simple.kevTitle", { count: kev.length }),
+      text: `${t(kevPatchable.length === kev.length ? "simple.kevText" : "simple.kevTextPartly")} ${names(kev)}`,
+      action: (
+        <Group gap={6} wrap="nowrap">
+          {kevPatchable.length > 0 && can.operate && isOn("PatchJobs") && (
+            <Button size="compact-xs" color="red" onClick={() => run(kevPatchable.map((h) => h.id), "Patch", t("simple.kevTitle", { count: kevPatchable.length }), names(kevPatchable))}>
+              {t("simple.patchNow")}
+            </Button>
+          )}
+          <Button size="compact-xs" component={Link} to="/security?kev=1" variant="subtle" color="red">{t("simple.showRun")}</Button>
+        </Group>
       ),
     });
   }
@@ -293,7 +303,7 @@ export function OverviewPage() {
           color={todos.length === 0 ? "teal" : todos[0].color}
           icon={todos.length === 0 ? <IconCircleCheck size={20} /> : <IconAlertTriangle size={20} />}
           title={todos.length === 0 ? t("simple.allGood") : t("simple.needsYou", { count: todos.length })}
-          subtitle={t("simple.status", { online: o?.online ?? 0, hosts: o?.hosts ?? 0, updates: o?.pendingUpdates ?? 0 })}
+          subtitle={t("simple.status", { online: o?.online ?? 0, hosts: o?.hosts ?? 0, updates: o ? totalUpdates(o) : 0 })}
         >
           {todos.slice(0, 3).map((todo) => (
             <Group key={todo.key} gap="xs" wrap="nowrap" justify="space-between">
@@ -348,9 +358,10 @@ export function OverviewPage() {
       {!simple && o && (
         <SimpleGrid cols={{ base: 2, md: 3, xl: 6 }} spacing="md">
           <StatCard label={t("overview.online")} value={`${o.online} / ${o.hosts}`} icon={<IconHeartbeat size={20} />} color="teal" hint={o.offline > 0 ? t("overview.offlineCount", { count: o.offline }) : undefined} />
-          <StatCard label={t("overview.pendingUpdates")} value={o.pendingUpdates} icon={<IconPackage size={20} />} color="cyan" hint={o.containerUpdates > 0 ? t("overview.plusContainers", { count: o.containerUpdates }) : undefined} />
+          <StatCard label={t("overview.pendingUpdates")} value={totalUpdates(o)} icon={<IconPackage size={20} />} color="cyan"
+            hint={totalUpdates(o) > 0 ? t("updateState.breakdown", { system: o.pendingUpdates, containers: o.containerUpdates, programs: o.programUpdates ?? 0 }) : undefined} />
           <StatCard label={t("overview.securityUpdates")} value={o.securityUpdates} icon={<IconShieldExclamation size={20} />} color="pink" hint={o.hostsWithSecurityUpdates > 0 ? t("overview.onHosts", { count: o.hostsWithSecurityUpdates }) : undefined} />
-          <StatCard label={t("overview.kev")} value={o.kevUpdates} icon={<IconBug size={20} />} color="red" hint={o.kevHosts > 0 ? t("overview.onHosts", { count: o.kevHosts }) : undefined} />
+          <StatCard label={t("overview.kev")} value={openKev(o)} icon={<IconBug size={20} />} color="red" hint={o.kevHosts > 0 ? t("overview.onHosts", { count: o.kevHosts }) : undefined} />
           <StatCard label={t("overview.rebootRequired")} value={o.rebootRequired} icon={<IconRefresh size={20} />} color="yellow" />
           <StatCard label={t("overview.withAutoPatch")} value={`${o.autoPatchHosts} / ${o.hosts}`} icon={<IconClockPlay size={20} />} color="violet" />
         </SimpleGrid>
@@ -405,12 +416,7 @@ function HostTile({ host: h }: { host: HostSummary }) {
         <HostStatusLabel status={h.status} />
       </Group>
       <Group gap="xs" mt="xs" wrap="wrap">
-        {h.pendingUpdates > 0
-          ? <Badge size="xs" color={h.kevUpdates > 0 ? "red" : h.securityUpdates > 0 ? "pink" : "gray"}>{h.pendingUpdates} Updates{h.securityUpdates > 0 ? ` · ${h.securityUpdates} Sec` : ""}</Badge>
-          : h.containerUpdates === 0 && <Badge size="xs" color="teal">{t("overview.upToDate")}</Badge>}
-        {h.containerUpdates > 0 && (
-          <Badge size="xs" color="blue" component={Link} to={`/hosts/${h.id}?tab=containers`} style={{ cursor: "pointer" }}>{t("security.containerBadge", { count: h.containerUpdates })}</Badge>
-        )}
+        <UpdateBadges host={h} hostId={h.id} size="xs" />
         {h.rebootRequired && <Badge size="xs" color="yellow">{t("overview.rebootRequired")}</Badge>}
       </Group>
       <Tooltip label={u ? t("metrics.measured", { when: formatRelative(u.at) }) : t("overview.noUsage")}>

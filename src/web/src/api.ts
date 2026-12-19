@@ -154,7 +154,32 @@ export interface AgentPolicyReport {
   disabledModules: string[] | null;
 }
 
-export interface HostSummary {
+/** Update-Stand eines Hosts. Gerechnet wird nur im Server (HostUpdates); ältere geteilte Instanzen schicken die optionalen Felder nicht mit. */
+export interface UpdateCounts {
+  lastScanAt: string | null;
+  /** Systemupdates, die ein Patch-Job installiert (ohne zurückgehaltene) */
+  pendingUpdates: number;
+  /** davon Sicherheitsupdates */
+  securityUpdates: number;
+  /** davon Updates, die eine aktiv ausgenutzte Lücke schließen: Patchen hilft sofort */
+  kevUpdates: number;
+  /** offene, aktiv ausgenutzte Lücken wie auf der Sicherheitsseite (auch in Containern und ohne Update, ohne akzeptierte) */
+  kevCves?: number | null;
+  containerUpdates?: number;
+  programUpdates?: number;
+  /** von Regeln zurückgehalten, in pendingUpdates nicht enthalten */
+  heldUpdates?: number;
+  heldSecurityUpdates?: number;
+}
+
+/** Offene KEV-Lücken; ältere geteilte Instanzen kennen nur die Zahl der Updates dazu. */
+export const openKev = (c: { kevUpdates: number; kevCves?: number | null }) => c.kevCves ?? c.kevUpdates;
+
+/** Alles, was sich installieren lässt: System, Container und Programme. */
+export const totalUpdates = (c: { pendingUpdates: number; containerUpdates?: number; programUpdates?: number }) =>
+  c.pendingUpdates + (c.containerUpdates ?? 0) + (c.programUpdates ?? 0);
+
+export interface HostSummary extends UpdateCounts {
   id: string;
   siteId: string;
   siteName: string;
@@ -167,17 +192,13 @@ export interface HostSummary {
   /** Agent älter als der Server ("outdated") bzw. Update dorthin gescheitert ("failed"); Lite-Agents nicht */
   agentUpdate?: "outdated" | "failed" | null;
   lastSeenAt: string | null;
-  lastScanAt: string | null;
   status: HostStatus;
   rebootRequired: boolean;
   nativeAutoUpdatesEnabled: boolean;
-  pendingUpdates: number;
-  securityUpdates: number;
   autoPatch: AutoPatch;
   scheduledRunbook: string | null;
   /** kommagetrennt, z. B. "db,prod" */
   tags: string | null;
-  kevUpdates: number;
   containerUpdates: number;
   /** mit Proxmox-VM bzw. Hetzner-Server verknüpft */
   mapped: boolean;
@@ -861,7 +882,11 @@ export interface Overview {
   activeFreeze: { id: string; name: string; siteId: string | null; endsAt: string } | null;
   kevHosts: number;
   kevUpdates: number;
+  /** verschiedene offene KEV-Lücken, dieselbe Zahl wie auf der Sicherheitsseite */
+  kevCves?: number;
   containerUpdates: number;
+  programUpdates?: number;
+  heldUpdates?: number;
   /** Hosts, die in keinem Patch-Plan sind (werden nicht automatisch gepatcht) */
   hostsWithoutPlan: number;
   /** Läufe, die auf einen Menschen warten: Freigabe vor einer Gruppe oder nach einem Fehler angehalten. */

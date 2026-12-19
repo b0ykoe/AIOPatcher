@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { Alert, Anchor, Badge, Button, Card, Group, Loader, Select, SimpleGrid, Stack, Table, Text } from "@mantine/core";
 import { IconAlertTriangle, IconBug, IconCircleCheck, IconDownload, IconListCheck, IconPrinter, IconShieldExclamation } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, formatDateTime } from "../api";
+import { api, formatDateTime, openKev } from "../api";
 import { useSiteScope } from "../siteScope";
 import { useReload } from "../reload";
 import { EmptyState, errorText, notifyError, PageHeader, StatCard } from "../components/ui";
@@ -20,6 +20,10 @@ interface ReportRow {
   pendingUpdates: number;
   securityUpdates: number;
   kevUpdates: number;
+  kevCves?: number;
+  heldUpdates?: number;
+  containerUpdates?: number;
+  programUpdates?: number;
   oldestSecurityDays: number | null;
   lastPatchedAt: string | null;
   jobsSucceeded: number;
@@ -35,7 +39,7 @@ interface PatchReport {
   to: string;
   siteName: string | null;
   slaDays: number;
-  summary: { hosts: number; compliant: number; compliancePercent: number; securityUpdates: number; kevUpdates: number; jobsSucceeded: number; jobsFailed: number };
+  summary: { hosts: number; compliant: number; compliancePercent: number; securityUpdates: number; kevUpdates: number; kevCves?: number; jobsSucceeded: number; jobsFailed: number };
   hosts: ReportRow[];
 }
 
@@ -117,7 +121,7 @@ export function ReportsPage() {
           <SimpleGrid cols={{ base: 2, md: 4 }} spacing="md">
             <StatCard label={t("reports.compliance")} value={`${s!.compliancePercent}%`} icon={<IconCircleCheck size={20} />} color={s!.compliancePercent >= 90 ? "teal" : s!.compliancePercent >= 70 ? "yellow" : "red"} hint={t("reports.compliantOf", { compliant: s!.compliant, total: s!.hosts })} />
             <StatCard label={t("overview.securityUpdates")} value={s!.securityUpdates} icon={<IconShieldExclamation size={20} />} color="pink" />
-            <StatCard label={t("overview.kev")} value={s!.kevUpdates} icon={<IconBug size={20} />} color="red" />
+            <StatCard label={t("overview.kev")} value={openKev(s!)} icon={<IconBug size={20} />} color="red" />
             <StatCard label={t("reports.patchJobs")} value={`${s!.jobsSucceeded} / ${s!.jobsFailed}`} icon={<IconListCheck size={20} />} color="violet" hint={t("reports.okFailed")} />
           </SimpleGrid>
 
@@ -149,10 +153,20 @@ export function ReportsPage() {
                           <Text size="xs" c="dimmed">{r.site}</Text>
                         </Table.Td>
                         <Table.Td><Text size="sm">{r.os}</Text></Table.Td>
-                        <Table.Td ta="right"><Text size="sm" style={tabular}>{r.pendingUpdates}</Text></Table.Td>
+                        <Table.Td ta="right">
+                          <Text size="sm" style={tabular}>{r.pendingUpdates}</Text>
+                          {/* Text statt Badges: Der Bericht wird gedruckt */}
+                          <Text size="xs" c="dimmed">
+                            {[
+                              r.containerUpdates ? t("security.containerBadge", { count: r.containerUpdates }) : null,
+                              r.programUpdates ? t("updateState.programs", { count: r.programUpdates }) : null,
+                              r.heldUpdates ? t("updateState.held", { count: r.heldUpdates }) : null,
+                            ].filter(Boolean).join(" · ")}
+                          </Text>
+                        </Table.Td>
                         <Table.Td ta="right">
                           <Group gap="xs" justify="flex-end" wrap="nowrap">
-                            {r.kevUpdates > 0 && <Badge size="sm" color="red" variant="filled">KEV</Badge>}
+                            {openKev(r) > 0 && <Badge size="sm" color="red" variant="filled">KEV</Badge>}
                             <Text size="sm" style={tabular}>{r.securityUpdates}</Text>
                           </Group>
                         </Table.Td>

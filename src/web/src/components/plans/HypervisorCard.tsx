@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { HostSummary } from "../../api";
 import { useCan } from "../../App";
 import { CardTitle } from "../ui";
+import { UpdateBadges } from "../UpdateBadges";
 import { isProxmoxHost } from "./planTemplates";
 
 /**
@@ -31,11 +32,7 @@ export function HypervisorCard({ hosts }: { hosts: HostSummary[] }) {
           <Group key={h.id} justify="space-between" wrap="wrap" gap="xs">
             <Group gap="xs" wrap="wrap" style={{ minWidth: 0 }}>
               <Anchor component={Link} to={`/hosts/${h.id}`} size="sm" fw={600}>{h.name}</Anchor>
-              {h.lastScanAt ? (
-                <Badge size="sm" color={h.securityUpdates > 0 ? "pink" : h.pendingUpdates > 0 ? "cyan" : "teal"}>
-                  {h.pendingUpdates > 0 ? t("hypervisors.updates", { count: h.pendingUpdates, security: h.securityUpdates }) : t("hypervisors.upToDate")}
-                </Badge>
-              ) : <Badge size="sm" color="gray">{t("hypervisors.notScanned")}</Badge>}
+              <UpdateBadges host={h} hostId={h.id} />
               {h.rebootRequired && <Badge size="sm" color="yellow">{t("overview.rebootRequired")}</Badge>}
               {h.planId
                 ? <Badge size="sm" color="violet" variant="outline">{h.scheduledRunbook}</Badge>

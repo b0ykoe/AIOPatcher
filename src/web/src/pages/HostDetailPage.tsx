@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { HostMonitoringCard } from "../components/monitoring/HostMonitoringCard";
 import { HostMonitoringStrip } from "../components/monitoring/HostMonitoringStrip";
 import { hasMonitoringProblem, productName } from "../components/monitoring/MonitoringShared";
@@ -13,6 +13,7 @@ import {
   IconLayoutDashboard,
   IconSettings,
   IconBan,
+  IconBug,
   IconChevronDown,
   IconInfoCircle,
   IconGauge,
@@ -29,12 +30,13 @@ import {
   IconShieldCheck,
   IconTrash,
 } from "@tabler/icons-react";
-import { api, ApiError, formatDateTime, kbArticleUrl, kbOf, splitTags, formatRelative, formatUptime, isActiveJob, type HostDetail, type Job, type JobType, type MonitoringHostRow, type PatchScope } from "../api";
+import { api, ApiError, formatDateTime, kbArticleUrl, kbOf, splitTags, formatRelative, formatUptime, isActiveJob, openKev, type HostDetail, type Job, type JobType, type MonitoringHostRow, type PatchScope } from "../api";
 import { HostJobQueue, notifyQueued } from "../components/JobQueue";
 import { HostScanCard } from "../components/ScanIntervals";
 import { HostPolicyCard } from "../components/HostPolicy";
 import { ChangelogModal } from "../components/ChangelogModal";
 import { HostUpdateSummaryCard } from "../components/UpdateSummary";
+import { HeldBadge } from "../components/UpdateBadges";
 import { useTranslation } from "react-i18next";
 import { useCan, useSimple } from "../App";
 import { useSiteScope } from "../siteScope";
@@ -210,6 +212,17 @@ export function HostDetailPage() {
       </Alert>,
     );
   }
+  // Dieselbe Zahl wie Startseite und Sicherheitsseite: auch Lücken in Containern und solche ohne Update
+  if (openKev(h) > 0) {
+    attention.push(
+      <Alert key="kev" color="red" icon={<IconBug size={18} />}>
+        <Group justify="space-between" gap="xs" wrap="wrap">
+          <Text size="sm">{t("updateState.kevOpen", { count: openKev(h) })}</Text>
+          <Button size="compact-xs" variant="light" color="red" component={Link} to={`/security?kev=1&q=${encodeURIComponent(h.name)}`}>{t("simple.showRun")}</Button>
+        </Group>
+      </Alert>,
+    );
+  }
   if (h.rebootRequired) {
     attention.push(
       <Alert key="reboot" color="yellow" icon={<IconRefresh size={18} />}>
@@ -349,7 +362,14 @@ export function HostDetailPage() {
               <Badge size="sm" color={h.securityUpdates > 0 ? "pink" : "gray"}>{h.pendingUpdates}</Badge>
             </Group>
           </Tabs.Tab>
-          <Tabs.Tab value="software" leftSection={<IconApps size={16} />}>{t("software.tab")}</Tabs.Tab>
+          <Tabs.Tab value="software" leftSection={<IconApps size={16} />}>
+            <Group gap={6} wrap="nowrap">
+              {t("software.tab")}
+              {(h.programUpdates ?? 0) > 0 && (
+                <Tooltip label={t("updateState.programs", { count: h.programUpdates })}><Badge size="sm" color="blue">{h.programUpdates}</Badge></Tooltip>
+              )}
+            </Group>
+          </Tabs.Tab>
           {host.containers.length > 0 && (
             <Tabs.Tab value="containers" leftSection={<IconBrandDocker size={16} />}>
               <Group gap={6} wrap="nowrap">
@@ -423,7 +443,10 @@ export function HostDetailPage() {
             ) : (
               <Stack gap={0}>
                 <Group justify="space-between" gap="xs" px="md" py="sm" wrap="wrap">
-                  <Text size="sm" c="dimmed">{t("hostDetail.updatesSummary", { pending: h.pendingUpdates, security: h.securityUpdates, when: formatRelative(h.lastScanAt) })}</Text>
+                  <Group gap="xs">
+                    <Text size="sm" c="dimmed">{t("hostDetail.updatesSummary", { pending: h.pendingUpdates, security: h.securityUpdates, when: formatRelative(h.lastScanAt) })}</Text>
+                    {(h.heldUpdates ?? 0) > 0 && <HeldBadge count={h.heldUpdates!} security={h.heldSecurityUpdates} />}
+                  </Group>
                   <Group gap="xs" wrap="nowrap">
                     {/* Windows: von Hand nachhelfen, wenn ein Update immer wieder scheitert */}
                     {!remoteId && <UpdateFixButtons hostId={h.id} os={h.osFamily} modules={host.modules} policy={h.policy} onQueued={() => void load()} />}

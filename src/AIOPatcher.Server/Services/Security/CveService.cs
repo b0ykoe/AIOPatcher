@@ -876,10 +876,13 @@ public sealed class CveService(
             update.MaxCvss = scored.Max(c => c.Cvss);
         }
 
-        // Pro Host: KEV-CVEs, die noch nicht gemeldet wurden
+        // Pro Host: KEV-CVEs, die noch nicht gemeldet wurden. Akzeptierte melden sich erst, wenn die Freigabe abläuft.
+        var now = DateTime.UtcNow;
+        var acks = (await db.VulnerabilityAcks.AsNoTracking().ToListAsync(ct)).ToLookup(a => a.CveId, StringComparer.OrdinalIgnoreCase);
         var kevByHost = updates.Where(u => u.IsKev)
             .GroupBy(u => u.HostId)
-            .ToDictionary(g => g.Key, g => g.SelectMany(u => CveMapping.Split(u.Cves)).Where(id => infos.GetValueOrDefault(id)?.IsKev == true).Distinct().ToList());
+            .ToDictionary(g => g.Key, g => g.SelectMany(u => CveMapping.Split(u.Cves))
+                .Where(id => infos.GetValueOrDefault(id)?.IsKev == true && !acks[id].Any(a => a.Covers(g.Key, now))).Distinct().ToList());
         var kevHostIds = kevByHost.Keys.ToList();
         var hosts = await db.Hosts.Include(h => h.Site).Where(h => h.NotifiedKevCves != null || kevHostIds.Contains(h.Id)).ToListAsync(ct);
         foreach (var host in hosts)

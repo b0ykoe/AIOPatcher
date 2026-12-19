@@ -18,7 +18,7 @@ public static class RemoteSiteEndpoints
         Guid Id, string Name, string RemoteName, string? LocalName, Guid InstanceId, string InstanceName, string BaseUrl, string? InstanceVersion,
         ShareLevel Level, string[] Data, DateTime? ExpiresAt, DateTime? SnapshotAt, DateTime? LastSyncAt, DateTime? LastSuccessAt, string? LastError,
         DateTime? EndedAt, string Status, int HostCount, int PendingUpdates, int SecurityUpdates, int RebootRequired, int OfflineHosts,
-        DateTime CreatedAt, string CreatedBy, bool Mirror);
+        DateTime CreatedAt, string CreatedBy, bool Mirror, int ContainerUpdates = 0, int ProgramUpdates = 0);
 
     public sealed record RemoteSiteDetailDto(RemoteSiteDto Site, SiteSnapshot? Snapshot);
 
@@ -67,7 +67,8 @@ public static class RemoteSiteEndpoints
         return new RemoteSiteDto(s.Id, RemoteSites.DisplayName(s), s.Name, s.LocalName, i.InstanceId, i.Name, i.BaseUrl, i.Version,
             s.Level, SharingEndpoints.DataNames(s.Data), s.ExpiresAt, s.SnapshotAt, i.LastSyncAt, i.LastSuccessAt, i.LastError,
             s.EndedAt, RemoteSites.Status(s, now), hosts.Count, hosts.Sum(h => h.PendingUpdates), hosts.Sum(h => h.SecurityUpdates),
-            hosts.Count(h => h.RebootRequired), hosts.Count(h => h.Offline), s.CreatedAt, s.CreatedBy, RemoteSites.CanMirror(s));
+            hosts.Count(h => h.RebootRequired), hosts.Count(h => h.Offline), s.CreatedAt, s.CreatedBy, RemoteSites.CanMirror(s),
+            hosts.Sum(h => h.ContainerUpdates), hosts.Sum(h => h.ProgramUpdates));
     }
 
     private static async Task<RemoteSite?> FindAsync(AppDbContext db, Guid id, CancellationToken ct) =>

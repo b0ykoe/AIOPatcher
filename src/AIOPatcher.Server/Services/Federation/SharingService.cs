@@ -268,10 +268,12 @@ public sealed class SharingService(
         List<RemoteUpdateDto>? updates = null;
         if (share.Data.HasFlag(ShareData.UpdateDetails))
         {
-            updates = await db.PendingUpdates.Where(u => u.HostId == hostId)
+            var held = (await HoldSet.LoadAsync(db, DateTime.UtcNow, ct)).PatternsFor(hostId, share.SiteId);
+            updates = (await db.PendingUpdates.Where(u => u.HostId == hostId)
                 .OrderByDescending(u => u.IsSecurity).ThenBy(u => u.Name)
-                .Select(u => new RemoteUpdateDto(u.Name, u.CurrentVersion, u.AvailableVersion, u.IsSecurity, u.IsKev, u.Cves))
-                .ToListAsync(ct);
+                .ToListAsync(ct))
+                .Select(u => new RemoteUpdateDto(u.Name, u.CurrentVersion, u.AvailableVersion, u.IsSecurity, u.IsKev, u.Cves, HoldSet.IsHeld(held, u.Name)))
+                .ToList();
         }
 
         var jobs = await JobsAsync(db.Jobs.Where(j => j.HostId == hostId), 20, ct);
@@ -297,16 +299,21 @@ public sealed class SharingService(
         return new RemoteJobDetail(job, lines);
     }
 
-    private static async Task<List<RemoteHostDto>> HostsAsync(IQueryable<ManagedHost> query, CancellationToken ct)
+    private async Task<List<RemoteHostDto>> HostsAsync(IQueryable<ManagedHost> query, CancellationToken ct)
     {
         var rows = await query.OrderBy(h => h.Name).Select(h => new
         {
             h.Id, h.Name, h.Hostname, h.OsFamily, h.OsName, h.OsVersion, h.AgentVersion, h.LastSeenAt, h.LastScanAt, h.RebootRequired,
-            Pending = h.PendingUpdates.Count, Security = h.PendingUpdates.Count(u => u.IsSecurity), Kev = h.PendingUpdates.Count(u => u.IsKev),
             h.IsRevoked, h.Tags, Offline = h.OfflineNotifiedAt != null,
         }).ToListAsync(ct);
-        return rows.Select(h => new RemoteHostDto(h.Id, h.Name, h.Hostname, h.OsFamily.ToString(), h.OsName, h.OsVersion, h.AgentVersion,
-            h.LastSeenAt, h.LastScanAt, h.RebootRequired, h.Pending, h.Security, h.Kev, h.IsRevoked, h.Tags, h.Offline)).ToList();
+        var updates = await HostUpdates.LoadAsync(db, rows.Select(h => h.Id).ToList(), DateTime.UtcNow, ct);
+        return rows.Select(h =>
+        {
+            var open = updates[h.Id];
+            return new RemoteHostDto(h.Id, h.Name, h.Hostname, h.OsFamily.ToString(), h.OsName, h.OsVersion, h.AgentVersion,
+                h.LastSeenAt, h.LastScanAt, h.RebootRequired, open.System, open.Security, open.KevUpdates, h.IsRevoked, h.Tags, h.Offline,
+                open.Held, open.Containers, open.Programs, open.KevCves.Count);
+        }).ToList();
     }
 
     private static async Task<List<RemoteJobDto>> JobsAsync(IQueryable<PatchJob> query, int limit, CancellationToken ct)

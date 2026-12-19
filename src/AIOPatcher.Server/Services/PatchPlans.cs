@@ -134,7 +134,10 @@ public static class PatchPlans
         return PatchRules.SplitTags(group.MemberTags).Any(t => tags.Contains(t, StringComparer.Ordinal));
     }
 
-    /// <summary>Frischer Scan zeigt nichts Offenes in diesem Umfang und kein (erlaubter) Neustart steht aus: kein Job nötig.</summary>
+    /// <summary>
+    /// Frischer Scan zeigt nichts Offenes in diesem Umfang und kein (erlaubter) Neustart steht aus: kein Job nötig.
+    /// Zurückgehaltene Updates zählen nicht, der Job würde sie ohnehin auslassen.
+    /// </summary>
     public static async Task<bool> NothingToDoAsync(AppDbContext db, ManagedHost host, PatchScope scope, bool allowReboot, DateTime now, CancellationToken ct)
     {
         if (host.LastScanAt is null || now - host.LastScanAt > FreshScan)
@@ -153,7 +156,14 @@ public static class PatchPlans
             pending = pending.Where(u => u.IsSecurity);
         }
 
-        return !await pending.AnyAsync(ct);
+        var names = await pending.Select(u => u.Name).ToListAsync(ct);
+        if (names.Count == 0)
+        {
+            return true;
+        }
+
+        var held = await PatchRules.HoldsForHostAsync(db, host, now, ct);
+        return names.All(n => HoldSet.IsHeld(held, n));
     }
 
     /// <summary>

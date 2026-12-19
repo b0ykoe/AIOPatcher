@@ -225,13 +225,7 @@ public sealed class UpdatesServerModule : ServerModule
             ? System.Text.Json.JsonSerializer.Serialize(broken.Take(20).ToList(), PullJsonContext.Default.ListBrokenAptSource)
             : null;
         var newSecurity = await AgentEndpoints.ReplaceUpdatesAsync(context.Db, host, scan.Updates, context.Now, ct);
-        if (newSecurity.Count > 0)
-        {
-            context.Notifier.Publish(new Notification(NotificationEvents.NewSecurityUpdates,
-                L.T($"{host.Name}: {newSecurity.Count} neue Security-Updates", $"{host.Name}: {newSecurity.Count} new security updates"),
-                string.Join(", ", newSecurity.Take(10)) + (newSecurity.Count > 10 ? " …" : ""),
-                NotificationSeverity.Warning, host.SiteId, host.Id, $"/hosts/{host.Id}"));
-        }
+        await AgentEndpoints.NotifyNewSecurityAsync(context.Db, context.Notifier, host, newSecurity, context.Now, ct);
 
         return null;
     }

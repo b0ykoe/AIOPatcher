@@ -10,6 +10,14 @@ Written for users, not as a list of commits.
 
 ### Improved
 
+- **One update state for every view:** overview, host list, host page, hypervisor card, reports, CSV exports and shared sites now
+  read the same figures from the server. Container and program updates show up everywhere, not only on the host's tabs, and
+  the figure **Pending updates** adds up system, containers and programs.
+- **Actively exploited vulnerabilities (KEV)** are counted the same on the overview, in the host list, in reports and on the
+  security page: including running containers and vulnerabilities without an update, without accepted ones. The host page
+  now mentions them too. Accepted vulnerabilities no longer trigger a notification.
+- **Held updates** no longer count as pending, because no patch job installs them. They appear next to the pending ones as
+  "held", and plans no longer start a job if only held updates are left.
 - **Portainer stacks count the same everywhere:** stacks that cannot be redeployed (stopped in Portainer, environment not
   reachable, integration turned off, contains AIOPatcher or Portainer itself) no longer count as updates under
   **Inventory → Stacks**, in the integration settings and in notifications, just like in the host list and in plans. The
@@ -24,6 +32,16 @@ Written for users, not as a list of commits.
 
 - **Inventory → Stacks** offered **Update stack** for the stack AIOPatcher or Portainer itself runs in. That update would have
   switched itself off halfway; it is now blocked, please update such a stack by hand.
+
+### Upgrade notes
+
+- Figures can change after the update without anything having happened on your hosts: held updates drop out of **Pending
+  updates**, containers and programs come in, and KEV counts vulnerabilities instead of updates.
+- **Reports:** a host with an actively exploited vulnerability in a running container, or with one that has no update yet, is no
+  longer compliant. Accept the vulnerability on the security page if you can live with the risk. Held security updates keep
+  aging as before.
+- CSV exports have new columns at the end (container updates, program updates, held). The existing columns stay where they were.
+- Shared sites also send the number of container, program and held updates per host to the other instance.
 
 ## [0.25.0] - 2026-12-19
 

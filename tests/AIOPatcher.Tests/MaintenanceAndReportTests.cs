@@ -86,7 +86,8 @@ public sealed class ReportTests : IDisposable
         var fresh = Host("=fresh"); // Formel-Injektion in CSV abfangen
         _db.Hosts.AddRange(clean, overdue, kev, fresh);
         _db.PendingUpdates.Add(new PendingUpdate { Host = overdue, Name = "openssl", IsSecurity = true, FirstSeenAt = now.AddDays(-20) });
-        _db.PendingUpdates.Add(new PendingUpdate { Host = kev, Name = "xz", IsSecurity = true, IsKev = true, FirstSeenAt = now.AddDays(-1) });
+        _db.PendingUpdates.Add(new PendingUpdate { Host = kev, Name = "xz", IsSecurity = true, IsKev = true, Cves = "CVE-2024-3094", FirstSeenAt = now.AddDays(-1) });
+        _db.CveInfos.Add(new CveInfo { Id = "CVE-2024-3094", IsKev = true });
         _db.PendingUpdates.Add(new PendingUpdate { Host = fresh, Name = "curl", IsSecurity = true, FirstSeenAt = now.AddDays(-2) });
         _db.Jobs.Add(new PatchJob { Host = clean, Type = JobType.Patch, Status = JobStatus.Succeeded, RequestedBy = "scheduler", FinishedAt = now.AddDays(-3) });
         await _db.SaveChangesAsync();

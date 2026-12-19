@@ -56,7 +56,11 @@ public static class HostEndpoints
         HostMappingDto? Mapping = null,
         AgentPolicyReport? Policy = null,
         bool PlanExcluded = false,
-        SupportStatus? Support = null);
+        SupportStatus? Support = null,
+        int HeldUpdates = 0,
+        int HeldSecurityUpdates = 0,
+        int ProgramUpdates = 0,
+        int KevCves = 0);
 
     /// <summary>Zuordnung zu einer Proxmox-VM bzw. einem Hetzner-Server, für Listen ("pve · VM 131").</summary>
     public sealed record HostMappingDto(Guid IntegrationId, string IntegrationName, IntegrationType Type, string ExternalId, bool Manual);
@@ -208,7 +212,10 @@ public static class HostEndpoints
         int ContainerUpdates,
         int HostsWithoutPlan = 0,
         RunbookEndpoints.RunAttentionDto? Attention = null,
-        FailedJobsDto? FailedJobs = null);
+        FailedJobsDto? FailedJobs = null,
+        int HeldUpdates = 0,
+        int ProgramUpdates = 0,
+        int KevCves = 0);
 
     /// <summary>Fehlgeschlagene Jobs der letzten Tage (Startseite: „Was dich braucht"). Bei genau einem: der Job selbst.</summary>
     public sealed record FailedJobsDto(int Count, int Days, Guid? JobId, string? HostName);
@@ -295,7 +302,8 @@ public static class HostEndpoints
         op.MapDelete("/enrollment-tokens/{id:guid}", DeleteEnrollmentToken);
     }
 
-    private static IQueryable<HostSummaryDto> ProjectSummaries(IQueryable<ManagedHost> hosts, DateTime onlineSince) =>
+    /// <summary>Ohne Update-Zahlen; die ergänzt <see cref="EnrichAsync"/>. (Öffentlich für Tests.)</summary>
+    public static IQueryable<HostSummaryDto> ProjectSummaries(IQueryable<ManagedHost> hosts, DateTime onlineSince) =>
         hosts.Select(h => new HostSummaryDto(
             h.Id,
             h.SiteId,
@@ -314,20 +322,22 @@ public static class HostEndpoints
                 : HostStatus.Offline,
             h.RebootRequired,
             h.NativeAutoUpdatesEnabled,
-            h.PendingUpdates.Count,
-            h.PendingUpdates.Count(u => u.IsSecurity),
+            0, // Updates: HostUpdates, siehe EnrichAsync
+            0,
             new AutoPatchDto(false, PatchScope.Security, false, 0, new TimeOnly(3, 0), 0), // aus dem Patch-Plan, siehe EnrichAsync
             null,
             h.Tags,
-            h.PendingUpdates.Count(u => u.IsKev),
-            0, // Container-Updates: ContainerRules, siehe EnrichAsync
+            0,
+            0,
             h.IntegrationId != null && h.ExternalId != null));
 
     /// <summary>
     /// Nach dem Laden ergänzen, was sich nicht in SQL rechnen lässt: Patch-Plan des Hosts (ausgewählt, per Regel oder
-    /// "alle übrigen") samt nächstem Fenster, Container-Updates und die letzte Auslastung.
+    /// "alle übrigen") samt nächstem Fenster, der Update-Stand (<see cref="HostUpdates"/>) und die letzte Auslastung.
     /// </summary>
-    public static async Task<List<HostSummaryDto>> EnrichAsync(AppDbContext db, IReadOnlyList<HostSummaryDto> summaries, ServerClock clock, CancellationToken ct)
+    /// <param name="updates">Schon geladener Update-Stand; null = hier laden.</param>
+    public static async Task<List<HostSummaryDto>> EnrichAsync(AppDbContext db, IReadOnlyList<HostSummaryDto> summaries, ServerClock clock, CancellationToken ct,
+        Dictionary<Guid, HostUpdates>? updates = null)
     {
         var membership = await PatchPlans.ResolveAsync(db, ct);
         var planIds = membership.Values.Select(m => m.PlanId).Distinct().ToList();
@@ -344,7 +354,7 @@ public static class HostEndpoints
         var excluded = (await db.Hosts.AsNoTracking().Where(h => ids.Contains(h.Id) && h.PlanExcluded).Select(h => h.Id).ToListAsync(ct)).ToHashSet();
         var policies = await db.Hosts.AsNoTracking().Where(h => ids.Contains(h.Id) && h.ReportedPolicy != null)
             .Select(h => new { h.Id, h.ReportedPolicy }).ToDictionaryAsync(h => h.Id, h => PolicyReport.Parse(h.ReportedPolicy), ct);
-        var containerUpdates = await ContainerRules.CountUpdatesAsync(db, ids, ct);
+        updates ??= await HostUpdates.LoadAsync(db, ids, DateTime.UtcNow, ct);
         var latestAgent = AgentDownloads.AgentVersion;
         var blockedAgents = await db.Hosts.AsNoTracking().Where(h => ids.Contains(h.Id) && h.AgentUpdateBlockedVersion == latestAgent)
             .Select(h => h.Id).ToListAsync(ct);
@@ -354,7 +364,14 @@ public static class HostEndpoints
         return summaries.Select(s =>
         {
             // Weg des Agents: direkt (intern) oder über den Reverse Proxy
-            s = s with { Channel = channels.GetValueOrDefault(s.Id), Mapping = mappings.GetValueOrDefault(s.Id), Policy = policies.GetValueOrDefault(s.Id), PlanExcluded = excluded.Contains(s.Id), ContainerUpdates = containerUpdates.GetValueOrDefault(s.Id) };
+            s = s with { Channel = channels.GetValueOrDefault(s.Id), Mapping = mappings.GetValueOrDefault(s.Id), Policy = policies.GetValueOrDefault(s.Id), PlanExcluded = excluded.Contains(s.Id) };
+
+            var state = updates.GetValueOrDefault(s.Id) ?? HostUpdates.None;
+            s = s with
+            {
+                PendingUpdates = state.System, SecurityUpdates = state.Security, HeldUpdates = state.Held, HeldSecurityUpdates = state.HeldSecurity,
+                ContainerUpdates = state.Containers, ProgramUpdates = state.Programs, KevUpdates = state.KevUpdates, KevCves = state.KevCves.Count,
+            };
 
             // Sicherheitsunterstützung des Releases: aus den gemeldeten Systemdaten, ohne Abfrage und ohne Schalter.
             s = s with { Support = DistroSupport.Status(s.OsName, s.OsVersion, null, today) };
@@ -390,11 +407,17 @@ public static class HostEndpoints
     }
 
     /// <summary>Mit siteId nur Hosts, Jobs und Patch-Pausen dieser Site (globale Pausen gelten mit); die Zahl der Sites bleibt gesamt.</summary>
-    private static async Task<IResult> GetOverview(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, CancellationToken ct)
+    private static async Task<IResult> GetOverview(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, CancellationToken ct) =>
+        Results.Ok(await OverviewAsync(siteId, db, options, clock, ct));
+
+    /// <summary>(Öffentlich für Tests.)</summary>
+    public static async Task<OverviewDto> OverviewAsync(Guid? siteId, AppDbContext db, AIOPatcherOptions options, ServerClock clock, CancellationToken ct)
     {
-        var hosts = await EnrichAsync(db, await ProjectSummaries(db.Hosts.Where(h => !h.IsRevoked && (siteId == null || h.SiteId == siteId)),
-            DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct), clock, ct);
-        return Results.Ok(new OverviewDto(
+        var summaries = await ProjectSummaries(db.Hosts.Where(h => !h.IsRevoked && (siteId == null || h.SiteId == siteId)),
+            DateTime.UtcNow - options.OfflineAfter).ToListAsync(ct);
+        var updates = await HostUpdates.LoadAsync(db, summaries.Select(s => s.Id).ToList(), DateTime.UtcNow, ct);
+        var hosts = await EnrichAsync(db, summaries, clock, ct, updates);
+        return new OverviewDto(
             Sites: await db.Sites.CountAsync(ct),
             Hosts: hosts.Count,
             Online: hosts.Count(h => h.Status == HostStatus.Online),
@@ -411,12 +434,15 @@ public static class HostEndpoints
                 .OrderBy(f => f.SiteId != null).ThenByDescending(f => f.EndsAt)
                 .Select(f => new FreezeInfoDto(f.Id, f.Name, f.SiteId, f.EndsAt))
                 .FirstOrDefaultAsync(ct),
-            KevHosts: hosts.Count(h => h.KevUpdates > 0),
+            KevHosts: hosts.Count(h => h.KevCves > 0),
             KevUpdates: hosts.Sum(h => h.KevUpdates),
             ContainerUpdates: hosts.Sum(h => h.ContainerUpdates),
             HostsWithoutPlan: hosts.Count(h => h.PlanId is null && !h.PlanExcluded),
             Attention: await RunbookEndpoints.AttentionAsync(db, siteId, ct),
-            FailedJobs: await FailedJobsAsync(db, siteId, ct)));
+            FailedJobs: await FailedJobsAsync(db, siteId, ct),
+            HeldUpdates: hosts.Sum(h => h.HeldUpdates),
+            ProgramUpdates: hosts.Sum(h => h.ProgramUpdates),
+            KevCves: updates.Values.SelectMany(u => u.KevCves).Distinct().Count());
     }
 
     /// <summary>Wie viele Jobs sind zuletzt gescheitert? „Mit Fehlern erledigt" zählt bewusst nicht mit (das hält niemanden auf).</summary>
@@ -504,17 +530,18 @@ public static class HostEndpoints
         var sb = new System.Text.StringBuilder();
         string[] header = L.IsGerman
             ? ["Host", "Hostname", "Site", "System", "Version", "Status", "Agent", "Zuletzt gesehen (UTC)", "Zuletzt geprüft (UTC)", "Offene Updates",
-                "Security", "KEV", "Neustart nötig", "Auto-Patch", "Patch-Plan", "Eigene Updates", "Tags"]
+                "Security", "KEV", "Neustart nötig", "Auto-Patch", "Patch-Plan", "Eigene Updates", "Tags", "Container-Updates", "Programm-Updates", "Zurückgehalten"]
             : ["Host", "Hostname", "Site", "System", "Version", "Status", "Agent", "Last seen (UTC)", "Last scan (UTC)", "Pending updates",
-                "Security", "KEV", "Reboot required", "Auto-patch", "Patch plan", "Own updates", "Tags"];
+                "Security", "KEV", "Reboot required", "Auto-patch", "Patch plan", "Own updates", "Tags", "Container updates", "Program updates", "Held"];
         sb.AppendLine(Csv.Row(header, sep));
         foreach (var h in hosts)
         {
             sb.AppendLine(Csv.Row(
             [
                 h.Name, h.Hostname, h.SiteName, h.OsName ?? h.OsFamily.ToString(), h.OsVersion ?? "", h.Status.ToString(), h.AgentVersion ?? "",
-                Csv.Time(h.LastSeenAt), Csv.Time(h.LastScanAt), Csv.Num(h.PendingUpdates), Csv.Num(h.SecurityUpdates), Csv.Num(h.KevUpdates),
+                Csv.Time(h.LastSeenAt), Csv.Time(h.LastScanAt), Csv.Num(h.PendingUpdates), Csv.Num(h.SecurityUpdates), Csv.Num(h.KevCves),
                 Csv.YesNo(h.RebootRequired), Csv.YesNo(h.AutoPatch.Enabled), h.ScheduledRunbook ?? "", Csv.YesNo(h.NativeAutoUpdatesEnabled), h.Tags ?? "",
+                Csv.Num(h.ContainerUpdates), Csv.Num(h.ProgramUpdates), Csv.Num(h.HeldUpdates),
             ], sep));
         }
 
@@ -525,12 +552,13 @@ public static class HostEndpoints
     /// <summary>Offene Updates eines Hosts als CSV; scope=security nur die Security-Updates.</summary>
     private static async Task<IResult> HostUpdatesCsv(Guid id, string? scope, AppDbContext db, CancellationToken ct)
     {
-        var host = await db.Hosts.AsNoTracking().Where(h => h.Id == id).Select(h => new { h.Name, h.OsFamily }).SingleOrDefaultAsync(ct);
+        var host = await db.Hosts.AsNoTracking().Where(h => h.Id == id).Select(h => new { h.Name, h.OsFamily, h.SiteId }).SingleOrDefaultAsync(ct);
         if (host is null)
         {
             return Results.NotFound();
         }
 
+        var held = (await HoldSet.LoadAsync(db, DateTime.UtcNow, ct)).PatternsFor(id, host.SiteId);
         var onlySecurity = string.Equals(scope, "security", StringComparison.OrdinalIgnoreCase);
         var updates = await db.PendingUpdates.AsNoTracking()
             .Where(u => u.HostId == id && (!onlySecurity || u.IsSecurity))
@@ -544,9 +572,9 @@ public static class HostEndpoints
         var sb = new System.Text.StringBuilder();
         string[] header = L.IsGerman
             ? [windows ? "Update" : "Paket", "Installiert", windows ? "KB" : "Verfügbar", "Security", windows ? "Klassifizierung" : "Quelle",
-                "CVEs", "KEV", "CVSS", "EPSS", "Anstehend seit (UTC)"]
+                "CVEs", "KEV", "CVSS", "EPSS", "Anstehend seit (UTC)", "Zurückgehalten"]
             : [windows ? "Update" : "Package", "Installed", windows ? "KB" : "Available", "Security", windows ? "Classification" : "Source",
-                "CVEs", "KEV", "CVSS", "EPSS", "Pending since (UTC)"];
+                "CVEs", "KEV", "CVSS", "EPSS", "Pending since (UTC)", "Held"];
         sb.AppendLine(Csv.Row(header, sep));
         foreach (var u in updates)
         {
@@ -556,7 +584,7 @@ public static class HostEndpoints
                 u.Cves ?? "", Csv.YesNo(u.IsKev),
                 u.MaxCvss?.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) ?? "",
                 u.MaxEpss?.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture) ?? "",
-                Csv.Time(u.FirstSeenAt),
+                Csv.Time(u.FirstSeenAt), Csv.YesNo(HoldSet.IsHeld(held, u.Name)),
             ], sep));
         }
 
@@ -584,7 +612,7 @@ public static class HostEndpoints
         var holds = await PatchRules.HoldsForHostAsync(db, host, DateTime.UtcNow, ct);
         if (holds.Count > 0)
         {
-            updates = updates.Select(u => u with { IsHeld = HoldPatterns.IsHeld(holds, u.Name, PatchRules.KbOf(u.Name)) }).ToList();
+            updates = updates.Select(u => u with { IsHeld = HoldSet.IsHeld(holds, u.Name) }).ToList();
         }
         var addresses = await db.IpAddresses.Where(a => a.HostId == id)
             .OrderBy(a => a.InterfaceName).ThenBy(a => a.Address)

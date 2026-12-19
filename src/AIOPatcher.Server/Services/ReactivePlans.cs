@@ -182,14 +182,14 @@ public static class ReactivePlans
     {
         var hosts = await db.Hosts.AsNoTracking().Where(h => ids.Contains(h.Id)).Select(h => new { h.Id, h.SiteId, h.RebootRequired }).ToListAsync(ct);
         var updates = (await db.PendingUpdates.AsNoTracking().Where(u => ids.Contains(u.HostId)).ToListAsync(ct)).ToLookup(u => u.HostId);
-        var holds = await db.PackageHolds.AsNoTracking().Where(h => h.ExpiresAt == null || h.ExpiresAt > now).ToListAsync(ct);
+        var holds = await HoldSet.LoadAsync(db, now, ct);
         var result = new List<Match>();
         foreach (var host in hosts)
         {
             var wave = waveOf(host.Id);
-            var held = holds.Where(h => h.HostId == host.Id || (h.HostId is null && (h.SiteId is null || h.SiteId == host.SiteId))).Select(h => h.Pattern).ToList();
+            var held = holds.PatternsFor(host.Id, host.SiteId);
             var open = updates[host.Id]
-                .Where(u => (wave.Scope == PatchScope.All || u.IsSecurity) && !HoldPatterns.IsHeld(held, u.Name, PatchRules.KbOf(u.Name)))
+                .Where(u => (wave.Scope == PatchScope.All || u.IsSecurity) && !HoldSet.IsHeld(held, u.Name))
                 .ToList();
 
             foreach (var update in open)

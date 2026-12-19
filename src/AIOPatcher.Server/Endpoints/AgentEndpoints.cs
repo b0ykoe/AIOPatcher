@@ -221,13 +221,7 @@ public static class AgentEndpoints
         if (request.Updates is not null)
         {
             var newSecurity = await ReplaceUpdatesAsync(db, host, request.Updates, now, ct);
-            if (newSecurity.Count > 0)
-            {
-                notifier.Publish(new Notification(NotificationEvents.NewSecurityUpdates,
-                    L.T($"{host.Name}: {newSecurity.Count} neue Security-Updates", $"{host.Name}: {newSecurity.Count} new security updates"),
-                    string.Join(", ", newSecurity.Take(10)) + (newSecurity.Count > 10 ? " …" : ""),
-                    NotificationSeverity.Warning, host.SiteId, host.Id, $"/hosts/{host.Id}"));
-            }
+            await NotifyNewSecurityAsync(db, notifier, host, newSecurity, now, ct);
         }
 
         if (request.Software is not null)
@@ -573,6 +567,22 @@ public static class AgentEndpoints
             job.Summary ?? "",
             succeeded ? NotificationSeverity.Success : withErrors ? NotificationSeverity.Warning : NotificationSeverity.Critical,
             host.SiteId, host.Id, $"/jobs/{job.Id}"));
+    }
+
+    /// <summary>Neue Sicherheitsupdates melden. Zurückgehaltene stehen dabei, sind aber gekennzeichnet: Kein Patch-Job installiert sie. (Öffentlich für Tests.)</summary>
+    public static async Task NotifyNewSecurityAsync(AppDbContext db, Notifier notifier, ManagedHost host, List<string> names, DateTime now, CancellationToken ct)
+    {
+        if (names.Count == 0)
+        {
+            return;
+        }
+
+        var holds = await PatchRules.HoldsForHostAsync(db, host, now, ct);
+        var lines = names.Take(10).Select(n => HoldSet.IsHeld(holds, n) ? L.T($"{n} (zurückgehalten)", $"{n} (held)") : n);
+        notifier.Publish(new Notification(NotificationEvents.NewSecurityUpdates,
+            L.T($"{host.Name}: {names.Count} neue Security-Updates", $"{host.Name}: {names.Count} new security updates"),
+            string.Join(", ", lines) + (names.Count > 10 ? " …" : ""),
+            NotificationSeverity.Warning, host.SiteId, host.Id, $"/hosts/{host.Id}"));
     }
 
     /// <summary>Ersetzt die offenen Updates. Gibt die Namen neu aufgetauchter Security-Updates zurück (nicht beim ersten Scan).</summary>

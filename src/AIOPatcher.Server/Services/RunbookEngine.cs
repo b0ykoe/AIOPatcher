@@ -486,7 +486,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             {
                 if (item.SnapshotTakenAt is null && await PatchPlans.NothingToDoAsync(db, hosts[item.HostId!.Value], wave.Scope, wave.AllowReboot, now, ct))
                 {
-                    Finish(item, RunItemStatus.Skipped, L.T("Nichts zu tun: keine offenen Updates laut letztem Scan.", "Nothing to do: no pending updates according to the last scan."), now);
+                    Finish(item, RunItemStatus.Skipped, L.T("Nichts zu tun: laut letztem Scan kein Update, das installiert werden darf.", "Nothing to do: no update to install according to the last scan."), now);
                 }
                 else
                 {

@@ -18,9 +18,12 @@ public static class ReportEndpoints
     public sealed record ReportRow(
         Guid HostId, string Host, string Site, string Os, string Status, string? Tags,
         int PendingUpdates, int SecurityUpdates, int KevUpdates, int? OldestSecurityDays,
-        DateTime? LastPatchedAt, int JobsSucceeded, int JobsFailed, bool AutoPatch, bool RebootRequired, bool Compliant);
+        DateTime? LastPatchedAt, int JobsSucceeded, int JobsFailed, bool AutoPatch, bool RebootRequired, bool Compliant,
+        int HeldUpdates = 0, int HeldSecurityUpdates = 0, int ContainerUpdates = 0, int ProgramUpdates = 0, int KevCves = 0);
 
-    public sealed record ReportSummary(int Hosts, int Compliant, double CompliancePercent, int SecurityUpdates, int KevUpdates, int JobsSucceeded, int JobsFailed);
+    /// <param name="KevCves">Verschiedene offene KEV-Lücken über alle Hosts, wie auf Startseite und Sicherheitsseite.</param>
+    public sealed record ReportSummary(int Hosts, int Compliant, double CompliancePercent, int SecurityUpdates, int KevUpdates, int JobsSucceeded, int JobsFailed,
+        int KevCves = 0);
 
     public sealed record PatchReport(DateTime GeneratedAt, DateTime From, DateTime To, Guid? SiteId, string? SiteName, int SlaDays, ReportSummary Summary, IReadOnlyList<ReportRow> Hosts);
 
@@ -80,27 +83,26 @@ public static class ReportEndpoints
             .Select(h => new
             {
                 h.Id, h.Name, Site = h.Site!.Name, h.OsName, h.OsFamily, h.OsVersion, h.LastSeenAt, h.Tags, h.RebootRequired,
-                Pending = h.PendingUpdates.Count,
-                Security = h.PendingUpdates.Count(u => u.IsSecurity),
-                Kev = h.PendingUpdates.Count(u => u.IsKev),
-                OldestSecurity = h.PendingUpdates.Where(u => u.IsSecurity).Min(u => (DateTime?)u.FirstSeenAt),
                 // „Mit Fehlern erledigt" zählt als gepatcht: der Host hat die Updates bekommen, die gingen.
                 LastPatched = h.Jobs.Where(j => j.Type == JobType.Patch && (j.Status == JobStatus.Succeeded || j.Status == JobStatus.SucceededWithErrors)).Max(j => j.FinishedAt),
                 Succeeded = h.Jobs.Count(j => j.Type == JobType.Patch && (j.Status == JobStatus.Succeeded || j.Status == JobStatus.SucceededWithErrors) && j.FinishedAt >= from),
                 Failed = h.Jobs.Count(j => j.Type == JobType.Patch && j.Status == JobStatus.Failed && j.FinishedAt >= from),
             })
             .ToListAsync(ct);
+        var updates = await HostUpdates.LoadAsync(db, hosts.Select(h => h.Id).ToList(), now, ct);
         var plans = await PatchPlans.ResolveAsync(db, ct);
         var scheduled = (await db.Runbooks.Where(r => r.ScheduleEnabled).Select(r => r.Id).ToListAsync(ct)).ToHashSet();
 
         var rows = hosts
             .Select(h =>
             {
-                int? oldest = h.OldestSecurity is { } first ? (int)Math.Floor((now - first).TotalDays) : null;
-                var compliant = h.Kev == 0 && (oldest is null || oldest < sla);
+                var open = updates[h.Id];
+                int? oldest = open.OldestSecurity is { } first ? (int)Math.Floor((now - first).TotalDays) : null;
+                var compliant = open.KevCves.Count == 0 && (oldest is null || oldest < sla);
                 var status = h.LastSeenAt is null ? "Pending" : h.LastSeenAt >= onlineSince ? "Online" : "Offline";
-                return new ReportRow(h.Id, h.Name, h.Site, h.OsName ?? h.OsFamily.ToString(), status, h.Tags, h.Pending, h.Security, h.Kev, oldest,
-                    h.LastPatched, h.Succeeded, h.Failed, plans.TryGetValue(h.Id, out var plan) && scheduled.Contains(plan.PlanId), h.RebootRequired, compliant);
+                return new ReportRow(h.Id, h.Name, h.Site, h.OsName ?? h.OsFamily.ToString(), status, h.Tags, open.System, open.Security, open.KevUpdates, oldest,
+                    h.LastPatched, h.Succeeded, h.Failed, plans.TryGetValue(h.Id, out var plan) && scheduled.Contains(plan.PlanId), h.RebootRequired, compliant,
+                    open.Held, open.HeldSecurity, open.Containers, open.Programs, open.KevCves.Count);
             })
             .OrderBy(r => r.Compliant).ThenBy(r => r.Site).ThenBy(r => r.Host, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -113,7 +115,8 @@ public static class ReportEndpoints
             rows.Sum(r => r.SecurityUpdates),
             rows.Sum(r => r.KevUpdates),
             rows.Sum(r => r.JobsSucceeded),
-            rows.Sum(r => r.JobsFailed));
+            rows.Sum(r => r.JobsFailed),
+            updates.Values.SelectMany(u => u.KevCves).Distinct().Count());
 
         var siteName = siteId is null ? null : await db.Sites.Where(s => s.Id == siteId).Select(s => s.Name).FirstOrDefaultAsync(ct);
         return new PatchReport(now, from, now, siteId, siteName, sla, summary, rows);
@@ -230,16 +233,17 @@ public static class ReportEndpoints
         var sep = Csv.Separator;
         var sb = new StringBuilder();
         string[] header = L.IsGerman
-            ? ["Host", "Site", "System", "Status", "Tags", "Offene Updates", "Security", "KEV", "Älteste Security (Tage)", "Zuletzt gepatcht (UTC)", "Patches ok", "Patches fehlgeschlagen", "Auto-Patch", "Neustart nötig", "Konform"]
-            : ["Host", "Site", "System", "Status", "Tags", "Pending updates", "Security", "KEV", "Oldest security (days)", "Last patched (UTC)", "Patches ok", "Patches failed", "Auto-patch", "Reboot required", "Compliant"];
+            ? ["Host", "Site", "System", "Status", "Tags", "Offene Updates", "Security", "KEV", "Älteste Security (Tage)", "Zuletzt gepatcht (UTC)", "Patches ok", "Patches fehlgeschlagen", "Auto-Patch", "Neustart nötig", "Konform", "Container-Updates", "Programm-Updates", "Zurückgehalten"]
+            : ["Host", "Site", "System", "Status", "Tags", "Pending updates", "Security", "KEV", "Oldest security (days)", "Last patched (UTC)", "Patches ok", "Patches failed", "Auto-patch", "Reboot required", "Compliant", "Container updates", "Program updates", "Held"];
         sb.AppendLine(Csv.Row(header, sep));
         foreach (var r in report.Hosts)
         {
             string[] values =
             [
-                r.Host, r.Site, r.Os, r.Status, r.Tags ?? "", Csv.Num(r.PendingUpdates), Csv.Num(r.SecurityUpdates), Csv.Num(r.KevUpdates),
+                r.Host, r.Site, r.Os, r.Status, r.Tags ?? "", Csv.Num(r.PendingUpdates), Csv.Num(r.SecurityUpdates), Csv.Num(r.KevCves),
                 r.OldestSecurityDays?.ToString(CultureInfo.InvariantCulture) ?? "", r.LastPatchedAt?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "",
                 Csv.Num(r.JobsSucceeded), Csv.Num(r.JobsFailed), Csv.YesNo(r.AutoPatch), Csv.YesNo(r.RebootRequired), Csv.YesNo(r.Compliant),
+                Csv.Num(r.ContainerUpdates), Csv.Num(r.ProgramUpdates), Csv.Num(r.HeldUpdates),
             ];
             sb.AppendLine(Csv.Row(values, sep));
         }

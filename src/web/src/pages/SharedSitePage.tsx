@@ -5,9 +5,10 @@ import {
   IconAlertTriangle, IconBuildingCommunity, IconDots, IconPlayerPlay, IconRefresh, IconRotateClockwise, IconServer, IconShieldHalfFilled, IconShare, IconWifiOff,
 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, describeJob, formatDateTime, formatRelative, type Job, type JobStatus, type OsFamily } from "../api";
+import { api, describeJob, formatDateTime, formatRelative, totalUpdates, type Job, type JobStatus, type OsFamily } from "../api";
 import { Console } from "../components/Console";
 import { OsIcon } from "../components/OsIcon";
+import { UpdateBadges } from "../components/UpdateBadges";
 import { LevelBadge } from "../components/sharing/ShareDialog";
 import { CardTitle, confirmAction, DetailHeader, EmptyState, errorText, JobStatusBadge, notifyError, notifySuccess, PageHeader, StatCard } from "../components/ui";
 import { RemoteReadOnly, sharedSelection, useSiteScope } from "../siteScope";
@@ -332,10 +333,8 @@ export function SharedSitePage({ id, view, openHost }: { id: string; view: Share
                     </Group>
                   </Table.Td>
                   <Table.Td ta="right">
-                    <Group gap="xs" justify="flex-end" wrap="nowrap">
-                      {h.kevUpdates > 0 && <Badge size="sm" color="red" variant="filled">KEV</Badge>}
-                      {h.securityUpdates > 0 && <Badge size="sm" color="pink">{t("sharing.secCount", { count: h.securityUpdates })}</Badge>}
-                      <Text size="sm" style={{ fontVariantNumeric: "tabular-nums" }}>{h.pendingUpdates}</Text>
+                    <Group gap="xs" justify="flex-end">
+                      <UpdateBadges host={h} />
                     </Group>
                   </Table.Td>
                   <Table.Td><Text size="sm">{formatRelative(h.lastSeenAt)}</Text></Table.Td>
@@ -393,7 +392,8 @@ export function SharedSitePage({ id, view, openHost }: { id: string; view: Share
         {view === "overview" && (
           <SimpleGrid cols={{ base: 2, md: 4 }}>
             <StatCard label={t("sharing.statHosts")} value={site.hostCount} icon={<IconServer size={20} />} color="violet" />
-            <StatCard label={t("sharing.statSecurity")} value={site.securityUpdates} icon={<IconShieldHalfFilled size={20} />} color="pink" />
+            <StatCard label={t("sharing.statSecurity")} value={site.securityUpdates} icon={<IconShieldHalfFilled size={20} />} color="pink"
+              hint={t("sharing.statSecurityHint", { count: totalUpdates(site) })} />
             <StatCard label={t("sharing.statReboot")} value={site.rebootRequired} icon={<IconRotateClockwise size={20} />} color="yellow" />
             <StatCard label={t("sharing.statOffline")} value={site.offlineHosts} icon={<IconWifiOff size={20} />} color={site.offlineHosts > 0 ? "red" : "teal"} />
           </SimpleGrid>
@@ -478,6 +478,7 @@ function HostDrawer({ siteId, hostId, onClose, onOpenJob }: { siteId: string; ho
                           <Group gap="xs" justify="flex-end">
                             {u.isKev && <Badge size="sm" color="red" variant="filled">KEV</Badge>}
                             {u.isSecurity && <Badge size="sm" color="pink">{t("sharing.security")}</Badge>}
+                            {u.isHeld && <Badge size="sm" color="gray">{t("rules.held")}</Badge>}
                           </Group>
                         </Table.Td>
                       </Table.Tr>

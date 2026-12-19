@@ -8,6 +8,7 @@ import { useCan, useShell } from "../App";
 import { AddSharedSiteDialog } from "../components/sharing/AddSharedSiteDialog";
 import { LevelBadge, ShareDialog } from "../components/sharing/ShareDialog";
 import { confirmAction, EmptyState, errorText, notifyError, notifySuccess, PageHeader } from "../components/ui";
+import { ContainerUpdatesBadge, ProgramUpdatesBadge } from "../components/UpdateBadges";
 import { remoteStatusColor, type RemoteSiteItem, type SharingInfo } from "../sharing";
 import { useSiteScope } from "../siteScope";
 import { useReload } from "../reload";
@@ -285,6 +286,8 @@ function RemoteSiteCard({ site, admin, onChanged }: { site: RemoteSiteItem; admi
         <LevelBadge level={site.level} />
         <Badge size="sm" color="gray">{t("bulk.hosts", { count: site.hostCount })}</Badge>
         {site.securityUpdates > 0 && <Badge size="sm" color="pink">{t("sharing.secCount", { count: site.securityUpdates })}</Badge>}
+        {(site.containerUpdates ?? 0) > 0 && <ContainerUpdatesBadge count={site.containerUpdates!} />}
+        {(site.programUpdates ?? 0) > 0 && <ProgramUpdatesBadge count={site.programUpdates!} />}
         {site.rebootRequired > 0 && <Badge size="sm" color="yellow">{t("sharing.rebootCount", { count: site.rebootRequired })}</Badge>}
       </Group>
       <Modal opened={renaming} onClose={() => setRenaming(false)} title={<Text fw={800}>{t("sharing.renameLocal")}</Text>}>

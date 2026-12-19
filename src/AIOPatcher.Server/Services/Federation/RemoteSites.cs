@@ -278,7 +278,8 @@ public sealed class RemoteSites(AppDbContext db, FederationClient client, Server
                     L.T($"{host.Name}: {host.SecurityUpdates} Sicherheitsupdates", $"{host.Name}: {host.SecurityUpdates} security updates"), where, NotificationSeverity.Warning);
             }
 
-            if (host.KevUpdates > was.KevUpdates)
+            // Nach einem Update der Gegenstelle zählt sie anders (mit Containern): Das ist noch keine neue Lücke
+            if (host.KevCves is { } kev && was.KevCves is { } wasKev ? kev > wasKev : host.KevUpdates > was.KevUpdates)
             {
                 Publish(site, NotificationEvents.KevDetected,
                     L.T($"{host.Name}: Lücke aus dem KEV-Katalog offen", $"{host.Name}: known exploited vulnerability open"), where, NotificationSeverity.Critical);
