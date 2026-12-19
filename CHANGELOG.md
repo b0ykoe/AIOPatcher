@@ -46,6 +46,7 @@ Written for users, not as a list of commits.
 - Apps with their own update script (e.g. mailcow): if checking for a new version failed, the known new version still counted as
   an update but was no longer shown. Both are visible now.
 - **Inventory → Programs** no longer includes revoked hosts.
+- **Hosts:** on narrower screens the badges in the list were cut off ("K…" instead of "KEV"). They now move to a second line.
 - **Inventory → Stacks** offered **Update stack** for the stack AIOPatcher or Portainer itself runs in. That update would have
   switched itself off halfway; it is now blocked, please update such a stack by hand.
 

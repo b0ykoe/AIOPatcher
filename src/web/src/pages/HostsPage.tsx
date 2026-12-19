@@ -303,7 +303,7 @@ export function HostsPage() {
                           <Group gap={6} justify="flex-end" wrap="nowrap">
                             <Text size="sm" style={{ fontVariantNumeric: "tabular-nums" }}>{h.pendingUpdates}</Text>
                             {h.securityUpdates > 0 && (
-                              <Badge color="pink" size="sm">
+                              <Badge color="pink" size="sm" style={{ flexShrink: 0 }}>
                                 {h.securityUpdates} Sec
                               </Badge>
                             )}
@@ -522,11 +522,11 @@ function HostHints({ host: h }: { host: HostSummary }) {
   else if (h.agentUpdate === "outdated") hints.push({ key: "agent", label: t("hostsPage.agentOutdated", { version: h.agentVersion }), node: <Tooltip label={t("hostsPage.agentOutdatedHint")}><Badge size="sm" color="blue">{t("hostsPage.agentOutdated", { version: h.agentVersion })}</Badge></Tooltip> });
   const rest = hints.slice(2);
   return (
-    <Group gap="xs" wrap="nowrap">
-      {hints.slice(0, 2).map((x) => <span key={x.key}>{x.node}</span>)}
+    <Group gap="xs">
+      {hints.slice(0, 2).map((x) => <span key={x.key} style={{ flexShrink: 0 }}>{x.node}</span>)}
       {rest.length > 0 && (
         <Tooltip label={rest.map((x) => x.label).join(" · ")}>
-          <Badge size="sm" variant="outline" color="gray">+{rest.length}</Badge>
+          <Badge size="sm" variant="outline" color="gray" style={{ flexShrink: 0 }}>+{rest.length}</Badge>
         </Tooltip>
       )}
     </Group>
