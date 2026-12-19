@@ -197,7 +197,7 @@ public static class ReactivePlans
                 var package = PatchRules.KbOf(update.Name) ?? update.SourcePackage ?? update.Name;
                 foreach (var cve in CveMapping.Split(update.Cves))
                 {
-                    result.AddRange(cves.Matching(host.Id, cve, cves.IsUnimportant(update.SourcePackage, cve))
+                    result.AddRange(cves.Matching(host.Id, cve, cves.IsRated(update, cve))
                         .Select(m => new Match(host.Id, m.Kind, $"{m.Kind}|{cve}", $"{cve} ({m.Label}) in {package}")));
                 }
             }
@@ -347,9 +347,10 @@ public static class ReactivePlans
                 await DebianTracker.UnimportantAsync(db, infos.Where(c => !c.IsKev).Select(c => c.Id).ToList(), ct), now);
         }
 
-        public bool IsUnimportant(string? source, string cve) => source is not null && unimportant.Contains((source, cve));
+        /// <summary>Debians Urteil gilt nur, wenn Debian das Paket gebaut hat, nicht für das gleichnamige aus Ubuntu oder Alpine.</summary>
+        public bool IsRated(PendingUpdate u, string cve) => VulnStates.IsRated(u, cve, unimportant);
 
-        /// <summary>Paket im Image eines Containers: Debians Urteil gilt nur, wenn Debian es gebaut hat, nicht für das gleichnamige aus Alpine.</summary>
+        /// <inheritdoc cref="IsRated(PendingUpdate, string)"/>
         public bool IsRated(ImageVulnerability v) => VulnStates.IsRated(v, unimportant);
 
         /// <summary>Passende Auslöser; alle tragen denselben Text, damit eine Lücke mit zwei Gründen einmal erwähnt wird.</summary>

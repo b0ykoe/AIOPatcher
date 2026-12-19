@@ -32,5 +32,13 @@ public static class VulnStates
     /// <inheritdoc cref="IsRated(HostVulnerability, HashSet{ValueTuple{string, string}})"/>
     public static bool IsRated(ImageVulnerability v, HashSet<(string Source, string Cve)> unimportant) => v.DebianBuild && unimportant.Contains((v.Package, v.CveId));
 
+    /// <summary>
+    /// Ebenso für eine Lücke, die ein ausstehendes Update schließt. Wer gebaut hat, sagt hier die apt-Herkunft: Ubuntu übernimmt
+    /// Debians Quellpakete, baut sie aber selbst und stuft selbst ein. Andere Quellen bekommen gar keine CVEs zugeordnet.
+    /// </summary>
+    public static bool IsRated(PendingUpdate u, string cve, HashSet<(string Source, string Cve)> unimportant) =>
+        u.SourcePackage is not null && unimportant.Contains((u.SourcePackage, cve))
+        && CveMapping.OsvEcosystem(u.Classification)?.StartsWith("Debian:", StringComparison.Ordinal) == true;
+
     public static VulnState Of(bool fixAvailable, bool rated) => fixAvailable ? VulnState.Fixable : rated ? VulnState.NotRelevant : VulnState.NoFix;
 }

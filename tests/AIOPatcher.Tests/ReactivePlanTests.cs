@@ -14,6 +14,9 @@ namespace AIOPatcher.Tests;
 /// <summary>Reaktive Patch-Pläne: Was löst aus, wann startet der Lauf, für wen, und vor allem wann nicht (noch einmal).</summary>
 public sealed class ReactivePlanTests : IDisposable
 {
+    /// <summary>apt-Herkunft eines Updates, wie der Agent sie meldet.</summary>
+    private const string Debian = "Debian-Security:12/stable-security";
+
     private static readonly TimeZoneInfo Berlin = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
 
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
@@ -305,8 +308,8 @@ public sealed class ReactivePlanTests : IDisposable
         Update(_web1, "sudo", "CVE-2026-3000");                                    // zurückgehalten
         Update(_web2, "openssl", "CVE-2026-1000");                                 // hingenommen, aber nur auf web01
         Update(_web1, "openssl", "CVE-2026-1000");
-        Update(_web2, "tar", "CVE-2026-3000", source: "tar");                      // Debian: unwichtig
-        Update(_web2, "bash", "CVE-2026-2000", source: "bash");                    // ebenso, wird aber ausgenutzt
+        Update(_web2, "tar", "CVE-2026-3000", source: "tar", origin: Debian);      // Debian: unwichtig
+        Update(_web2, "bash", "CVE-2026-2000", source: "bash", origin: Debian);    // ebenso, wird aber ausgenutzt
         _db.PackageHolds.Add(new PackageHold { Pattern = "sudo", SiteId = _site.Id, CreatedBy = "admin" });
         _db.VulnerabilityAcks.Add(new VulnerabilityAck { CveId = "CVE-2026-1000", HostId = _web1.Id, CreatedBy = "admin", CreatedAt = _now });
         _db.DebianUrgencies.AddRange(new DebianCveUrgency { Source = "tar", CveId = "CVE-2026-3000", Urgency = "unimportant" },
@@ -317,6 +320,23 @@ public sealed class ReactivePlanTests : IDisposable
         var matches = await ReactivePlans.MatchAsync(_db, plan, _now, default);
         Assert.Equal(["CVE-2026-1000 (CVSS 9.8) in openssl", "CVE-2026-2000 (CVSS 7.5) in bash"], matches.Select(m => m.Detail).Order());
         Assert.All(matches, m => Assert.Equal(_web2.Id, m.HostId));
+    }
+
+    /// <summary>Was Debian für unwichtig hält, gilt nicht für das gleichnamige Paket, das Ubuntu selbst gebaut hat.</summary>
+    [Theory]
+    [InlineData("Debian:12.8/stable, Debian-Security:12/stable-security", false)]
+    [InlineData("Debian-Security:12/stable-security", false)]
+    [InlineData("Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security", true)]
+    [InlineData(null, true)]
+    public async Task DebianRating_StopsThePlan_OnlyForUpdatesFromDebian(string? origin, bool starts)
+    {
+        var plan = Plan(new PlanTrigger(PlanTriggerKind.Cvss, 9), new PlanTrigger(PlanTriggerKind.Epss, 1));
+        Update(_web1, "tar", "CVE-2026-3000", source: "tar", origin: origin);
+        _db.DebianUrgencies.Add(new DebianCveUrgency { Source = "tar", CveId = "CVE-2026-3000", Urgency = "unimportant" });
+        await _db.SaveChangesAsync();
+
+        var matches = await ReactivePlans.MatchAsync(_db, plan, _now, default);
+        Assert.Equal(starts ? [PlanTriggerKind.Cvss, PlanTriggerKind.Epss] : [], matches.Select(m => m.Kind));
     }
 
     [Fact]
@@ -516,9 +536,12 @@ public sealed class ReactivePlanTests : IDisposable
         return host;
     }
 
-    private PendingUpdate Update(ManagedHost host, string name, string? cves = null, string? source = null, bool security = true)
+    private PendingUpdate Update(ManagedHost host, string name, string? cves = null, string? source = null, bool security = true, string? origin = null)
     {
-        var update = new PendingUpdate { HostId = host.Id, Name = name, AvailableVersion = "2.0", IsSecurity = security, Cves = cves, SourcePackage = source, FirstSeenAt = _now };
+        var update = new PendingUpdate
+        {
+            HostId = host.Id, Name = name, AvailableVersion = "2.0", IsSecurity = security, Cves = cves, SourcePackage = source, Classification = origin, FirstSeenAt = _now,
+        };
         _db.PendingUpdates.Add(update);
         return update;
     }
