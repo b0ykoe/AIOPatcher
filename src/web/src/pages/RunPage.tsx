@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
-import { Alert, Anchor, Badge, Button, Card, Group, Loader, Progress, Stack, Table, Text, Timeline } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Code, Group, Loader, Modal, Progress, Stack, Table, Text, Timeline } from "@mantine/core";
 import {
   IconBolt,
   IconBrandDocker,
@@ -12,12 +12,12 @@ import {
   IconShieldCheck,
   IconX,
 } from "@tabler/icons-react";
-import { api, describeRequester, formatDateTime, formatRelative, isActiveRun, type RunDetail, type RunWave } from "../api";
+import { api, describeRequester, formatDateTime, formatRelative, isActiveRun, type RunDetail, type RunItem, type RunWave } from "../api";
 import { useTranslation } from "react-i18next";
 import { useCan } from "../App";
-import { RunItemBadge, RunStatusBadge } from "../components/RunStatusBadge";
+import { nothingDone, RunItemBadge, RunStatusBadge } from "../components/RunStatusBadge";
 import { t as tGlobal } from "../i18n";
-import { confirmAction, DetailHeader, errorText, notifyError, notifySuccess } from "../components/ui";
+import { confirmAction, DetailHeader, errorText, JobStatusBadge, notifyError, notifySuccess } from "../components/ui";
 
 /** Live-Ansicht eines Ablauf-Laufs: Wellen als Zeitleiste, Hosts mit Status, Eingriffe (Freigeben, Fortsetzen, Abbrechen). */
 export function RunPage() {
@@ -26,6 +26,7 @@ export function RunPage() {
   const { id } = useParams();
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [stacksOf, setStacksOf] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -46,6 +47,7 @@ export function RunPage() {
 
   const { run, waves } = detail;
   const done = run.succeeded + run.failed + run.skipped;
+  const stackItem = waves.flatMap((w) => w.items).find((i) => i.id === stacksOf); // aus dem frischen Stand: Das Protokoll wächst mit
 
   const act = async (action: "continue" | "approve" | "cancel", success: string) => {
     try {
@@ -71,7 +73,7 @@ export function RunPage() {
       <DetailHeader
         back={{ to: "/auto-patch", label: t("nav.autoPatch") }}
         title={run.runbookName}
-        status={<RunStatusBadge status={run.status} />}
+        status={<RunStatusBadge run={run} />}
         subtitle={<>
           {t("run.startedBy", { when: formatRelative(run.createdAt), who: describeRequester(run.requestedBy) })}
           {run.notAfter ? ` · ${t("run.windowUntil", { date: formatDateTime(run.notAfter) })}` : ""}
@@ -103,7 +105,7 @@ export function RunPage() {
 
         {run.message && (
           <Alert
-            color={run.status === "Paused" ? "yellow" : run.status === "Failed" ? "red" : run.status === "Succeeded" ? "teal" : "violet"}
+            color={run.status === "Paused" ? "yellow" : run.status === "Failed" ? "red" : nothingDone(run) ? "gray" : run.status === "Succeeded" ? "teal" : "violet"}
             icon={run.status === "Paused" ? <IconHandStop size={18} /> : undefined}
           >
             {run.message}
@@ -154,12 +156,17 @@ export function RunPage() {
                               {item.message ?? ""}
                             </Text>
                           </Table.Td>
-                          <Table.Td w={110} ta="right">
-                            {item.jobId && (
-                              <Anchor component={Link} to={`/jobs/${item.jobId}`} size="sm">
-                                {t("run.jobLog")}
-                              </Anchor>
-                            )}
+                          <Table.Td w={140} ta="right">
+                            <Stack gap={2} align="flex-end">
+                              {item.stacks && (
+                                <Anchor component="button" size="sm" onClick={() => setStacksOf(item.id)}>{t("run.stackLog")}</Anchor>
+                              )}
+                              {item.jobId && (
+                                <Anchor component={Link} to={`/jobs/${item.jobId}`} size="sm">
+                                  {t("run.jobLog")}
+                                </Anchor>
+                              )}
+                            </Stack>
                           </Table.Td>
                         </Table.Tr>
                       ))}
@@ -171,7 +178,29 @@ export function RunPage() {
           ))}
         </Timeline>
       </Stack>
+
+      <StackLogModal item={stackItem ?? null} onClose={() => setStacksOf(null)} />
     </>
+  );
+}
+
+/** Protokolle der Portainer-Stacks, die der Lauf auf einem Host neu ausgerollt hat. */
+function StackLogModal({ item, onClose }: { item: RunItem | null; onClose: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Modal opened={item !== null} onClose={onClose} size="lg" title={<Text fw={800}>{t("run.stackLogTitle", { name: item?.hostName ?? "" })}</Text>}>
+      <Stack gap="md">
+        {(item?.stacks ?? []).map((s) => (
+          <div key={s.id}>
+            <Group gap="xs" mb={6}>
+              <Text size="sm" fw={600}>{s.name}</Text>
+              <JobStatusBadge status={s.status} size="sm" />
+            </Group>
+            {s.log ? <Code block fz="xs" style={{ whiteSpace: "pre-wrap" }}>{s.log}</Code> : <Text size="xs" c="dimmed">{t("run.stackNoLog")}</Text>}
+          </div>
+        ))}
+      </Stack>
+    </Modal>
   );
 }
 
@@ -190,6 +219,7 @@ function WaveTitle({ wave, containers }: { wave: RunWave; containers: boolean })
       )}
       {wave.containerInclude && <Text size="xs" c="dimmed">{tGlobal("plans.containersOnly", { list: wave.containerInclude.split(",").join(", ") })}</Text>}
       {wave.containerExclude && <Text size="xs" c="dimmed">{tGlobal("plans.containersExcept", { list: wave.containerExclude.split(",").join(", ") })}</Text>}
+      {wave.includePortainerStacks && <Text size="xs" c="dimmed">{tGlobal("plans.withPortainerStacks")}</Text>}
       {wave.runAppScripts && <Text size="xs" c="dimmed">{tGlobal("plans.withAppScripts")}</Text>}
       {wave.allowReboot && (
         <Badge size="sm" color="yellow">

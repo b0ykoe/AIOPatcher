@@ -5,17 +5,18 @@ import { IconAlertTriangle, IconArrowRight, IconArrowsSort, IconBox, IconDownloa
 import { useTranslation } from "react-i18next";
 import { api, formatDateTime, formatRelative, type ContainerItem, type ContainerManagement, type ContainerRecipe, type ContainerVulnList } from "../api";
 import { useCan } from "../App";
-import { blockerLong, blockerShort, countUpdates, isRunning, projectOf } from "../containers";
+import { blockerLong, blockerOf, blockerShort, countUpdates, isRunning, isStackUpdate, isUpdate, projectOf } from "../containers";
 import { FeatureOffHint, useFeatures } from "../features";
 import { t as tGlobal } from "../i18n";
 import { CardTitle, confirmAction, errorText, notifyError, notifySuccess } from "./ui";
 import { useContainerManager } from "./ContainerManager";
 import { RecipeState } from "./RecipeState";
+import { confirmStackUpdate } from "./stackUpdate";
 
 type SortKey = "name" | "image" | "state" | "registry" | "cves";
 
 /** Registry-Spalte: neues Image zuerst (App mit Update-Skript: neue Version), dann Probleme, dann der Rest. */
-const registryRank = (c: ContainerItem) => (c.updateAvailable || c.recipe?.available ? 0 : c.pinned || (c.localImage && !c.baseImage) ? 4 : c.checkError ? 1 : c.checkedAt ? 3 : 2);
+const registryRank = (c: ContainerItem) => (isUpdate(c) || c.recipe?.available ? 0 : c.pinned || (c.localImage && !c.baseImage) ? 4 : c.checkError ? 1 : c.checkedAt ? 3 : 2);
 
 /** So lange gilt ein Absturz als aktuell. Was seit Wochen mit Exit 137 steht, hat jemand gestoppt und vergessen: kein Alarm. */
 const CRASH_DAYS = 7;
@@ -116,7 +117,7 @@ function RegistryCell({ c }: { c: ContainerItem }) {
     );
   }
   const base = c.baseImage ? t("containers.baseHint", { image: c.baseImage }) : null;
-  if (c.updateAvailable) {
+  if (isUpdate(c)) {
     return (
       <Tooltip label={base} disabled={!base} multiline w={300}>
         <Badge size="sm" color="blue">{c.baseImage ? t("containers.baseNew") : t("security.newImage")}</Badge>
@@ -124,7 +125,7 @@ function RegistryCell({ c }: { c: ContainerItem }) {
     );
   }
   // Neues Image da, aber nicht von hier aus: kein Update, das jemand hier erledigen könnte (grau; der Grund steht daneben)
-  if (c.newImage && c.updateBlocker) return <Badge size="sm" color="gray">{t("security.newImage")}</Badge>;
+  if (c.newImage && blockerOf(c)) return <Badge size="sm" color="gray">{t("security.newImage")}</Badge>;
   if (c.checkedAt) {
     return (
       <Tooltip label={[base, t("security.checked", { when: formatRelative(c.checkedAt) })].filter(Boolean).join(" ")} multiline w={300}>
@@ -324,13 +325,19 @@ function StackCard({ stack, showCves, canUpdate, loading, onUpdate, onRecipe, ch
   const [color, label] = running === items.length ? ["teal", t("containers.state_running")]
     : running === 0 ? [items.some(crashed) ? "red" : "gray", t("containers.stackStopped")]
     : ["orange", t("containers.stackPartial", { running, count: items.length })];
-  const fresh = items.filter((c) => c.updateAvailable).length;
+  const fresh = items.filter(isUpdate).length;
+  const portainer = items.find((c) => c.portainer)?.portainer;
   const withRecipe = items.find((c) => c.recipe);
   const recipe = withRecipe?.recipe;
-  // Am Telefon ist neben dem Namen kein Platz für den langen Knopf, dort steht er bei der Version
+  // Am Telefon ist neben dem Namen kein Platz für die langen Knöpfe, dort stehen sie darunter
   const recipeButton = canUpdate && withRecipe && recipe?.allowed && (
     <Button size="compact-xs" variant="light" leftSection={<IconScript size={12} />} loading={loading} onClick={() => onRecipe(recipe, withRecipe)}>
       {t("containers.recipeUpdate", { name: recipe.name })}
+    </Button>
+  );
+  const stackButton = canUpdate && project && fresh > 0 && (
+    <Button size="compact-xs" variant="light" leftSection={<IconDownload size={12} />} loading={loading} onClick={onUpdate}>
+      {t("containers.updateStack")}
     </Button>
   );
   const files = items.find((c) => c.composeFiles)?.composeFiles?.split(",") ?? [];
@@ -339,7 +346,9 @@ function StackCard({ stack, showCves, canUpdate, loading, onUpdate, onRecipe, ch
     <>
       {t("containers.stackContainers", { count: items.length })}
       {" · "}
-      {project ? (
+      {portainer ? (
+        <Tooltip label={portainer.portainer}><Text span inherit>{t("containers.fromPortainer")}</Text></Tooltip>
+      ) : project ? (
         files.length > 0 ? (
           <Tooltip label={files.join("\n")} disabled={files.length < 2} style={{ whiteSpace: "pre" }}>
             <Text span inherit ff="monospace" style={{ wordBreak: "break-all" }}>{files[0]}{files.length > 1 ? ` +${files.length - 1}` : ""}</Text>
@@ -355,11 +364,7 @@ function StackCard({ stack, showCves, canUpdate, loading, onUpdate, onRecipe, ch
         actions={(fresh > 0 || (canUpdate && recipe?.allowed) || link || menu) && (
           <>
             {fresh > 0 && <Badge size="sm" color="blue" visibleFrom="sm">{t("containers.stackNew", { count: fresh })}</Badge>}
-            {canUpdate && project && fresh > 0 && (
-              <Button size="compact-xs" variant="light" leftSection={<IconDownload size={12} />} loading={loading} onClick={onUpdate}>
-                {t("containers.updateStack")}
-              </Button>
-            )}
+            {stackButton && <Box visibleFrom="sm">{stackButton}</Box>}
             {recipeButton && <Box visibleFrom="sm">{recipeButton}</Box>}
             {link && (
               <Tooltip label={t("containers.openOnHost")}>
@@ -373,6 +378,7 @@ function StackCard({ stack, showCves, canUpdate, loading, onUpdate, onRecipe, ch
         )}>
         {stack.title}
       </CardTitle>
+      {stackButton && <Box px="md" pb="sm" hiddenFrom="sm">{stackButton}</Box>}
       {recipe && (
         <Stack gap="xs" px="md" pb="sm" align="flex-start">
           <RecipeState recipe={recipe} />
@@ -490,11 +496,24 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
   // Alle (bzw. alle eines Stacks) mit neuem Image in einem Job; der Agent bündelt je Compose-Projekt. Gestoppte bleiben gestoppt.
   const updateMany = (project: string | null) => {
     const scope = project === null ? containers : containers.filter((c) => projectOf(c) === project);
+    const viaPortainer = scope.find(isStackUpdate)?.portainer;
+    if (project !== null && viaPortainer) {
+      confirmStackUpdate({
+        integrationId: viaPortainer.integrationId, stackId: viaPortainer.stackId, name: viaPortainer.stack, git: viaPortainer.git, gitRef: viaPortainer.gitRef,
+        count: viaPortainer.containers, stopped: scope.filter((c) => c.portainer && !isRunning(c)).map((c) => c.name),
+      }, (started) => {
+        onRechecked?.();
+        if (started && !host) navigate("/inventory?tab=stacks"); // dort stehen Verlauf und Protokoll
+      });
+      return;
+    }
+
     const todo = scope.filter((c) => c.updateAvailable);
     const single = todo.filter((c) => !c.compose);
     // Neues Image, aber nicht von hier aus; Apps mit Update-Skript nur, wenn es auch eine neue Version gibt (einmal je App)
-    const skipped = scope.filter((c) => c.newImage && c.updateBlocker && !c.cleanup && !c.recipe).map((c) => `${c.name} (${blockerShort(c.updateBlocker!)})`)
+    const skipped = scope.filter((c) => c.newImage && blockerOf(c) && !c.cleanup && !c.recipe).map((c) => `${c.name} (${blockerShort(blockerOf(c)!)})`)
       .concat([...new Set(scope.filter((c) => c.recipe?.available).map((c) => `${c.recipe!.app} (${blockerShort("recipe")})`))]);
+    const portainerStacks = [...new Set(scope.filter(isStackUpdate).map((c) => c.portainer!.stack))];
     const stopped = todo.filter((c) => !isRunning(c));
     const names = (list: ContainerItem[]) => list.map((c) => c.name).join(", ");
     confirmAction({
@@ -509,6 +528,7 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
           {skipped.length > 0 && (
             <><br /><b>{t("containers.updateAllSkipped")}</b> {skipped.join(", ")}</>
           )}
+          {portainerStacks.length > 0 && <><br /><br />{t("containers.updateAllPortainer", { names: portainerStacks.join(", ") })}</>}
           {single.length > 0 && <><br /><br />{t("containers.updateAllSingle", { names: names(single) })}</>}
         </>
       ),
@@ -558,15 +578,18 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
 
   const blockerHint = (c: ContainerItem, blocker: string) => blockerLong(blocker, serviceOf(c) ?? "", c.composeFiles?.split(",").join(", ") || "Compose");
 
-  /** Letzte Spalte: Update-Knopf; gibt es ein neues Image, das sich hier nicht einspielen lässt, steht dort, warum. */
-  const action = (c: ContainerItem) => c.newImage && !c.recipe && c.updateBlocker ? (
-    <Tooltip label={blockerHint(c, c.updateBlocker)} multiline w={300}>
+  const note = (label: string, hint: string) => (
+    <Tooltip label={hint} multiline w={300}>
       <Group gap={4} wrap="nowrap" c="dimmed" style={{ cursor: "help", minWidth: 0 }}>
         <IconInfoCircle size={14} style={{ flexShrink: 0 }} />
-        <Text size="xs" truncate>{blockerShort(c.updateBlocker)}</Text>
+        <Text size="xs" truncate>{label}</Text>
       </Group>
     </Tooltip>
-  ) : c.updateAvailable && (
+  );
+  /** Letzte Spalte: Update-Knopf; lässt sich ein neues Image hier nicht (einzeln) einspielen, steht dort, warum. */
+  const action = (c: ContainerItem) => isStackUpdate(c) ? note(t("containers.viaStack"), t("containers.viaStackHint"))
+    : c.newImage && !c.recipe && blockerOf(c) ? note(blockerShort(blockerOf(c)!), blockerHint(c, blockerOf(c)!))
+    : c.updateAvailable && (
     <Button size="compact-xs" variant="light" leftSection={c.baseImage ? <IconHammer size={12} /> : <IconDownload size={12} />}
       loading={updating === c.name} onClick={() => update(c)}>
       {c.baseImage ? t("containers.rebuild") : t("containers.update")}

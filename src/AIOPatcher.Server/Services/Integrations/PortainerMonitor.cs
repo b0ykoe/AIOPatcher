@@ -41,7 +41,9 @@ public sealed class PortainerMonitor(IServiceScopeFactory scopes, PortainerClien
     }
 
     /// <summary>Zustand abfragen und speichern. Fehler landen in Integration.LastError (der letzte Zustand bleibt stehen).</summary>
-    public async Task<PortainerStatus?> RefreshAsync(AppDbContext db, Integration integration, CancellationToken ct, bool forceImageCheck = false)
+    /// <param name="forceImageCheck">Alle Images sofort bei der Registry prüfen statt erst im Intervall.</param>
+    /// <param name="forceStack">Nur die Images dieses Stacks sofort prüfen.</param>
+    public async Task<PortainerStatus?> RefreshAsync(AppDbContext db, Integration integration, CancellationToken ct, bool forceImageCheck = false, int? forceStack = null)
     {
         PortainerStatus? status = null;
         try
@@ -57,6 +59,10 @@ public sealed class PortainerMonitor(IServiceScopeFactory scopes, PortainerClien
             {
                 var interval = forceImageCheck ? TimeSpan.FromMinutes(1) : schedule?.ImageCheckInterval(null) ?? TimeSpan.FromHours(ScanSchedule.DefaultHours);
                 await imageChecks.CheckReferencesAsync(db, references, interval, DateTime.UtcNow, ct);
+                if (!forceImageCheck && status.Stacks.FirstOrDefault(s => s.Id == forceStack) is { } stack)
+                {
+                    await imageChecks.CheckReferencesAsync(db, stack.Containers.Select(c => c.Reference).OfType<string>(), TimeSpan.FromMinutes(1), DateTime.UtcNow, ct);
+                }
             }
 
             var checks = await ChecksAsync(db, references, ct);
@@ -111,20 +117,32 @@ public sealed class PortainerMonitor(IServiceScopeFactory scopes, PortainerClien
 /// des Servers laufen wartende Jobs weiter; unterbrochene gelten als fehlgeschlagen.
 /// </summary>
 public sealed class PortainerStackUpdates(IServiceScopeFactory scopes, PortainerClientFactory clients, PortainerMonitor monitor, Notifier notifier,
-    ILogger<PortainerStackUpdates> logger) : BackgroundService
+    ILogger<PortainerStackUpdates> logger, FeatureFlags? features = null) : BackgroundService
 {
     private readonly Channel<Guid> _queue = Channel.CreateUnbounded<Guid>();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> _waiting = new();
+
+    /// <summary>So frisch muss die Registry-Prüfung ausgenommener Container vor dem Ausrollen sein.</summary>
+    private static readonly TimeSpan FreshCheck = TimeSpan.FromMinutes(5);
 
     /// <summary>Wartezeit, bis Docker die neuen Container meldet, bevor ein zweites Mal eingelesen wird (Tests: 0).</summary>
     public TimeSpan SettleDelay { get; init; } = TimeSpan.FromSeconds(10);
 
-    public void Enqueue(Guid jobId) => _queue.Writer.TryWrite(jobId);
+    /// <summary>Anstellen. Steht der Job schon in der Schlange, passiert nichts: Patch-Pläne stellen ihre wartenden Jobs in jedem Takt an.</summary>
+    public void Enqueue(Guid jobId)
+    {
+        if (_waiting.TryAdd(jobId, 0))
+        {
+            _queue.Writer.TryWrite(jobId);
+        }
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await RecoverAsync(stoppingToken);
         await foreach (var id in _queue.Reader.ReadAllAsync(stoppingToken))
         {
+            _waiting.TryRemove(id, out _);
             try
             {
                 using var scope = scopes.CreateScope();
@@ -158,6 +176,7 @@ public sealed class PortainerStackUpdates(IServiceScopeFactory scopes, Portainer
     /// <summary>
     /// Einen Job ausführen: Stack neu ausrollen, danach Portainer neu einlesen (neue Digests, Badge verschwindet). Der Job gilt
     /// erst als fertig, wenn der neue Stand gelesen ist – so zeigt die Stacks-Seite direkt nach dem Job das neue Image.
+    /// Jobs aus Patch-Plänen halten sich an Fenster und Notaus und sehen vorher nach, was Portainer wirklich ziehen würde.
     /// </summary>
     public async Task RunAsync(AppDbContext db, Guid jobId, CancellationToken ct)
     {
@@ -167,6 +186,41 @@ public sealed class PortainerStackUpdates(IServiceScopeFactory scopes, Portainer
             return;
         }
 
+        var planned = JobPlanner.IsAutomated(job.RequestedBy);
+        if (planned && job.RunItemId is null)
+        {
+            await EndAsync(JobStatus.Cancelled, L.T("Nicht gestartet: Der Patch-Plan wurde gelöscht.", "Not started: the patch plan was deleted."));
+            return;
+        }
+
+        if (job.NotAfter <= DateTime.UtcNow)
+        {
+            await EndAsync(JobStatus.Cancelled, L.T("Nicht gestartet: Wartungsfenster vorbei.", "Not started: maintenance window over."));
+            return;
+        }
+
+        if (planned && features?.IsOn(Feature.Automation) == false)
+        {
+            return; // Notaus: liegen lassen, der Plan stellt ihn wieder an oder er verfällt am Fensterende
+        }
+
+        if (planned && features?.IsOn(Feature.AppUpdates) == false)
+        {
+            await EndAsync(JobStatus.Failed, FeatureFlags.DisabledMessage(Feature.AppUpdates));
+            return;
+        }
+
+        // Beanspruchen in einer Anweisung: Ein gleichzeitig abgebrochener Plan nimmt den Job sonst zurück, während er läuft
+        var startedAt = DateTime.UtcNow;
+        if (await db.StackUpdateJobs.Where(j => j.Id == jobId && j.Status == JobStatus.Queued)
+                .ExecuteUpdateAsync(s => s.SetProperty(j => j.Status, JobStatus.Running).SetProperty(j => j.StartedAt, startedAt), ct) != 1)
+        {
+            await db.Entry(job).ReloadAsync(ct);
+            return;
+        }
+
+        await db.Entry(job).ReloadAsync(ct);
+
         var lines = new List<string>();
         void Log(string line)
         {
@@ -175,12 +229,26 @@ public sealed class PortainerStackUpdates(IServiceScopeFactory scopes, Portainer
             job.Log = text.Length > StackUpdateJob.MaxLog ? text[^StackUpdateJob.MaxLog..] : text;
         }
 
-        job.Status = JobStatus.Running;
-        job.StartedAt = DateTime.UtcNow;
+        async Task EndAsync(JobStatus result, string text)
+        {
+            job.Status = result;
+            job.Summary = text.Length > 500 ? text[..500] : text;
+            job.FinishedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+        }
+
         Log(L.T($"Start: Stack {job.StackName} (ID {job.StackId}, Umgebung {job.EnvironmentId}) über {integration.Name}",
             $"Start: stack {job.StackName} (ID {job.StackId}, environment {job.EnvironmentId}) via {integration.Name}"));
         await db.SaveChangesAsync(ct);
 
+        if (planned && await PrecheckAsync(db, integration, job, Log, ct) is { } stop)
+        {
+            await EndAsync(stop.Status, stop.Summary);
+            return;
+        }
+
+        // Vor dem Ausrollen feststellen: Danach haben die Container neue IDs
+        var hosts = await HostsOfAsync(db, integration, job, ct);
         JobStatus status;
         string? summary;
         try
@@ -195,6 +263,10 @@ public sealed class PortainerStackUpdates(IServiceScopeFactory scopes, Portainer
             status = JobStatus.Failed;
             summary = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
         }
+
+        // Auch nach einem Fehler: Portainer kann einen Teil der Container schon neu angelegt haben
+        var changedAt = DateTime.UtcNow;
+        await db.Hosts.Where(h => hosts.Contains(h.Id)).ExecuteUpdateAsync(s => s.SetProperty(h => h.ContainersRequestedAt, changedAt), ct);
 
         // Noch als "läuft" einlesen: die Seite fragt bei laufendem Job häufiger nach und hat den neuen Stand damit sofort.
         if (status == JobStatus.Succeeded)
@@ -216,7 +288,69 @@ public sealed class PortainerStackUpdates(IServiceScopeFactory scopes, Portainer
     }
 
     /// <summary>
-    /// Nach dem Ausrollen: Portainer neu einlesen und die Images sofort bei der Registry prüfen – genau wie "Neu einlesen". Ohne
+    /// Unmittelbar vor einem Stack-Update aus einem Patch-Plan: Seit der Auswahl kann sich etwas geändert haben (länger gewartet,
+    /// von Hand aktualisiert, neues Image für die ausgenommene Datenbank). null = ausrollen.
+    /// </summary>
+    private async Task<(JobStatus Status, string Summary)?> PrecheckAsync(AppDbContext db, Integration integration, StackUpdateJob job, Action<string> log, CancellationToken ct)
+    {
+        log(L.T("Stand in Portainer und Images bei der Registry prüfen …", "Checking the state in Portainer and the images in the registry …"));
+        if (await monitor.RefreshAsync(db, integration, ct, forceStack: job.StackId) is not { } status)
+        {
+            return Stop(JobStatus.Failed, integration.LastError ?? L.T("Portainer ist nicht erreichbar.", "Portainer is not reachable."));
+        }
+
+        if (status.Stacks.FirstOrDefault(s => s.Id == job.StackId && s.EnvironmentId == job.EnvironmentId) is not { } stack)
+        {
+            return Stop(JobStatus.Failed, L.T("Den Stack gibt es in Portainer nicht mehr.", "The stack no longer exists in Portainer."));
+        }
+
+        if (stack.Status == PortainerClient.StatusInactive)
+        {
+            return Stop(JobStatus.Rejected, L.T("Nicht ausgerollt: Der Stack wurde inzwischen in Portainer angehalten.",
+                "Not redeployed: the stack has been stopped in Portainer in the meantime."));
+        }
+
+        var checks = await PortainerMonitor.ChecksAsync(db, stack.Containers.Select(c => c.Reference).OfType<string>().Distinct().ToList(), ct);
+        if (stack.Containers.All(c => c.Reference is null || PortainerClient.IsOutdated(c, checks) == false))
+        {
+            return Stop(JobStatus.Rejected, L.T("Nicht ausgerollt: Alle Images sind inzwischen aktuell.", "Not redeployed: all images are up to date by now."));
+        }
+
+        var kept = (job.KeepContainers ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var container in stack.Containers.Where(c => c.Reference is not null && kept.Contains(c.Name)))
+        {
+            var outdated = PortainerClient.IsOutdated(container, checks);
+            if (outdated == true)
+            {
+                return Stop(JobStatus.Rejected, L.T($"Nicht ausgerollt: {container.Name} ist vom Plan ausgenommen, bekäme aber auch ein neues Image.",
+                    $"Not redeployed: {container.Name} is excluded from the plan but would get a new image too."));
+            }
+
+            if (outdated is null || checks[container.Reference!] is not { Error: null } check || DateTime.UtcNow - check.CheckedAt > FreshCheck)
+            {
+                return Stop(JobStatus.Rejected, L.T($"Nicht ausgerollt: {container.Name} ist vom Plan ausgenommen, und ob es dafür ein neues Image gibt, ließ sich nicht prüfen.",
+                    $"Not redeployed: {container.Name} is excluded from the plan, and whether there is a new image for it could not be checked."));
+            }
+        }
+
+        return null;
+
+        (JobStatus, string)? Stop(JobStatus result, string reason)
+        {
+            log(reason);
+            return (result, reason);
+        }
+    }
+
+    /// <summary>Hosts mit Agent, auf denen Container des Stacks laufen: Sie sollen ihre Container danach gleich neu melden.</summary>
+    private static async Task<List<Guid>> HostsOfAsync(AppDbContext db, Integration integration, StackUpdateJob job, CancellationToken ct)
+    {
+        var ids = PortainerMonitor.Parse(integration.StatusJson)?.Stacks.FirstOrDefault(s => s.Id == job.StackId)?.Containers.Select(c => c.Id).OfType<string>().ToList() ?? [];
+        return ids.Count == 0 ? [] : await db.Containers.Where(c => c.ContainerId != null && ids.Contains(c.ContainerId)).Select(c => c.HostId).Distinct().ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Nach dem Ausrollen: Portainer neu einlesen und die Images des Stacks sofort bei der Registry prüfen. Ohne
     /// die Registry-Abfrage bliebe der Digest der letzten Runde stehen, und ein Stack, dessen Image inzwischen weiterzog, stünde
     /// trotz Update weiter auf "veraltet". Meldet Docker noch die alten Container, wird nach <see cref="SettleDelay"/> erneut gelesen.
     /// </summary>
@@ -228,7 +362,7 @@ public sealed class PortainerStackUpdates(IServiceScopeFactory scopes, Portainer
             PortainerStatus? status;
             try
             {
-                status = await monitor.RefreshAsync(db, integration, ct, forceImageCheck: true);
+                status = await monitor.RefreshAsync(db, integration, ct, forceStack: stackId);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

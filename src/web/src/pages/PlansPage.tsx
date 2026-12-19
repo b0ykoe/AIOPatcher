@@ -71,6 +71,7 @@ export function PlansPage() {
       title: t("plans.startTitle", { name: plan.name }),
       message: [
         t(plan.target === "Containers" ? "plans.startTextContainers" : "plans.startText", { groups: plan.waves.length, hosts: members }),
+        plan.waves.some((w) => w.includePortainerStacks) ? t("plans.startTextStacks") : null,
         plan.waves.some((w) => w.runAppScripts) ? t("plans.startTextApps") : null,
       ].filter(Boolean).join(" "),
       confirmLabel: t("plans.startConfirm"),
@@ -158,7 +159,7 @@ export function PlansPage() {
               );
               return (
                 <Card key={plan.id} style={i === plans.length - 1 ? { gridColumn: `span ${lastCardSpan(plans.length, gridWidth)}` } : undefined}>
-                  <CardTitle actions={plan.lastRun && <RunStatusBadge size="sm" status={plan.lastRun.status} />}
+                  <CardTitle actions={plan.lastRun && <RunStatusBadge size="sm" run={plan.lastRun} />}
                     badge={badges && <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }} visibleFrom="sm">{badges}</Group>}>{plan.name}</CardTitle>
                   {/* Auf dem Handy eine eigene Zeile, sonst bleibt vom Namen nichts übrig */}
                   {badges && <Group gap={4} mb="xs" hiddenFrom="sm">{badges}</Group>}
@@ -271,7 +272,7 @@ export function PlansPage() {
                   {runs.map((r) => (
                     <Table.Tr key={r.id}>
                       <Table.Td><Anchor component={Link} to={`/runs/${r.id}`} fw={600} size="sm">{r.runbookName}</Anchor></Table.Td>
-                      <Table.Td style={{ whiteSpace: "nowrap" }}><RunStatusBadge size="sm" status={r.status} /></Table.Td>
+                      <Table.Td style={{ whiteSpace: "nowrap" }}><RunStatusBadge size="sm" run={r} /></Table.Td>
                       <Table.Td>
                         <Text size="sm" style={{ fontVariantNumeric: "tabular-nums" }}>
                           {t("runbooks.succeededOf", { done: r.succeeded, total: r.total })}
@@ -323,6 +324,7 @@ function describeContainers(w: RunbookWave): string {
   return [
     w.containerInclude ? tGlobal("plans.containersOnly", { list: list(w.containerInclude) }) : tGlobal("plans.containersAll"),
     w.containerExclude ? tGlobal("plans.containersExcept", { list: list(w.containerExclude) }) : null,
+    w.includePortainerStacks ? tGlobal("plans.withPortainerStacks") : null,
     w.runAppScripts ? tGlobal("plans.withAppScripts") : null,
   ].filter(Boolean).join(", ");
 }

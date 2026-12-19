@@ -26,4 +26,17 @@ public sealed class StackUpdateJob
     public string? Log { get; set; }
 
     public const int MaxLog = 8000;
+
+    /// <summary>Gehört zu diesem Host eines Patch-Plan-Laufs; null = jemand hat "Stack aktualisieren" geklickt.</summary>
+    public long? RunItemId { get; set; }
+    public RunbookRunItem? RunItem { get; set; }
+
+    /// <summary>Patch-Plan mit Fenster: danach nicht mehr starten.</summary>
+    public DateTime? NotAfter { get; set; }
+
+    /// <summary>
+    /// Vom Plan ausgenommene Container des Stacks (Namen, kommagetrennt). Portainer zieht immer alle Images neu: Hat kurz vor dem
+    /// Ausrollen einer davon ein neues, bleibt der Stack, wie er ist.
+    /// </summary>
+    public string? KeepContainers { get; set; }
 }

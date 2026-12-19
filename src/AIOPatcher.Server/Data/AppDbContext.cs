@@ -246,6 +246,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.Log).HasMaxLength(StackUpdateJob.MaxLog);
             e.HasIndex(x => new { x.IntegrationId, x.CreatedAt });
             e.HasOne(x => x.Integration).WithMany().HasForeignKey(x => x.IntegrationId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.KeepContainers).HasMaxLength(4000);
+            e.HasOne(x => x.RunItem).WithMany().HasForeignKey(x => x.RunItemId).OnDelete(DeleteBehavior.SetNull);
         });
 
         b.Entity<CveInfo>(e =>
@@ -604,6 +606,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.SnapshotName).HasMaxLength(64);
             e.Property(x => x.PendingTask).HasMaxLength(200);
             e.Property(x => x.Containers).HasMaxLength(4000);
+            e.Property(x => x.Note).HasMaxLength(1000);
             e.HasOne(x => x.Run).WithMany(r => r.Items).HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Cascade);
             // Host gelöscht: Eintrag bleibt für die Historie, Verweis wird leer.
             e.HasOne(x => x.Host).WithMany().HasForeignKey(x => x.HostId).OnDelete(DeleteBehavior.SetNull);

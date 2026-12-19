@@ -250,8 +250,8 @@ public static class ReactivePlans
         foreach (var hostId in ids)
         {
             var wave = waveOf(hostId);
-            var open = candidates[hostId]
-                .Where(c => c.Blocker is null && ContainerPlans.Matches(wave.ContainerInclude, wave.ContainerExclude, c.Container))
+            var selection = ContainerPlans.Select(candidates[hostId], wave.ContainerInclude, wave.ContainerExclude, wave.IncludePortainerStacks);
+            var open = selection.Agent.Concat(selection.Stacks.SelectMany(s => s.Candidates))
                 .Select(c => (c.Container, Version: c.RemoteDigest, App: (ContainerPlans.App?)null))
                 .ToList();
             if (wave.RunAppScripts)
@@ -495,6 +495,15 @@ public static class ReactivePlans
             return L.T($"Ausgelöst, startet nach {plan.TriggerDelayHours} Std. Wartezeit.", $"Triggered, starting after the {plan.TriggerDelayHours} h delay.");
         }
 
+        var waiting = new List<string>();
+        if (plan is { Target: PlanTarget.Containers, TriggerDelayHours: > 0 }
+            && await TooFreshStacksAsync(db, due, TimeSpan.FromHours(plan.TriggerDelayHours), now, ct) is { Count: > 0 } fresh)
+        {
+            due = due.Where(h => !fresh.ContainsKey((h.HostId, h.Container ?? ""))).ToList();
+            var names = Names(fresh.Values.Distinct());
+            waiting.Add(L.T($"Wartezeit für noch neuere Images im selben Stack ({names})", $"delay for even newer images in the same stack ({names})"));
+        }
+
         DateTime? notAfter = null;
         if (plan.ScheduleEnabled)
         {
@@ -513,7 +522,6 @@ public static class ReactivePlans
 
         var ids = due.Select(h => h.HostId).Distinct().ToList();
         var hosts = await db.Hosts.AsNoTracking().Where(h => ids.Contains(h.Id)).Select(h => new { h.Id, h.Name, h.SiteId, h.LastSeenAt }).ToDictionaryAsync(h => h.Id, ct);
-        var waiting = new List<string>();
 
         var offline = hosts.Values.Where(h => h.LastSeenAt is null || now - h.LastSeenAt > check.OnlineWithin).ToList();
         if (offline.Count > 0)
@@ -538,7 +546,9 @@ public static class ReactivePlans
         var since = now - TimeSpan.FromHours(plan.TriggerCooldownHours);
         var patched = await db.RunbookRunItems.AsNoTracking()
             .Where(i => i.Run!.RunbookId == plan.Id && i.HostId != null && ids.Contains(i.HostId.Value) && i.StartedAt > since
-                        && !db.Jobs.Any(j => j.Id == i.JobId && j.Status == JobStatus.Cancelled && j.StartedAt == null))
+                        && !db.Jobs.Any(j => j.Id == i.JobId && j.Status == JobStatus.Cancelled && j.StartedAt == null)
+                        && !(i.JobId == null && db.StackUpdateJobs.Any(s => s.RunItemId == i.Id)
+                             && !db.StackUpdateJobs.Any(s => s.RunItemId == i.Id && (s.Status == JobStatus.Running || s.Status == JobStatus.Succeeded || s.Status == JobStatus.Failed))))
             .Select(i => i.HostId!.Value)
             .Distinct()
             .ToListAsync(ct);
@@ -583,6 +593,19 @@ public static class ReactivePlans
     }
 
     /// <summary>
+    /// Portainer zieht immer alle Images eines Stacks: Solange eines davon jünger ist als die Wartezeit des Plans, wartet der
+    /// ganze Stack, sonst käme es am Plan vorbei mit. Rückgabe: betroffene Container mit dem Namen ihres Stacks.
+    /// </summary>
+    private static async Task<Dictionary<(Guid HostId, string Container), string>> TooFreshStacksAsync(AppDbContext db, List<RunbookTriggerHit> due, TimeSpan delay, DateTime now, CancellationToken ct)
+    {
+        var candidates = await ContainerPlans.CandidatesAsync(db, due.Select(h => h.HostId).Distinct().ToList(), ct);
+        return candidates.SelectMany(g => g)
+            .Where(c => c.Stack?.Containers.Any(s => s.Outdated == true && now - s.Since < delay) == true
+                        && due.Any(h => h.HostId == c.Container.HostId && h.Container == c.Container.Name))
+            .ToDictionary(c => (c.Container.HostId, c.Container.Name), c => c.Stack!.Name);
+    }
+
+    /// <summary>
     /// Ereignisse wieder öffnen, deren Lauf den Host nicht mehr erreicht hat, weil das Zeitfenster vorbei war. Sie kommen im
     /// nächsten Fenster dran, wie bei geplanten Läufen auch.
     /// </summary>
@@ -598,7 +621,8 @@ public static class ReactivePlans
                 .Where(i => runIds.Contains(i.RunId) && i.HostId != null && i.Run!.NotAfter != null && i.Run.FinishedAt != null && i.Run.Status != RunStatus.Cancelled
                             && i.FinishedAt >= i.Run.NotAfter
                             && ((i.Status == RunItemStatus.Skipped && i.JobId == null)
-                                || (i.Status == RunItemStatus.Failed && db.Jobs.Any(j => j.Id == i.JobId && j.Status == JobStatus.Cancelled && j.StartedAt == null))))
+                                || (i.Status == RunItemStatus.Failed && (db.Jobs.Any(j => j.Id == i.JobId && j.Status == JobStatus.Cancelled && j.StartedAt == null)
+                                                                         || db.StackUpdateJobs.Any(s => s.RunItemId == i.Id && s.Status == JobStatus.Cancelled && s.StartedAt == null)))))
                 .Select(i => new { i.RunId, HostId = i.HostId!.Value })
                 .ToListAsync(ct))
             .Select(i => (i.RunId, i.HostId)).ToHashSet();

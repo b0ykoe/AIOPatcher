@@ -8,6 +8,44 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+Container plans now also update Portainer stacks, instead of skipping them although new images were shown.
+
+### Added
+
+- **Portainer stacks in container plans:** with the new switch **Also Portainer stacks** in a group, the plan has Portainer
+  redeploy stacks with new images, through the Portainer you connected under **Settings → Integrations**. Schedule, approval,
+  snapshot, backup check, maintenance window and the waiting time of reactive plans apply as usual; the run page shows the
+  log of every stack under **Stack log**.
+- **Excluded containers are protected:** Portainer can only redeploy a whole stack. If a container you excluded (e.g.
+  `*mariadb*`) has a new image too, or that cannot be checked, the stack stays as it is and the run names the container.
+- **Update stack in the Containers tab:** stacks from a connected Portainer get the button right on the host, no longer only
+  under **Inventory → Stacks**.
+
+### Improved
+
+- **The same number everywhere:** updates that go through Portainer now count in the host list and the overview as well.
+  Where an update is not possible, the reason is next to the container, e.g. that the stack is stopped in Portainer or
+  contains AIOPatcher itself.
+- **"Nothing to do" instead of "Succeeded":** a run that did not update anything now says so, and it lists what it left out
+  and why.
+- **Before redeploying a stack**, AIOPatcher names the stopped containers that will start again in the process.
+- The update history of the stacks says which plan or person started an update, in plain words.
+
+### Fixed
+
+- The figures at the top of **Inventory → Stacks** no longer count a stack twice if both Portainer and the agent report it.
+- On phones the name of a stack is no longer cut off by the update button.
+
+### Upgrade notes
+
+- **Existing container plans stay as they are:** switch on **Also Portainer stacks** in their groups if you want it. In new
+  plans it is already on. The plan editor tells you if a plan leaves out stacks with new images.
+- A redeploy also starts stopped containers of the stack, and stacks from Git get the latest state of the repository. If you
+  do not want that for a stack, exclude it by name under **Never these**.
+- For images already known as new, the waiting time of reactive plans starts with their last registry check, so they may
+  wait once more after the upgrade.
+- Only the server changes; agents need nothing new. The database is adjusted on the first start.
+
 ## [0.24.0] - 2026-12-19
 
 Every host now has a job queue. Start what you need, one thing after the other, without waiting for the previous job to

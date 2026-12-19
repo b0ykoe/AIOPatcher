@@ -168,6 +168,9 @@ public sealed class RunbookWave
     /// </summary>
     public bool RunAppScripts { get; set; }
 
+    /// <summary>Container-Plan: auch Portainer-Stacks, neu ausgerollt über die Portainer-API (immer der ganze Stack).</summary>
+    public bool IncludePortainerStacks { get; set; }
+
     /// <summary>Explizit gewählte Hosts (haben Vorrang vor Regeln anderer Pläne).</summary>
     public List<RunbookWaveHost> Hosts { get; set; } = [];
 }
@@ -246,6 +249,7 @@ public sealed class RunbookRunWave
     public string? ContainerInclude { get; set; }
     public string? ContainerExclude { get; set; }
     public bool RunAppScripts { get; set; }
+    public bool IncludePortainerStacks { get; set; }
 }
 
 public enum RunItemStatus
@@ -282,6 +286,9 @@ public sealed class RunbookRunItem
     public RunItemStatus Status { get; set; } = RunItemStatus.Pending;
     public Guid? JobId { get; set; }
     public string? Message { get; set; }
+
+    /// <summary>Was der Plan auf diesem Host bewusst ausgelassen hat (Portainer-Stacks mit Grund); steht am Ende mit in <see cref="Message"/>.</summary>
+    public string? Note { get; set; }
     public DateTime? StartedAt { get; set; }
     public DateTime? FinishedAt { get; set; }
 

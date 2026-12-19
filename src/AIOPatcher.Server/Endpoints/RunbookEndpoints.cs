@@ -17,7 +17,7 @@ public static class RunbookEndpoints
     public sealed record RunbookWaveDto(Guid Id, int Order, string Name, PatchScope Scope, bool AllowReboot, bool RequireApproval, IReadOnlyList<WaveHostDto> Hosts,
         bool SnapshotBeforePatch, int? RequireBackupWithinHours, int? PauseAfterMinutes = null, string? MemberTags = null, Guid? MemberSiteId = null,
         bool IncludeOthers = false, IReadOnlyList<WaveMemberDto>? Members = null, bool RemoveOldKernels = false,
-        string? ContainerInclude = null, string? ContainerExclude = null, bool RunAppScripts = false);
+        string? ContainerInclude = null, string? ContainerExclude = null, bool RunAppScripts = false, bool IncludePortainerStacks = false);
 
     public sealed record WaveMemberDto(Guid Id, string Name, string SiteName, PlanVia Via);
 
@@ -69,18 +69,22 @@ public static class RunbookEndpoints
     public sealed record ReactionDto(bool Enabled, IReadOnlyList<PlanTrigger> Triggers, int DelayHours, int CooldownHours, bool IgnoreFreezes,
         int WaitingHosts = 0, string? WaitingReason = null);
 
-    public sealed record RunItemDto(long Id, Guid? HostId, string HostName, RunItemStatus Status, Guid? JobId, string? Message, DateTime? StartedAt, DateTime? FinishedAt);
+    /// <param name="Stacks">Portainer-Stacks, die der Lauf auf diesem Host neu ausrollt; null = keine.</param>
+    public sealed record RunItemDto(long Id, Guid? HostId, string HostName, RunItemStatus Status, Guid? JobId, string? Message, DateTime? StartedAt, DateTime? FinishedAt,
+        IReadOnlyList<RunStackDto>? Stacks = null);
+
+    public sealed record RunStackDto(Guid Id, string Name, JobStatus Status, string? Log);
 
     public sealed record RunWaveDto(int Order, string Name, PatchScope Scope, bool AllowReboot, bool RequireApproval, bool Approved, IReadOnlyList<RunItemDto> Items,
         bool SnapshotBeforePatch, int? RequireBackupWithinHours, int? PauseAfterMinutes = null, bool RemoveOldKernels = false,
-        string? ContainerInclude = null, string? ContainerExclude = null, bool RunAppScripts = false);
+        string? ContainerInclude = null, string? ContainerExclude = null, bool RunAppScripts = false, bool IncludePortainerStacks = false);
 
     public sealed record RunDetailDto(RunSummaryDto Run, IReadOnlyList<RunWaveDto> Waves);
 
     public sealed record WaveRequest(string Name, PatchScope Scope, bool AllowReboot, bool RequireApproval, List<Guid> HostIds,
         bool SnapshotBeforePatch = false, int? RequireBackupWithinHours = null, int? PauseAfterMinutes = null, string? MemberTags = null,
         Guid? MemberSiteId = null, bool IncludeOthers = false, bool RemoveOldKernels = false, string? ContainerInclude = null, string? ContainerExclude = null,
-        bool RunAppScripts = false);
+        bool RunAppScripts = false, bool IncludePortainerStacks = false);
 
     /// <param name="ScheduleEnabled">Reaktiv: nur in diesem Zeitfenster starten; aus = jederzeit.</param>
     /// <param name="TriggersEnabled">Reaktiv: Auslöser scharf schalten.</param>
@@ -427,6 +431,7 @@ public static class RunbookEndpoints
             ContainerInclude = containers ? ContainerPlans.NormalizePatterns(w.ContainerInclude) : null,
             ContainerExclude = containers ? ContainerPlans.NormalizePatterns(w.ContainerExclude) : null,
             RunAppScripts = containers && w.RunAppScripts,
+            IncludePortainerStacks = containers && w.IncludePortainerStacks,
             Hosts = (w.HostIds ?? []).Select(id => new RunbookWaveHost { HostId = id }).ToList(),
         };
     }
@@ -478,7 +483,7 @@ public static class RunbookEndpoints
                 byGroup[w.Id].Where(m => members.Hosts.ContainsKey(m.Key))
                     .Select(m => new WaveMemberDto(m.Key, members.Hosts[m.Key].Name, members.Hosts[m.Key].Site, m.Value.Via))
                     .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToList(),
-                w.RemoveOldKernels, w.ContainerInclude, w.ContainerExclude, w.RunAppScripts)).ToList(),
+                w.RemoveOldKernels, w.ContainerInclude, w.ContainerExclude, w.RunAppScripts, w.IncludePortainerStacks)).ToList(),
             lastRun,
             r.Target,
             ToReaction(r, members));
@@ -595,11 +600,15 @@ public static class RunbookEndpoints
         }
 
         var run = await db.RunbookRuns.AsNoTracking().Include(r => r.Waves).Include(r => r.Items).AsSplitQuery().SingleAsync(r => r.Id == id, ct);
+        var stacks = (await db.StackUpdateJobs.AsNoTracking().Where(j => j.RunItem!.RunId == id).OrderBy(j => j.StackName).ToListAsync(ct))
+            .ToLookup(j => j.RunItemId, j => new RunStackDto(j.Id, j.StackName, j.Status, j.Log));
         var waves = run.Waves.OrderBy(w => w.Order).Select(w => new RunWaveDto(
             w.Order, w.Name, w.Scope, w.AllowReboot, w.RequireApproval, w.Approved,
             run.Items.Where(i => i.WaveOrder == w.Order).OrderBy(i => i.HostName, StringComparer.OrdinalIgnoreCase)
-                .Select(i => new RunItemDto(i.Id, i.HostId, i.HostName, i.Status, i.JobId, i.Message, i.StartedAt, i.FinishedAt)).ToList(),
-            w.SnapshotBeforePatch, w.RequireBackupWithinHours, w.PauseAfterMinutes, w.RemoveOldKernels, w.ContainerInclude, w.ContainerExclude, w.RunAppScripts)).ToList();
+                .Select(i => new RunItemDto(i.Id, i.HostId, i.HostName, i.Status, i.JobId, i.Message, i.StartedAt, i.FinishedAt,
+                    stacks.Contains(i.Id) ? stacks[i.Id].ToList() : null)).ToList(),
+            w.SnapshotBeforePatch, w.RequireBackupWithinHours, w.PauseAfterMinutes, w.RemoveOldKernels, w.ContainerInclude, w.ContainerExclude, w.RunAppScripts,
+            w.IncludePortainerStacks)).ToList();
 
         return Results.Ok(new RunDetailDto(summary, waves));
     }

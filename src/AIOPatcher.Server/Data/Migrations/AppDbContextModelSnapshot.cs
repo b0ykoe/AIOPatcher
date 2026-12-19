@@ -913,6 +913,9 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("RemoteDigestSince")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Reference");
 
                     b.ToTable("ImageChecks");
@@ -2410,6 +2413,10 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<string>("Message")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("PendingTask")
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
@@ -2471,6 +2478,9 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<string>("ContainerInclude")
                         .HasMaxLength(1000)
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("IncludePortainerStacks")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -2584,6 +2594,9 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("IncludeOthers")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IncludePortainerStacks")
                         .HasColumnType("INTEGER");
 
                     b.Property<Guid?>("MemberSiteId")
@@ -2938,14 +2951,24 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.Property<Guid>("IntegrationId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("KeepContainers")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Log")
                         .HasMaxLength(8000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("NotAfter")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("RequestedBy")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
+
+                    b.Property<long?>("RunItemId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("StackId")
                         .HasColumnType("INTEGER");
@@ -2968,6 +2991,8 @@ namespace AIOPatcher.Server.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("RunItemId");
 
                     b.HasIndex("IntegrationId", "CreatedAt");
 
@@ -3672,7 +3697,14 @@ namespace AIOPatcher.Server.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("AIOPatcher.Server.Data.RunbookRunItem", "RunItem")
+                        .WithMany()
+                        .HasForeignKey("RunItemId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Integration");
+
+                    b.Navigation("RunItem");
                 });
 
             modelBuilder.Entity("AIOPatcher.Server.Data.Subnet", b =>

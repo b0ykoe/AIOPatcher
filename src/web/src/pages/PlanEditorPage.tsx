@@ -12,6 +12,7 @@ import {
   type StacksOverview,
 } from "../api";
 import { useCan } from "../App";
+import { isStackUpdate } from "../containers";
 import { FeatureOffHint, useFeatures } from "../features";
 import { matchesApp, matchesContainer } from "../components/plans/containerPatterns";
 import { draftToRequest, emptyGroup, emptyPlan, fromTemplate, templateTarget, type GroupDraft, type PlanDraft, type TemplateKey } from "../components/plans/planTemplates";
@@ -75,6 +76,7 @@ export function PlanEditorPage() {
               requireBackupWithinHours: w.requireBackupWithinHours, pauseAfterMinutes: w.pauseAfterMinutes, hostIds: w.hosts.map((x) => x.id),
               memberTags: w.memberTags ?? "", memberSiteId: w.memberSiteId, includeOthers: w.includeOthers,
               containerInclude: w.containerInclude ?? "", containerExclude: w.containerExclude ?? "", runAppScripts: w.runAppScripts ?? false,
+              includePortainerStacks: w.includePortainerStacks ?? false,
             })),
           });
         }
@@ -293,7 +295,8 @@ export function PlanEditorPage() {
           {draft.groups.map((g, index) => {
             const members = preview.get(g.key) ?? [];
             const matching = containers ? containersOf(g, members) : [];
-            const outdated = matching.filter((c) => c.updateAvailable);
+            const outdated = matching.filter((c) => c.updateAvailable || (g.includePortainerStacks && isStackUpdate(c)));
+            const stacks = [...new Set(matching.filter((c) => (g.includePortainerStacks ? c.portainer : isStackUpdate(c))).map((c) => c.portainer!.stack))];
             const apps = containers && g.runAppScripts ? appsOf(g, members) : [];
             return (
               <Card key={g.key}>
@@ -367,6 +370,16 @@ export function PlanEditorPage() {
                           )}
                           {t("plans.containerLimits")}
                         </Text>
+                        <Switch label={t("plans.portainerStacks")} checked={g.includePortainerStacks}
+                          onChange={(e) => update(g.key, { includePortainerStacks: e.currentTarget.checked })}
+                          description={<>
+                            {t("plans.portainerStacksHint")}
+                            {docker && (g.includePortainerStacks ? stacks.length === 0 : stacks.length > 0) && (
+                              <Text span inherit display="block" mt={4} c={g.includePortainerStacks ? undefined : "orange"}>
+                                {g.includePortainerStacks ? t("plans.portainerStacksNone") : t("plans.portainerStacksLeftOut", { names: stacks.join(", ") })}
+                              </Text>
+                            )}
+                          </>} />
                         <Switch label={t("plans.appScripts")} description={t("plans.appScriptsHint")} checked={g.runAppScripts}
                           onChange={(e) => update(g.key, { runAppScripts: e.currentTarget.checked })} />
                         {g.runAppScripts && docker && (

@@ -4,13 +4,14 @@ import { IconAlertTriangle, IconBox, IconBrandDocker, IconCloudDownload, IconHis
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useCan } from "../App";
-import { api, formatDateTime, formatRelative, isActiveJob, type PortainerServer, type PortainerStack, type StackJob, type StacksOverview } from "../api";
+import { api, describeRequester, formatDateTime, formatRelative, isActiveJob, type PortainerServer, type PortainerStack, type StackJob, type StacksOverview } from "../api";
 import { FeatureOffHint } from "../features";
 import { useSiteScope } from "../siteScope";
 import { useUrlValue } from "../urlState";
-import { CardTitle, confirmAction, EmptyState, errorText, JobStatusBadge, notifyError, notifySuccess, StatCard } from "../components/ui";
+import { CardTitle, EmptyState, errorText, JobStatusBadge, notifyError, StatCard } from "../components/ui";
+import { confirmStackUpdate } from "../components/stackUpdate";
 import { ContainerTable, containerStacks } from "../components/ContainerTable";
-import { countUpdates } from "../containers";
+import { countUpdates, isRunning } from "../containers";
 
 const stateColor = { outdated: "blue", current: "teal", unknown: "gray" } as const;
 
@@ -49,7 +50,9 @@ export function StacksPage() {
   const hosts = data?.hosts ?? [];
   const totals = useMemo(() => {
     const stacks = (data?.servers ?? []).flatMap((s) => s.stacks);
-    const agentStacks = (data?.hosts ?? []).flatMap((h) => containerStacks(h.containers));
+    // Stacks, die Portainer und der Agent melden, nur einmal zählen
+    const listed = new Set((data?.servers ?? []).map((s) => s.id));
+    const agentStacks = (data?.hosts ?? []).flatMap((h) => containerStacks(h.containers.filter((c) => !c.portainer || !listed.has(c.portainer.integrationId))));
     return {
       stacks: stacks.length + agentStacks.length,
       outdated: stacks.filter((s) => s.updateState === "outdated").length + agentStacks.filter((s) => countUpdates(s.items) > 0).length,
@@ -71,25 +74,10 @@ export function StacksPage() {
   };
 
   const update = (server: PortainerServer, stack: PortainerStack) =>
-    confirmAction({
-      title: t("stacks.updateTitle", { name: stack.name }),
-      message: (
-        <Stack gap="xs">
-          <Text size="sm">{stack.git ? t("stacks.updateTextGit", { ref: stack.gitRef ?? "–" }) : t("stacks.updateTextFile")}</Text>
-          <Text size="sm">{t("stacks.updateTextRestart", { count: stack.containers.length })}</Text>
-        </Stack>
-      ),
-      confirmLabel: t("stacks.update"),
-      onConfirm: async () => {
-        try {
-          await api.post(`/api/integrations/${server.id}/portainer/stacks/${stack.id}/update`);
-          notifySuccess(t("stacks.updateStarted", { name: stack.name }));
-        } catch (e) {
-          notifyError(e);
-        }
-        load();
-      },
-    });
+    confirmStackUpdate({
+      integrationId: server.id, stackId: stack.id, name: stack.name, git: stack.git, gitRef: stack.gitRef, count: stack.containers.length,
+      stopped: stack.containers.filter((c) => !isRunning(c)).map((c) => c.name),
+    }, load);
 
   if (error) return <Alert color="red">{error}</Alert>;
   if (!data) return <Loader size="sm" />;
@@ -216,7 +204,7 @@ export function StacksPage() {
                           </Table.Td>
                           <Table.Td><Text size="sm" fw={600}>{job.stackName}</Text></Table.Td>
                           <Table.Td><JobStatusBadge status={job.status} size="sm" /></Table.Td>
-                          <Table.Td><Text size="sm">{job.requestedBy}</Text></Table.Td>
+                          <Table.Td><Text size="sm">{describeRequester(job.requestedBy)}</Text></Table.Td>
                           <Table.Td><Text size="sm" c={job.status === "Failed" ? "red" : "dimmed"} lineClamp={2}>{job.summary ?? "–"}</Text></Table.Td>
                           <Table.Td ta="right">
                             {job.log && <Button size="compact-xs" variant="light" onClick={() => setLog(job)}>{t("stacks.showLog")}</Button>}
@@ -244,7 +232,7 @@ export function StacksPage() {
           <Stack gap="xs">
             <Group gap="xs">
               <JobStatusBadge status={log.status} size="sm" />
-              <Text size="xs" c="dimmed">{formatDateTime(log.createdAt)} · {log.requestedBy}</Text>
+              <Text size="xs" c="dimmed">{formatDateTime(log.createdAt)} · {describeRequester(log.requestedBy)}</Text>
             </Group>
             <Code block fz="xs" style={{ whiteSpace: "pre-wrap" }}>{log.log}</Code>
           </Stack>

@@ -6,6 +6,7 @@ using AIOPatcher.Server.Data;
 using AIOPatcher.Server.Options;
 using AIOPatcher.Server.Security;
 using AIOPatcher.Server.Services;
+using AIOPatcher.Server.Services.Integrations;
 using AIOPatcher.Server.Services.Modules;
 using AIOPatcher.Server.Services.Security;
 using Microsoft.EntityFrameworkCore;
@@ -108,10 +109,15 @@ public static class HostEndpoints
     /// <param name="LocalImage">Image aus keiner Registry (selbst gebaut); ohne <paramref name="BaseImage"/> nicht prüfbar.</param>
     /// <param name="BaseImage">Selbst gebaut per Compose: Basis-Image; UpdateAvailable bezieht sich dann darauf (Update = neu bauen).</param>
     /// <param name="ComposeFiles">Compose-Dateien laut Labels, durch Komma getrennt (für die Stack-Zeile).</param>
+    /// <param name="Portainer">Sein Stack in einer verbundenen Portainer-Instanz: Darüber lässt er sich aktualisieren, aber nur der ganze Stack.</param>
     public sealed record ContainerDto(string Name, string Image, string? State, bool UpdateAvailable, DateTime? CheckedAt, string? CheckError, bool Pinned, DateTime? SeenAt = null,
         string? Compose = null, string? UpdateBlocker = null, int? ExitCode = null, DateTime? StartedAt = null, DateTime? FinishedAt = null, string? Health = null,
         string? RestartPolicy = null, bool LocalImage = false, string? BaseImage = null, ContainerVulnsDto? Vulns = null, ContainerRecipeDto? Recipe = null,
-        string? ComposeFiles = null, bool NewImage = false, string? Cleanup = null);
+        string? ComposeFiles = null, bool NewImage = false, string? Cleanup = null, ContainerPortainerDto? Portainer = null);
+
+    /// <param name="Containers">Container im ganzen Stack.</param>
+    /// <param name="Blocker">Warum er sich nicht ausrollen lässt (<see cref="PortainerHostStacks"/>); null = geht.</param>
+    public sealed record ContainerPortainerDto(Guid IntegrationId, int StackId, string Stack, string Portainer, bool Git, string? GitRef, int Containers, string? Blocker);
 
     /// <param name="Allowed">Lokale Policy des Hosts erlaubt es (allowUpdateRecipes).</param>
     /// <param name="Note">Hinweis für den Bestätigungsdialog in der Sprache der Anfrage.</param>
@@ -1203,6 +1209,8 @@ public static class HostEndpoints
         var references = containers.Select(c => c.Reference).OfType<string>().Distinct().ToList();
         var checks = await db.ImageChecks.Where(i => references.Contains(i.Reference)).ToDictionaryAsync(i => i.Reference, ct);
 
+        var stacks = await PortainerHostStacks.LoadAsync(db, containers, ct);
+
         // Lücken je Image (relevante: KEV oder EPSS ab 5 %)
         var imageIds = containers.Select(c => c.ImageId).OfType<string>().Distinct().ToList();
         var sets = await db.ImagePackageSets.AsNoTracking().Where(s => imageIds.Contains(s.ImageId))
@@ -1261,10 +1269,13 @@ public static class HostEndpoints
         return containers.Select(c =>
         {
             var check = c.Reference is null ? null : checks.GetValueOrDefault(c.Reference);
+            var stack = stacks.Of(c);
             return new ContainerDto(c.Name, c.Image, c.State, agentCan && ContainerRules.IsUpdate(c, check?.RemoteDigest), check?.CheckedAt, check?.Error, c.Reference is null && !c.LocalImage, c.SeenAt,
-                c.ComposeProject is null ? null : $"{c.ComposeProject}/{c.ComposeService}", agentCan ? c.UpdateBlocker : "agent",
+                c.ComposeProject is null ? null : $"{c.ComposeProject}/{c.ComposeService}", agentCan || stack is not null ? c.UpdateBlocker : "agent",
                 c.ExitCode, c.StartedAt, c.FinishedAt, c.Health, c.RestartPolicy, c.LocalImage, c.BaseImage, Vulns(c), Recipe(c), c.ComposeFiles,
-                ContainerRules.HasNewImage(c, check?.RemoteDigest), ContainerRules.Cleanup(c));
+                ContainerRules.HasNewImage(c, check?.RemoteDigest), ContainerRules.Cleanup(c),
+                stack is null ? null : new ContainerPortainerDto(stack.IntegrationId, stack.Stack.Id, stack.Name, stack.Portainer, stack.Stack.Git, stack.Stack.GitRef,
+                    stack.Containers.Count, stack.Blocker));
         }).ToList();
     }
 

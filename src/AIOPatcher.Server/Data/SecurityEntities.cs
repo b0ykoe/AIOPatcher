@@ -229,6 +229,9 @@ public sealed class ImageCheck
     /// <summary>Normalisierte Referenz, z. B. "docker.io/library/nginx:1.27".</summary>
     public required string Reference { get; set; }
     public string? RemoteDigest { get; set; }
+
+    /// <summary>Seit wann die Registry diesen Digest meldet (für die Wartezeit von Patch-Plänen).</summary>
+    public DateTime? RemoteDigestSince { get; set; }
     public DateTime CheckedAt { get; set; }
     public string? Error { get; set; }
 

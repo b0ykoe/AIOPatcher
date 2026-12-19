@@ -294,15 +294,22 @@ tested against real systems, but against mocked APIs and unit tests):
   *Scan intervals* below); *Check again* in
   the Containers tab queries both right away. A container is up to date when one of the local digests of its image
   (also pulled via other tags) matches the digest of the tag in the registry.
-  - **What counts as an update:** a new image the agent can really install here, i.e. for services of a Compose stack
-    whose file is on the host and for single containers (`docker run`), running or stopped. An app with its own
+  - **What counts as an update:** a new image that can really be installed from here, i.e. for services of a Compose stack
+    whose file is on the host, for single containers (`docker run`), running or stopped, and for
+    [stacks of a connected Portainer](#portainer-stacks). An app with its own
     [update script](#container-update-recipes-mailcow--co) counts once, and only if there is a new version. The overview,
     the hosts list, the Containers tab, *Update all*, notifications and plans all use this one rule.
   - **Single containers** are recreated with the same settings (ports, volumes, networks, variables, limits …) on the new
     image. The old container is kept until the new one runs; if it does not come up, the old one is put back. Files
     changed inside the container outside of volumes are lost, as with any recreation. Left alone, with the reason next to
     them: containers started with `--rm`, pinned to a digest, whose network other containers use, AIOPatcher
-    itself, and those managed by another tool (Portainer, Kubernetes, Swarm …).
+    itself, and those managed by another tool (a Portainer that is not connected, Kubernetes, Swarm …).
+  - <a id="portainer-stacks"></a>**Portainer stacks:** if Portainer is connected under *Settings → Integrations*, AIOPatcher
+    recognizes which containers of a host belong to which stack there and has Portainer redeploy it: *Update stack* in the
+    Containers tab and under *Inventory → Stacks*, or a [container plan](#plans-for-docker-containers). Portainer only
+    updates whole stacks, which also starts their stopped containers; stacks from Git get the latest state of the
+    repository. Stacks that contain AIOPatcher or Portainer itself and stacks stopped in Portainer are not counted, the
+    reason is next to them.
   - **Clean up:** containers whose Compose file is gone or whose service is no longer in it are listed separately at the end
     of the tab. They are not updates. With [container management](docs/CONTAINER-MANAGEMENT.md) allowed on the host, they
     can be deleted there; volumes only if you tick the box.
@@ -513,10 +520,17 @@ Compose stack or started on its own, and recreates it, with the same groups, app
   [update recipe](#container-update-recipes-mailcow--co) of apps such as mailcow, but only if there is a new version. Off by
   default, because the whole app restarts. The patterns above apply to such an app as a whole (`mailcow` or the stack name),
   so leaving out `*mariadb*` does not hold back mailcow. At most one app per host and run.
-- **Not included:** Portainer stacks, leftovers of old stacks and single containers that cannot be recreated safely (the run
-  names them with the reason).
+- **Portainer stacks:** switch on *Also Portainer stacks* in a group (already on in new plans, off in plans from before
+  0.25). Portainer redeploys the [whole stack](#portainer-stacks), so *Never these* works differently here: if an excluded
+  container of the stack has a new image too, or that cannot be checked, the stack stays as it is and the run names the
+  container. The waiting time of a reactive plan applies to all new images of the stack. On each host the stacks come first,
+  one after the other, then the agent updates the rest. No stack starts after the maintenance window has ended.
+- **Not included:** leftovers of old stacks, single containers that cannot be recreated safely, stacks of a Portainer that is
+  not connected, stacks stopped in Portainer and those containing AIOPatcher or Portainer itself (the run names them with
+  the reason).
 - A host can be in one scheduled container plan in addition to its patch plan.
-- Needs the *Program and container updates* switch (off by default) and `allowAppUpdates` in the host's `policy.json`.
+- Needs the *Program and container updates* switch (off by default) and `allowAppUpdates` in the host's `policy.json`
+  (the latter not for Portainer stacks: there Portainer does the work, not the agent).
 
 ### Reactive plans
 

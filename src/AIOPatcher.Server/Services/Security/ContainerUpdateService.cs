@@ -178,7 +178,12 @@ public sealed class ContainerUpdateService(
             var parsed = ImageReference.Parse(reference)!;
             try
             {
-                check.RemoteDigest = await RemoteDigestAsync(parsed, ct);
+                var digest = await RemoteDigestAsync(parsed, ct);
+                if (digest != check.RemoteDigest)
+                {
+                    (check.RemoteDigest, check.RemoteDigestSince) = (digest, now);
+                }
+
                 check.Error = null;
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)

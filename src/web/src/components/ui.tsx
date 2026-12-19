@@ -40,7 +40,7 @@ export function reportBulk(title: string, done: number, skipped: { hostName: str
 export function confirmAction(options: { title: string; message: ReactNode; confirmLabel: string; danger?: boolean; onConfirm: () => void | Promise<void> }) {
   modals.openConfirmModal({
     title: <Text fw={700}>{options.title}</Text>,
-    children: <Text size="sm" c="dimmed">{options.message}</Text>,
+    children: <Text size="sm" c="dimmed" component="div">{options.message}</Text>,
     labels: { confirm: options.confirmLabel, cancel: t("common.cancel") },
     confirmProps: options.danger ? { color: "red" } : { variant: "gradient" },
     onConfirm: () => void options.onConfirm(),

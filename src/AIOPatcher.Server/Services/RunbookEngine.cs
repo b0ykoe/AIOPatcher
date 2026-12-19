@@ -15,7 +15,7 @@ namespace AIOPatcher.Server.Services;
 /// Die Logik ist statisch und bekommt die Zeit übergeben, damit sie testbar ist.
 /// </summary>
 public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock, Notifier notifier, ILogger<RunbookEngine> logger, FeatureFlags features,
-    AIOPatcherOptions options) : BackgroundService
+    AIOPatcherOptions options, PortainerStackUpdates stackUpdates) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
 
@@ -39,6 +39,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             try
             {
                 using var scope = scopes.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 var now = DateTime.UtcNow;
                 var checkTriggers = now - triggersCheckedAt >= TriggerInterval;
                 if (checkTriggers)
@@ -46,8 +47,13 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
                     triggersCheckedAt = now;
                 }
 
-                await TickAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>(), clock.Zone, now, stoppingToken, notifier,
+                await TickAsync(db, clock.Zone, now, stoppingToken, notifier,
                     scope.ServiceProvider.GetRequiredService<IRunbookPreparation>(), checkTriggers ? new TriggerCheck(options.OfflineAfter, features) : null);
+                foreach (var id in await db.StackUpdateJobs.Where(j => j.RunItemId != null && j.Status == JobStatus.Queued).OrderBy(j => j.CreatedAt).ThenBy(j => j.StackName)
+                             .Select(j => j.Id).ToListAsync(stoppingToken))
+                {
+                    stackUpdates.Enqueue(id);
+                }
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
@@ -231,6 +237,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
                 ContainerInclude = wave.ContainerInclude,
                 ContainerExclude = wave.ContainerExclude,
                 RunAppScripts = wave.RunAppScripts,
+                IncludePortainerStacks = wave.IncludePortainerStacks,
             });
             foreach (var hostId in memberIds[wave.Id].OrderBy(id => names.GetValueOrDefault(id), StringComparer.OrdinalIgnoreCase))
             {
@@ -273,6 +280,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         var jobs = await db.Jobs.Where(j => jobIds.Contains(j.Id)).ToDictionaryAsync(j => j.Id, ct);
         var hostIds = items.Where(i => i.HostId != null).Select(i => i.HostId!.Value).ToList();
         var hosts = await db.Hosts.Include(h => h.Integration).Where(h => hostIds.Contains(h.Id)).ToDictionaryAsync(h => h.Id, ct);
+        var stackJobs = run.Target == PlanTarget.Containers ? await StackJobsAsync(db, items, ct) : NoStackJobs;
 
         // 1) Laufende Snapshots, Jobs und Prüfungen auswerten
         foreach (var item in items)
@@ -282,7 +290,24 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
                 await PollPreparationAsync(item, item.HostId is { } hid ? hosts.GetValueOrDefault(hid) : null, preparation, now, ct);
             }
 
-            if (item.Status == RunItemStatus.Running)
+            var stacks = stackJobs[item.Id].ToList();
+            if (item.Status == RunItemStatus.Running && item.JobId is null && stacks.Count > 0)
+            {
+                // Erst die Stacks, dann der Agent: Sein Auftrag könnte Portainer selbst aktualisieren
+                if (stacks.All(s => s.Status is not (JobStatus.Queued or JobStatus.Running)))
+                {
+                    if (item.HostId is { } hostId && await AgentWorkLeftAsync(db, wave, item, hostId, ct))
+                    {
+                        item.Status = RunItemStatus.Pending;
+                        item.Message = StackResults(stacks);
+                    }
+                    else
+                    {
+                        EndStacks(item, stacks, now);
+                    }
+                }
+            }
+            else if (item.Status == RunItemStatus.Running)
             {
                 if (item.JobId is not { } jobId || !jobs.TryGetValue(jobId, out var job))
                 {
@@ -299,14 +324,14 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
                         item.Message = L.T("Prüfe, ob sich der Host zurückmeldet …", "Checking whether the host reports back …");
                         break;
                     case JobStatus.Failed or JobStatus.Rejected or JobStatus.Cancelled:
-                        Finish(item, RunItemStatus.Failed, job.Summary ?? $"Job {job.Status}.", now);
+                        Finish(item, RunItemStatus.Failed, Sentences(job.Summary ?? $"Job {job.Status}.", StackResults(stacks), item.Note), now);
                         break;
                 }
             }
 
             if (item.Status == RunItemStatus.Verifying)
             {
-                Verify(item, item.HostId is { } id ? hosts.GetValueOrDefault(id) : null, item.JobId is { } jid ? jobs.GetValueOrDefault(jid) : null, wave, now);
+                Verify(item, item.HostId is { } id ? hosts.GetValueOrDefault(id) : null, item.JobId is { } jid ? jobs.GetValueOrDefault(jid) : null, stacks, wave, now);
             }
         }
 
@@ -319,7 +344,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         // 2) Offene Hosts dieser Welle starten
         if (!stopNow && !windowClosed)
         {
-            await StartPendingAsync(db, run, wave, items, hosts, now, ct, preparation);
+            await StartPendingAsync(db, run, wave, items, hosts, stackJobs, now, ct, preparation);
         }
 
         var inFlight = items.Any(i => i.Status is RunItemStatus.Preparing or RunItemStatus.Running or RunItemStatus.Verifying);
@@ -342,7 +367,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             {
                 if (EndsWithWindow(run))
                 {
-                    EndAtWindowClose(run, now);
+                    EndAtWindowClose(run, stackJobs, now);
                     return;
                 }
 
@@ -382,7 +407,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         }
         else if (windowClosed && EndsWithWindow(run))
         {
-            EndAtWindowClose(run, now);
+            EndAtWindowClose(run, stackJobs, now);
         }
         else if (windowClosed)
         {
@@ -401,7 +426,8 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
     /// </summary>
     private static bool EndsWithWindow(RunbookRun run) => run.FailurePolicy == RunbookFailurePolicy.ContinueAndReport || run.RequestedBy == ReactivePlans.Actor;
 
-    private static async Task StartPendingAsync(AppDbContext db, RunbookRun run, RunbookRunWave wave, List<RunbookRunItem> items, Dictionary<Guid, ManagedHost> hosts, DateTime now, CancellationToken ct, IRunbookPreparation? preparation)
+    private static async Task StartPendingAsync(AppDbContext db, RunbookRun run, RunbookRunWave wave, List<RunbookRunItem> items, Dictionary<Guid, ManagedHost> hosts,
+        ILookup<long, StackUpdateJob> stackJobs, DateTime now, CancellationToken ct, IRunbookPreparation? preparation)
     {
         var pending = new List<RunbookRunItem>();
         foreach (var item in items.Where(i => i.Status == RunItemStatus.Pending))
@@ -447,7 +473,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         Dictionary<Guid, ContainerWork>? containers = null;
         if (run.Target == PlanTarget.Containers)
         {
-            (pending, containers) = await SelectContainersAsync(db, wave, pending, hosts, now, ct);
+            (pending, containers) = await SelectContainersAsync(db, wave, pending, hosts, stackJobs, now, ct);
             if (pending.Count == 0)
             {
                 return;
@@ -488,13 +514,25 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             var ready = new List<RunbookRunItem>();
             foreach (var item in pending)
             {
-                if (await PrepareAsync(item, hosts[item.HostId!.Value], wave, preparation, now, ct))
+                // Stacks schon ausgerollt: Backup und Snapshot waren davor dran
+                if (stackJobs[item.Id].Any() || await PrepareAsync(item, hosts[item.HostId!.Value], wave, preparation, now, ct))
                 {
                     ready.Add(item);
                 }
             }
 
             pending = ready;
+            if (pending.Count == 0)
+            {
+                return;
+            }
+        }
+
+        if (containers is not null)
+        {
+            var withStacks = pending.Where(i => containers[i.HostId!.Value].Stacks.Count > 0).ToList();
+            await StartStacksAsync(db, run, withStacks, containers, now, ct);
+            pending = pending.Except(withStacks).ToList();
             if (pending.Count == 0)
             {
                 return;
@@ -524,6 +562,96 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         }
     }
 
+    // --- Portainer-Stacks -----------------------------------------------------------------------------
+
+    private static readonly ILookup<long, StackUpdateJob> NoStackJobs = Array.Empty<StackUpdateJob>().ToLookup(_ => 0L);
+
+    private static async Task<ILookup<long, StackUpdateJob>> StackJobsAsync(AppDbContext db, IEnumerable<RunbookRunItem> items, CancellationToken ct)
+    {
+        var ids = items.Select(i => i.Id).ToList();
+        return (await db.StackUpdateJobs.AsNoTracking().Where(j => j.RunItemId != null && ids.Contains(j.RunItemId.Value)).OrderBy(j => j.StackName).ToListAsync(ct))
+            .ToLookup(j => j.RunItemId!.Value);
+    }
+
+    /// <summary>Stellt die Stacks eines Hosts bei <see cref="PortainerStackUpdates"/> an; alle auf einmal, sobald dort nichts anderes läuft.</summary>
+    private static async Task StartStacksAsync(AppDbContext db, RunbookRun run, List<RunbookRunItem> items, Dictionary<Guid, ContainerWork> containers, DateTime now, CancellationToken ct)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        var busy = await JobPlanner.BusyAsync(db, items.Select(i => i.HostId!.Value).ToList(), ct);
+        var updating = (await db.StackUpdateJobs.Where(j => j.Status == JobStatus.Queued || j.Status == JobStatus.Running).Select(j => new { j.IntegrationId, j.StackId }).ToListAsync(ct))
+            .Select(j => (j.IntegrationId, j.StackId)).ToHashSet();
+        foreach (var item in items)
+        {
+            var stacks = containers[item.HostId!.Value].Stacks;
+            if (busy.Contains(item.HostId.Value))
+            {
+                item.Message = L.T("Wartet: Für den Host läuft gerade ein anderer Job.", "Waiting: another job is currently running for this host.");
+                continue;
+            }
+
+            if (stacks.FirstOrDefault(s => updating.Contains(s.Stack.Key)) is { } other)
+            {
+                item.Message = L.T($"Wartet: Stack {other.Stack.Name} wird gerade schon aktualisiert.", $"Waiting: stack {other.Stack.Name} is already being updated.");
+                continue;
+            }
+
+            foreach (var stack in stacks)
+            {
+                db.StackUpdateJobs.Add(new StackUpdateJob
+                {
+                    IntegrationId = stack.Stack.IntegrationId,
+                    StackId = stack.Stack.Stack.Id,
+                    EnvironmentId = stack.Stack.Stack.EnvironmentId,
+                    StackName = stack.Stack.Name,
+                    RequestedBy = $"runbook:{run.Runbook?.Name ?? "runbook"}",
+                    CreatedAt = now,
+                    NotAfter = run.NotAfter,
+                    RunItem = item,
+                    KeepContainers = stack.Keep.Count == 0 ? null : string.Join(',', stack.Keep),
+                });
+            }
+
+            var names = string.Join(", ", stacks.Select(s => s.Stack.Name));
+            item.Status = RunItemStatus.Running;
+            item.StartedAt = now;
+            item.Message = L.T($"Portainer rollt neu aus: {names}", $"Portainer is redeploying: {names}");
+        }
+    }
+
+    /// <summary>Alle Stacks sind durch, und für den Agent ist nichts mehr zu tun.</summary>
+    private static void EndStacks(RunbookRunItem item, IReadOnlyList<StackUpdateJob> stacks, DateTime now)
+    {
+        if (stacks.Any(s => s.Status is JobStatus.Succeeded))
+        {
+            item.Status = RunItemStatus.Verifying;
+            item.VerifyDeadline = now + VerifyTimeout;
+            item.Message = L.T("Prüfe, ob sich der Host zurückmeldet …", "Checking whether the host reports back …");
+        }
+        else
+        {
+            Finish(item, StacksFailed(stacks) ? RunItemStatus.Failed : RunItemStatus.Skipped, Sentences(StackResults(stacks), item.Note), now);
+        }
+    }
+
+    /// <summary>Rejected heißt "bewusst nicht ausgerollt" (siehe <see cref="PortainerStackUpdates"/>) und zählt nicht als Fehler.</summary>
+    private static bool StacksFailed(IEnumerable<StackUpdateJob> stacks) => stacks.Any(s => s.Status is JobStatus.Failed or JobStatus.Cancelled);
+
+    /// <summary>Was aus den Stacks des Hosts wurde; leer = es gab keine.</summary>
+    private static string StackResults(IReadOnlyCollection<StackUpdateJob> stacks)
+    {
+        var updated = string.Join(", ", stacks.Where(s => s.Status == JobStatus.Succeeded).Select(s => s.StackName));
+        return Sentences([
+            updated.Length == 0 ? null : L.T($"Über Portainer neu ausgerollt: {updated}.", $"Redeployed through Portainer: {updated}."),
+            .. stacks.Where(s => s.Status is JobStatus.Failed or JobStatus.Cancelled or JobStatus.Rejected).Select(s => $"Stack {s.StackName}: {(s.Summary ?? s.Status.ToString()).TrimEnd('.')}."),
+        ]);
+    }
+
+    private static string Sentences(params string?[] parts) => string.Join(" ", parts.Where(p => !string.IsNullOrEmpty(p)));
+
     /// <summary>
     /// Hält dieser Lauf Patchpausen ein? Nach "Fortsetzen" nicht mehr, das war eine bewusste Entscheidung: Geplanten Läufen
     /// fehlt dann die Fenstergrenze, bei reaktiven (oft ganz ohne Fenster) zählt die bestätigte Gruppe.
@@ -535,9 +663,41 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         _ => false,
     };
 
-    /// <summary>Was ein Container-Job auf einem Host tut: einzelne Container und höchstens eine App über ihr Update-Skript.</summary>
-    private sealed record ContainerWork(List<string> Names, ContainerPlans.App? App)
+    /// <summary>Was auf einem Host zu tun ist: Stacks über Portainer, danach für den Agent einzelne Container und höchstens eine App über ihr Update-Skript.</summary>
+    /// <param name="Blocked">Neues Image, bleibt aber liegen.</param>
+    /// <param name="Apps">Passende Apps mit Update-Skript, auch ohne neue Version.</param>
+    private sealed record ContainerWork(List<string> Names, ContainerPlans.App? App, IReadOnlyList<ContainerPlans.StackUpdate> Stacks, IReadOnlyList<ContainerPlans.Blocked> Blocked,
+        IReadOnlyList<ContainerPlans.App> Apps)
     {
+        public static ContainerWork Of(RunbookRunWave wave, RunbookRunItem item, IEnumerable<ContainerPlans.Candidate> candidates, IEnumerable<ContainerPlans.App> apps)
+        {
+            var wanted = item.Containers?.Split(',');
+            var selection = ContainerPlans.Select(candidates, wave.ContainerInclude, wave.ContainerExclude, wave.IncludePortainerStacks, wanted);
+            var matching = apps
+                .Where(a => ContainerPlans.Matches(wave.ContainerInclude, wave.ContainerExclude, a) && (wanted is null || a.Containers.Any(c => wanted.Contains(c.Name))))
+                .ToList();
+            var app = matching.FirstOrDefault(a => a.Blocker is null); // mehrere auf einem Host: die nächste im nächsten Lauf
+            return new ContainerWork(ContainerPlans.TakeForJob(selection.Agent.Select(c => c.Container.Name), reserve: app?.Container.Name), app,
+                selection.Stacks, selection.Blocked, matching);
+        }
+
+        /// <summary>Was der Agent dafür können muss; leer = für ihn ist nichts zu tun.</summary>
+        public List<string> AgentActions()
+        {
+            var actions = new List<string>();
+            if (App is not null)
+            {
+                actions.Add(ModuleActions.Recipe);
+            }
+
+            if (Names.Count > 0)
+            {
+                actions.Add(Names.Count > 1 ? ModuleActions.AppUpdateMany : ModuleActions.AppUpdate);
+            }
+
+            return actions;
+        }
+
         public void Apply(PatchJob job)
         {
             if (App is null)
@@ -557,13 +717,17 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         }
     }
 
+    private static async Task<bool> AgentWorkLeftAsync(AppDbContext db, RunbookRunWave wave, RunbookRunItem item, Guid hostId, CancellationToken ct) =>
+        ContainerWork.Of(wave, item, (await ContainerPlans.CandidatesAsync(db, [hostId], ct))[hostId],
+            (await ContainerPlans.AppsAsync(db, wave.RunAppScripts ? [hostId] : [], ct))[hostId]).AgentActions().Count > 0;
+
     /// <summary>
     /// Container je Host auswählen: neues Image, passend zu den Mustern der Gruppe (bei reaktiven Läufen nur die betroffenen), und
-    /// wenn die Gruppe es erlaubt eine App mit Update-Skript, für die es eine neue Version gibt. Hosts ohne etwas zu tun sind
-    /// damit fertig, auch bei Läufen von Hand: Ein Auftrag ohne Container wäre ein Fehler.
+    /// wenn die Gruppe es erlaubt Portainer-Stacks und eine App mit Update-Skript, für die es eine neue Version gibt. Hosts ohne
+    /// etwas zu tun sind damit fertig, auch bei Läufen von Hand: Ein Auftrag ohne Container wäre ein Fehler.
     /// </summary>
     private static async Task<(List<RunbookRunItem> Pending, Dictionary<Guid, ContainerWork> Containers)> SelectContainersAsync(AppDbContext db, RunbookRunWave wave,
-        List<RunbookRunItem> pending, Dictionary<Guid, ManagedHost> hosts, DateTime now, CancellationToken ct)
+        List<RunbookRunItem> pending, Dictionary<Guid, ManagedHost> hosts, ILookup<long, StackUpdateJob> stackJobs, DateTime now, CancellationToken ct)
     {
         var hostIds = pending.Select(i => i.HostId!.Value).ToList();
         var candidates = await ContainerPlans.CandidatesAsync(db, hostIds, ct);
@@ -573,39 +737,38 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         foreach (var item in pending)
         {
             var host = hosts[item.HostId!.Value];
-            var wanted = item.Containers?.Split(',');
-            var matching = candidates[host.Id]
-                .Where(c => ContainerPlans.Matches(wave.ContainerInclude, wave.ContainerExclude, c.Container) && (wanted is null || wanted.Contains(c.Container.Name)))
-                .ToList();
-            var hostApps = apps[host.Id]
-                .Where(a => ContainerPlans.Matches(wave.ContainerInclude, wave.ContainerExclude, a) && (wanted is null || a.Containers.Any(c => wanted.Contains(c.Name))))
-                .ToList();
-            var app = hostApps.FirstOrDefault(a => a.Blocker is null); // mehrere auf einem Host: die nächste im nächsten Lauf
-            var names = ContainerPlans.TakeForJob(matching.Where(c => c.Blocker is null).Select(c => c.Container.Name), reserve: app?.Container.Name);
-            var actions = new List<string>();
-            if (app is not null)
+            var work = ContainerWork.Of(wave, item, candidates[host.Id], apps[host.Id]);
+            var done = stackJobs[item.Id].ToList();
+            if (done.Count > 0)
             {
-                actions.Add(ModuleActions.Recipe);
+                work = work with { Stacks = [] }; // jeder Stack höchstens einmal je Lauf
+            }
+            else if (wave.IncludePortainerStacks)
+            {
+                item.Note = ContainerPlans.LeftOutNote(work.Blocked);
             }
 
-            if (names.Count > 0)
+            var actions = work.AgentActions();
+            if (actions.Count == 0 && work.Stacks.Count == 0)
             {
-                actions.Add(names.Count > 1 ? ModuleActions.AppUpdateMany : ModuleActions.AppUpdate);
+                if (done.Count > 0)
+                {
+                    EndStacks(item, done, now);
+                }
+                else
+                {
+                    Finish(item, RunItemStatus.Skipped, ContainerPlans.NothingToDo(work.Blocked, work.Apps), now);
+                }
             }
-
-            if (actions.Count == 0)
+            else if (work.Stacks.Count == 0 && actions.Any(a => !ModuleJson.Supports(host, AgentModules.Docker, a)))
             {
-                Finish(item, RunItemStatus.Skipped, ContainerPlans.NothingToDo(matching, hostApps), now);
-            }
-            else if (actions.Any(a => !ModuleJson.Supports(host, AgentModules.Docker, a)))
-            {
-                Finish(item, RunItemStatus.Failed, L.T("Der Agent auf diesem Host ist zu alt für diese Container-Updates; er aktualisiert sich gleich selbst.",
-                    "The agent on this host is too old for these container updates; it will update itself shortly."), now);
+                Finish(item, RunItemStatus.Failed, Sentences(L.T("Der Agent auf diesem Host ist zu alt für diese Container-Updates; er aktualisiert sich gleich selbst.",
+                    "The agent on this host is too old for these container updates; it will update itself shortly."), StackResults(done)), now);
             }
             else
             {
                 todo.Add(item);
-                containers[host.Id] = new ContainerWork(names, app);
+                containers[host.Id] = work;
             }
         }
 
@@ -641,7 +804,7 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
 
         var busyIds = await db.Jobs.Where(j => j.Status == JobStatus.Queued || j.Status == JobStatus.Running)
             .Where(j => j.Type == JobType.Patch || j.Type == JobType.Reboot || j.Type == JobType.AppUpdate || j.Type == JobType.ContainerUpdate)
-            .Select(j => j.HostId).Distinct().ToListAsync(ct);
+            .Select(j => j.HostId).Union(JobPlanner.UpdatingStacks(db)).ToListAsync(ct);
         var busy = busyIds.Count == 0 ? [] : await db.Hosts.Include(h => h.Integration).Where(h => busyIds.Contains(h.Id)).ToListAsync(ct);
 
         var ready = new List<RunbookRunItem>();
@@ -683,21 +846,22 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
     /// Erfolg = der Host hat sich nach Job-Ende wieder gemeldet (bei Neustart: nach dem Boot) und,
     /// falls ein Neustart erlaubt war, steht keiner mehr aus.
     /// </summary>
-    private static void Verify(RunbookRunItem item, ManagedHost? host, PatchJob? job, RunbookRunWave wave, DateTime now)
+    private static void Verify(RunbookRunItem item, ManagedHost? host, PatchJob? job, IReadOnlyList<StackUpdateJob> stacks, RunbookRunWave wave, DateTime now)
     {
-        if (host is null || job is null)
+        if (host is null || (job is null && stacks.Count == 0))
         {
             Finish(item, RunItemStatus.Failed, L.T("Host oder Job nicht mehr vorhanden.", "Host or job no longer exists."), now);
             return;
         }
 
-        var reportedBack = host.LastSeenAt is { } seen && job.FinishedAt is { } done && seen > done;
+        var finishedAt = stacks.Select(s => s.FinishedAt).Append(job?.FinishedAt).Max();
+        var reportedBack = host.LastSeenAt is { } seen && finishedAt is { } done && seen > done;
         if (!reportedBack)
         {
             if (now > item.VerifyDeadline)
             {
-                Finish(item, RunItemStatus.Failed, L.T($"Host hat sich {VerifyTimeout.TotalMinutes:0} Minuten nach dem Patch nicht zurückgemeldet.",
-                    $"Host did not report back within {VerifyTimeout.TotalMinutes:0} minutes after the patch."), now);
+                Finish(item, RunItemStatus.Failed, Sentences(L.T($"Host hat sich {VerifyTimeout.TotalMinutes:0} Minuten nach dem Patch nicht zurückgemeldet.",
+                    $"Host did not report back within {VerifyTimeout.TotalMinutes:0} minutes after the patch."), StackResults(stacks)), now);
             }
 
             return;
@@ -709,20 +873,22 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             return;
         }
 
-        var note = job.Type == JobType.ContainerUpdate
+        var note = job is null
+            ? L.T("Host ist online.", "Host is online.")
+            : job.Type == JobType.ContainerUpdate
             ? L.T("Container aktualisiert, Host ist online.", "Containers updated, host is online.")
             : host.RebootRequired
             ? L.T("Gepatcht, Neustart steht aus (in dieser Gruppe nicht erlaubt).", "Patched, reboot pending (not allowed in this group).")
             : job.RebootPerformed
                 ? L.T("Gepatcht und neu gestartet, Host ist wieder online.", "Patched and rebooted, host is back online.")
                 : L.T("Gepatcht, Host ist online.", "Patched, host is online.");
-        if (job.Status == JobStatus.SucceededWithErrors)
+        if (job?.Status == JobStatus.SucceededWithErrors)
         {
             // Der Lauf geht weiter, aber in der Zeile steht, dass nicht alles durchging (Grund steht am Job).
             note += L.T(" Einzelne Updates ließen sich nicht installieren (siehe Job).", " Some updates could not be installed (see the job).");
         }
 
-        Finish(item, RunItemStatus.Succeeded, note, now);
+        Finish(item, StacksFailed(stacks) ? RunItemStatus.Failed : RunItemStatus.Succeeded, Sentences(StackResults(stacks), note, item.Note), now);
     }
 
     /// <summary>Prüft das Backup und startet ggf. den Snapshot. true = Host ist bereit für den Patch-Job.</summary>
@@ -825,6 +991,12 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
         run.Status = failedTotal > 0 || notStarted > 0 ? RunStatus.Failed : RunStatus.Succeeded;
         run.FinishedAt = now;
         run.ResumeAt = null;
+        if (run.Status == RunStatus.Succeeded && succeededTotal == 0)
+        {
+            run.Message = L.T($"Nichts zu tun: {skippedTotal} übersprungen.", $"Nothing to do: {skippedTotal} skipped.");
+            return;
+        }
+
         run.Message = L.T(
             $"{succeededTotal} erfolgreich" +
             (failedTotal > 0 ? $", {failedTotal} fehlgeschlagen" : "") +
@@ -840,15 +1012,19 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
     /// „Weitermachen“ und das Fenster ist vorbei: nicht anhalten (ein angehaltener Lauf blockiert alle weiteren Fenster des
     /// Plans), sondern offene Hosts als nicht gestartet markieren und abschließen. Das nächste Fenster startet neu.
     /// </summary>
-    private static void EndAtWindowClose(RunbookRun run, DateTime now)
+    private static void EndAtWindowClose(RunbookRun run, ILookup<long, StackUpdateJob> stackJobs, DateTime now)
     {
         var open = run.Items.Where(i => i.Status == RunItemStatus.Pending).ToList();
         foreach (var item in open)
         {
-            Finish(item, RunItemStatus.Skipped, L.T("Nicht gestartet: Wartungsfenster vorbei.", "Not started: maintenance window over."), now);
+            // Stacks schon ausgerollt, die übrigen Container kamen nicht mehr dran
+            var stacks = stackJobs[item.Id].ToList();
+            Finish(item, StacksFailed(stacks) ? RunItemStatus.Failed : RunItemStatus.Skipped, Sentences(StackResults(stacks), stacks.Count == 0
+                ? L.T("Nicht gestartet: Wartungsfenster vorbei.", "Not started: maintenance window over.")
+                : L.T("Übrige Container nicht gestartet: Wartungsfenster vorbei.", "Remaining containers not started: maintenance window over.")), now);
         }
 
-        Complete(run, now, open.Count);
+        Complete(run, now, open.Count(i => i.Status == RunItemStatus.Skipped));
     }
 
     private static void Finish(RunbookRunItem item, RunItemStatus status, string message, DateTime now)
@@ -918,13 +1094,26 @@ public sealed class RunbookEngine(IServiceScopeFactory scopes, ServerClock clock
             }
         }
 
+        // Wartende Stack-Updates ebenso: geprüft und gesetzt in einer Anweisung, siehe PortainerStackUpdates.RunAsync
+        var itemIds = run.Items.Select(i => i.Id).ToList();
+        var cancelled = L.T("Patch-Plan abgebrochen.", "Patch plan cancelled.");
+        await db.StackUpdateJobs.Where(j => j.Status == JobStatus.Queued && j.RunItemId != null && itemIds.Contains(j.RunItemId.Value))
+            .ExecuteUpdateAsync(s => s.SetProperty(j => j.Status, JobStatus.Cancelled).SetProperty(j => j.FinishedAt, now).SetProperty(j => j.Summary, cancelled), ct);
+        var stackJobs = await StackJobsAsync(db, run.Items, ct);
+
         foreach (var item in run.Items)
         {
+            var stacks = stackJobs[item.Id].ToList();
             switch (item.Status)
             {
                 case RunItemStatus.Pending:
                 case RunItemStatus.Running when item.JobId is { } id && withdrawn.Contains(id):
-                    Finish(item, RunItemStatus.Skipped, L.T("Patch-Plan abgebrochen.", "Patch plan cancelled."), now);
+                case RunItemStatus.Running when item.JobId is null && stacks.Count > 0 && stacks.All(s => s.Status != JobStatus.Running):
+                    Finish(item, RunItemStatus.Skipped, Sentences(cancelled, StackResults(stacks.Where(s => s.Status != JobStatus.Cancelled).ToList())), now);
+                    break;
+                case RunItemStatus.Running when item.JobId is null && stacks.Count > 0:
+                    Finish(item, RunItemStatus.Skipped, L.T("Patch-Plan abgebrochen; der laufende Stack wird zu Ende ausgerollt (siehe Inventar → Stacks).",
+                        "Patch plan cancelled; the running stack update completes (see Inventory → Stacks)."), now);
                     break;
                 case RunItemStatus.Preparing:
                     Finish(item, RunItemStatus.Skipped, L.T($"Patch-Plan abgebrochen; Snapshot {item.SnapshotName} bleibt erhalten.",

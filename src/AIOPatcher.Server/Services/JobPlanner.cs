@@ -48,11 +48,12 @@ public static class JobPlanner
     /// </summary>
     /// <param name="open">Geplante und laufende Jobs dieses Hosts.</param>
     /// <param name="preparingUpgrade">Der Snapshot vor einem Release-Upgrade läuft (der Job dazu entsteht erst danach).</param>
-    public static string? Refusal(PatchJob job, IReadOnlyCollection<PatchJob> open, bool preparingUpgrade)
+    /// <param name="updatingStacks">Ein Patch-Plan rollt über Portainer gerade Stacks dieses Hosts aus (<see cref="StackUpdateJob"/>).</param>
+    public static string? Refusal(PatchJob job, IReadOnlyCollection<PatchJob> open, bool preparingUpgrade, bool updatingStacks = false)
     {
         if (job.Type == JobType.ReleaseUpgrade)
         {
-            return open.Count > 0 ? HostBusy : null;
+            return open.Count > 0 || updatingStacks ? HostBusy : null;
         }
 
         if (preparingUpgrade || open.Any(j => j.Type == JobType.ReleaseUpgrade))
@@ -62,7 +63,7 @@ public static class JobPlanner
 
         if (IsAutomated(job.RequestedBy))
         {
-            return open.Count > 0 ? HostBusy : null;
+            return open.Count > 0 || updatingStacks ? HostBusy : null;
         }
 
         return IsDuplicate(job, open) ? AlreadyQueued : null;
@@ -112,9 +113,30 @@ public static class JobPlanner
         await db.Jobs.AnyAsync(j => j.HostId == hostId && j.Type == JobType.ReleaseUpgrade && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct)
         || await db.ReleaseUpgradeQueue.AnyAsync(i => i.HostId == hostId && i.Status == UpgradeQueueStatus.Snapshotting, ct);
 
-    private sealed record Queues(ILookup<Guid, PatchJob> Open, HashSet<Guid> PreparingUpgrade)
+    private sealed record Queues(ILookup<Guid, PatchJob> Open, HashSet<Guid> PreparingUpgrade, HashSet<Guid> UpdatingStacks)
     {
-        public string? Refusal(PatchJob job) => JobPlanner.Refusal(job, Open[job.HostId].ToList(), PreparingUpgrade.Contains(job.HostId));
+        public string? Refusal(PatchJob job) =>
+            JobPlanner.Refusal(job, Open[job.HostId].ToList(), PreparingUpgrade.Contains(job.HostId), UpdatingStacks.Contains(job.HostId));
+
+        public bool Busy(Guid hostId) => Open[hostId].Any() || PreparingUpgrade.Contains(hostId) || UpdatingStacks.Contains(hostId);
+    }
+
+    /// <summary>Hosts, auf denen ein Patch-Plan über Portainer Stacks ausrollt. Von Hand gestartete zählen nicht, sie halten nichts auf.</summary>
+    public static IQueryable<Guid> UpdatingStacks(AppDbContext db) =>
+        db.StackUpdateJobs.Where(j => (j.Status == JobStatus.Queued || j.Status == JobStatus.Running) && j.RunItem!.HostId != null).Select(j => j.RunItem!.HostId!.Value);
+
+    /// <summary>Im selben Durchlauf schon für den Host angelegt (zwei Patch-Pläne im selben Takt), aber noch nicht gespeichert.</summary>
+    private static HashSet<Guid> Unsaved(AppDbContext db) =>
+        db.Jobs.Local.Where(j => db.Entry(j).State == EntityState.Added).Select(j => j.HostId)
+            .Concat(db.StackUpdateJobs.Local.Where(j => db.Entry(j).State == EntityState.Added).Select(j => j.RunItem?.HostId).OfType<Guid>())
+            .ToHashSet();
+
+    /// <summary>Diese Hosts sind gerade beschäftigt; für Patch-Pläne, die dort etwas ohne den Agent tun (Portainer-Stacks).</summary>
+    public static async Task<HashSet<Guid>> BusyAsync(AppDbContext db, IReadOnlyCollection<Guid> hostIds, CancellationToken ct)
+    {
+        var queues = await QueuesAsync(db, hostIds, ct);
+        var unsaved = Unsaved(db);
+        return hostIds.Where(id => unsaved.Contains(id) || queues.Busy(id)).ToHashSet();
     }
 
     private static async Task<Queues> QueuesAsync(AppDbContext db, IReadOnlyCollection<Guid> hostIds, CancellationToken ct)
@@ -127,7 +149,7 @@ public static class JobPlanner
             .Where(i => i.Status == UpgradeQueueStatus.Snapshotting && i.HostId != null)
             .Select(i => i.HostId!.Value)
             .ToListAsync(ct);
-        return new Queues(open.ToLookup(j => j.HostId), preparing.ToHashSet());
+        return new Queues(open.ToLookup(j => j.HostId), preparing.ToHashSet(), (await UpdatingStacks(db).ToListAsync(ct)).ToHashSet());
     }
 
     /// <summary>
@@ -246,8 +268,7 @@ public static class JobPlanner
         // Homelab-Größenordnung: Hosts und offene Jobs passen bequem in den Speicher.
         var hosts = (await db.Hosts.ToListAsync(ct)).Where(h => wanted.Contains(h.Id)).ToList();
         var queues = await QueuesAsync(db, wanted, ct);
-        // Im selben Durchlauf schon für den Host angelegt (zwei Patch-Pläne im selben Takt), aber noch nicht gespeichert
-        var pending = db.Jobs.Local.Where(j => db.Entry(j).State == EntityState.Added).Select(j => j.HostId).ToHashSet();
+        var pending = Unsaved(db);
 
         var created = new List<PatchJob>();
         var skipped = new List<Skip>();

@@ -1,5 +1,5 @@
 import { Badge, type MantineColor, type MantineSize } from "@mantine/core";
-import type { RunItemStatus, RunStatus } from "../api";
+import type { RunItemStatus, RunStatus, RunSummary } from "../api";
 import { t } from "../i18n";
 
 const runColors: Record<RunStatus, MantineColor> = {
@@ -21,11 +21,15 @@ const itemColors: Record<RunItemStatus, MantineColor> = {
   Skipped: "orange",
 };
 
+/** Beendet, aber auf keinem Host gab es etwas zu tun: kein Fehler, aber auch kein Erfolg, hinter dem man Updates vermutet. */
+export const nothingDone = (run: Pick<RunSummary, "status" | "succeeded">) => run.status === "Succeeded" && run.succeeded === 0;
+
 /** size: Styleguide 7 – "sm" in Tabellen und Listen, Standard (md) nur im Kopf der Detailseite. */
-export function RunStatusBadge({ status, size }: { status: RunStatus; size?: MantineSize }) {
+export function RunStatusBadge({ run, size }: { run: Pick<RunSummary, "status" | "succeeded">; size?: MantineSize }) {
+  if (nothingDone(run)) return <Badge size={size} color="gray">{t("runStatus.nothing")}</Badge>;
   return (
-    <Badge size={size} color={runColors[status]} leftSection={status === "Running" ? <span className="dot dot-live" /> : undefined}>
-      {t(`runStatus.${status}`)}
+    <Badge size={size} color={runColors[run.status]} leftSection={run.status === "Running" ? <span className="dot dot-live" /> : undefined}>
+      {t(`runStatus.${run.status}`)}
     </Badge>
   );
 }

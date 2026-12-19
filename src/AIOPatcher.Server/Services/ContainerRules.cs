@@ -1,5 +1,6 @@
 using AIOPatcher.Contracts;
 using AIOPatcher.Server.Data;
+using AIOPatcher.Server.Services.Integrations;
 using AIOPatcher.Server.Services.Modules;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,6 +12,8 @@ namespace AIOPatcher.Server.Services;
 /// <list type="bullet">
 /// <item>Update: neues Image in der Registry, und der Agent kann es hier einspielen (Compose-Dienst mit vorhandener Datei oder
 /// einzelner Container). Ob er läuft, ist egal; gestoppte bleiben danach gestoppt.</item>
+/// <item>Container eines Portainer-Stacks zählen, wenn AIOPatcher mit Portainer verbunden ist und den Stack dort ausrollen kann.
+/// Das geht nur für den ganzen Stack, siehe <see cref="PortainerHostStacks"/>; <see cref="IsUpdate"/> meint allein den Agent.</item>
 /// <item>Apps mit eigenem Update-Skript (mailcow) zählen einmal je App und nur, wenn es eine neue Version gibt.</item>
 /// <item>Aufräumen: Dienst steht nicht mehr in der Compose-Datei, die Datei fehlt, oder der Container ist der alte Stand eines
 /// abgebrochenen Updates. Zählt nie als Update.</item>
@@ -30,7 +33,7 @@ public static class ContainerRules
     /// <summary>Warum ein neues Image hier nicht per "Aktualisieren" ankommt: <see cref="ContainerInfo.UpdateBlocker"/> oder "recipe" (eigenes Update-Skript).</summary>
     public static string? Blocker(ContainerInfo c) => c.UpdateBlocker ?? (c.UpdateRecipe is null ? null : "recipe");
 
-    /// <summary>Zählt als Update.</summary>
+    /// <summary>Update, das der Agent einspielen kann.</summary>
     public static bool IsUpdate(ContainerInfo c, string? remoteDigest) => HasNewImage(c, remoteDigest) && Blocker(c) is null;
 
     /// <summary>Digest je Referenz, wie ihn die Registry zuletzt gemeldet hat.</summary>
@@ -44,7 +47,7 @@ public static class ContainerRules
 
     public static string? Remote(this IReadOnlyDictionary<string, string> digests, ContainerInfo c) => c.Reference is null ? null : digests.GetValueOrDefault(c.Reference);
 
-    /// <summary>Container-Updates je Host: Container mit einspielbarem neuem Image plus Apps mit neuer Version. Hosts ohne Updates fehlen.</summary>
+    /// <summary>Container-Updates je Host: Container mit einspielbarem neuem Image (Agent oder Portainer) plus Apps mit neuer Version. Hosts ohne Updates fehlen.</summary>
     public static async Task<Dictionary<Guid, int>> CountUpdatesAsync(AppDbContext db, IReadOnlyCollection<Guid> hostIds, CancellationToken ct)
     {
         var containers = await db.Containers.AsNoTracking()
@@ -54,8 +57,9 @@ public static class ContainerRules
         var withContainers = containers.Select(c => c.HostId).Distinct().ToList();
         var modules = await db.Hosts.AsNoTracking().Where(h => withContainers.Contains(h.Id)).Select(h => new { h.Id, h.ReportedModules }).ToListAsync(ct);
         var able = modules.Where(h => ModuleJson.Supports(h.ReportedModules, AgentModules.Docker, ModuleActions.AppUpdate)).Select(h => h.Id).ToHashSet();
-        return containers.Where(c => able.Contains(c.HostId)).GroupBy(c => c.HostId)
-            .Select(g => (Host: g.Key, Count: g.Count(c => IsUpdate(c, digests.Remote(c)))
+        var stacks = await PortainerHostStacks.LoadAsync(db, containers, ct);
+        return containers.Where(c => able.Contains(c.HostId) || stacks.Of(c) is not null).GroupBy(c => c.HostId)
+            .Select(g => (Host: g.Key, Count: g.Count(c => IsUpdate(c, digests.Remote(c)) || (HasNewImage(c, digests.Remote(c)) && stacks.Of(c) is { Blocker: null }))
                                               + g.Where(c => c.UpdateRecipe is not null && c.UpdateRecipeAvailable is not null).DistinctBy(c => (c.UpdateRecipe, c.ComposeProject)).Count()))
             .Where(x => x.Count > 0)
             .ToDictionary(x => x.Host, x => x.Count);
@@ -64,8 +68,8 @@ public static class ContainerRules
     /// <summary>Klare Absage auf "Aktualisieren", mit dem Weg, der stattdessen hilft.</summary>
     public static string Explain(ContainerInfo c, string blocker) => blocker switch
     {
-        "portainer" => L.T("Der Container gehört zu einem Portainer-Stack. Bitte in Portainer „Pull and redeploy“ verwenden.",
-            "The container belongs to a Portainer stack. Please use \"Pull and redeploy\" in Portainer."),
+        "portainer" => L.T("Der Container gehört zu einem Portainer-Stack. Er wird nur mit dem ganzen Stack aktualisiert: „Stack aktualisieren“ unter Inventar → Stacks oder „Pull and redeploy“ in Portainer.",
+            "The container belongs to a Portainer stack. It is only updated with the whole stack: \"Update stack\" under Inventory → Stacks or \"Pull and redeploy\" in Portainer."),
         "noFile" => L.T("Die Compose-Datei des Containers liegt nicht (mehr) auf dem Host.", "The container's compose file is no longer on the host."),
         "noService" => L.T($"Der Dienst {c.ComposeService} steht nicht mehr in der Compose-Datei ({c.ComposeFiles}). Der Container ist übrig geblieben; wird er nicht mehr gebraucht, kann er gelöscht werden.",
             $"The service {c.ComposeService} is no longer in the compose file ({c.ComposeFiles}). The container is a leftover; remove it if it is no longer needed."),

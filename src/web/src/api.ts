@@ -277,6 +277,22 @@ export interface ContainerItem {
   recipe?: ContainerRecipe | null;
   /** Compose-Dateien laut Labels, durch Komma getrennt */
   composeFiles?: string | null;
+  /** sein Stack in einer verbundenen Portainer-Instanz: Darüber lässt er sich aktualisieren, aber nur der ganze Stack */
+  portainer?: ContainerPortainer | null;
+}
+
+export interface ContainerPortainer {
+  integrationId: string;
+  stackId: number;
+  stack: string;
+  /** Name der Integration */
+  portainer: string;
+  git: boolean;
+  gitRef: string | null;
+  /** Container im ganzen Stack */
+  containers: number;
+  /** warum er sich nicht ausrollen lässt (Texte: containers.ts); null = geht */
+  blocker: string | null;
 }
 
 /** Zeile aus "docker system df" (Bytes). */
@@ -1203,6 +1219,8 @@ export interface RunbookWave {
   containerExclude: string | null;
   /** Container-Plan: auch Apps mit eigenem Update-Skript (z. B. mailcow), wenn es eine neue Version gibt */
   runAppScripts?: boolean;
+  /** Container-Plan: auch Portainer-Stacks, immer der ganze Stack */
+  includePortainerStacks?: boolean;
 }
 
 export type PlanVia = "Host" | "Rule" | "Others";
@@ -1273,6 +1291,15 @@ export interface RunItem {
   message: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  /** Portainer-Stacks, die der Lauf auf diesem Host neu ausrollt */
+  stacks?: RunStack[] | null;
+}
+
+export interface RunStack {
+  id: string;
+  name: string;
+  status: JobStatus;
+  log: string | null;
 }
 
 export interface RunWave {
@@ -1289,6 +1316,7 @@ export interface RunWave {
   containerInclude?: string | null;
   containerExclude?: string | null;
   runAppScripts?: boolean;
+  includePortainerStacks?: boolean;
 }
 
 export interface RunDetail {

@@ -2,7 +2,7 @@ import type { ContainerItem } from "./api";
 import { t } from "./i18n";
 
 /*
- * Was als Update zählt und was zum Aufräumen ist, entscheidet der Server (ContainerRules): updateAvailable und cleanup.
+ * Was als Update zählt und was zum Aufräumen ist, entscheidet der Server (ContainerRules): updateAvailable, portainer und cleanup.
  * Hier nur zählen und beschriften, damit alle Seiten dieselben Zahlen und Worte zeigen.
  */
 
@@ -11,13 +11,22 @@ export const isRunning = (c: Pick<ContainerItem, "state">) => ["running", "resta
 
 export const projectOf = (c: Pick<ContainerItem, "compose">) => c.compose?.split("/")[0] ?? null;
 
+/** Neues Image, das über Portainer kommt: nicht einzeln, sondern mit dem ganzen Stack. */
+export const isStackUpdate = (c: Pick<ContainerItem, "newImage" | "portainer">) => !!c.newImage && !!c.portainer && !c.portainer.blocker;
+
+/** Neues Image, das sich von hier aus einspielen lässt: durch den Agent oder über Portainer. */
+export const isUpdate = (c: Pick<ContainerItem, "updateAvailable" | "newImage" | "portainer">) => c.updateAvailable || isStackUpdate(c);
+
+/** Warum sich ein neues Image hier nicht einspielen lässt; null = es geht. */
+export const blockerOf = (c: Pick<ContainerItem, "updateBlocker" | "portainer">) => (c.portainer ? c.portainer.blocker : c.updateBlocker);
+
 /** Container-Updates: Container mit einspielbarem neuem Image, dazu je App mit eigenem Update-Skript eins, wenn es eine neue Version gibt. */
 export function countUpdates(containers: ContainerItem[]): number {
   const apps = new Set(containers.filter((c) => c.recipe?.available).map((c) => `${c.recipe!.id}|${projectOf(c)}`));
-  return containers.filter((c) => c.updateAvailable).length + apps.size;
+  return containers.filter(isUpdate).length + apps.size;
 }
 
-const blockers = ["portainer", "noFile", "noService", "backup", "agent", "recipe", "self", "autoRemove", "pinned", "dependents", "partnerGone", "noEngine"] as const;
+const blockers = ["portainer", "portainerOff", "portainerOffline", "stackStopped", "stackSelf", "noFile", "noService", "backup", "agent", "recipe", "self", "autoRemove", "pinned", "dependents", "partnerGone", "noEngine"] as const;
 type Blocker = (typeof blockers)[number];
 const known = (blocker: string): blocker is Blocker => (blockers as readonly string[]).includes(blocker);
 

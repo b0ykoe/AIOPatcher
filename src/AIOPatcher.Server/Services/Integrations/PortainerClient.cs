@@ -12,7 +12,8 @@ namespace AIOPatcher.Server.Services.Integrations;
 public sealed record PortainerEnvironment(int Id, string Name, int Type, int Status, string? Error);
 
 /// <summary>Container eines Stacks. Reference/LocalDigest wie bei Host-Containern (null = lokal gebaut oder per Digest gepinnt).</summary>
-public sealed record PortainerContainer(string Name, string? Service, string Image, string? Reference, string? LocalDigest, string? State);
+/// <param name="Id">Volle Container-ID: Daran erkennt <see cref="PortainerHostStacks"/> den Container wieder, den der Agent des Hosts meldet.</param>
+public sealed record PortainerContainer(string Name, string? Service, string Image, string? Reference, string? LocalDigest, string? State, string? Id = null);
 
 /// <summary>Stack laut /api/stacks. Type 1 Swarm, 2 Compose, 3 Kubernetes. Status 1 aktiv, 2 gestoppt.</summary>
 /// <param name="Git">Aus einem Git-Repository angelegt: Update per "git/redeploy", sonst mit der gespeicherten Stack-Datei.</param>
@@ -33,6 +34,9 @@ public sealed class PortainerClient : IDisposable
     public const int SwarmStack = 1;
     public const int ComposeStack = 2;
     public const int KubernetesStack = 3;
+
+    /// <summary>Stack.Status: in Portainer angehalten.</summary>
+    public const int StatusInactive = 2;
     private const int StatusDeploying = 3;
     private const int StatusError = 4;
 
@@ -300,7 +304,8 @@ public sealed class PortainerClient : IDisposable
     }
 
     /// <summary>Container aus dem Docker-Proxy, Image-Digests aus der Image-Liste derselben Umgebung.</summary>
-    public sealed record DockerContainer(string Name, string? Project, string? SwarmStack, string? Service, string Image, string? Reference, string? LocalDigest, string? State);
+    public sealed record DockerContainer(string Name, string? Project, string? SwarmStack, string? Service, string Image, string? Reference, string? LocalDigest, string? State,
+        string? Id = null);
 
     public static IReadOnlyList<DockerContainer> ParseContainers(JsonNode? containers, JsonNode? images)
     {
@@ -328,7 +333,7 @@ public sealed class PortainerClient : IDisposable
             var reference = repoDigests.Count == 0 ? null : ImageReference.Parse(image);
             result.Add(new DockerContainer(name, Str(labels, "com.docker.compose.project"), Str(labels, "com.docker.stack.namespace"),
                 Str(labels, "com.docker.compose.service") ?? Str(labels, "com.docker.swarm.service.name"), image, reference?.Normalized,
-                reference?.LocalDigest(repoDigests), Str(c, "State")));
+                reference?.LocalDigest(repoDigests), Str(c, "State"), Str(c, "Id")));
         }
 
         return result;
@@ -340,7 +345,7 @@ public sealed class PortainerClient : IDisposable
             .Where(c => stack.Type == SwarmStack
                 ? string.Equals(c.SwarmStack, stack.Name, StringComparison.OrdinalIgnoreCase)
                 : string.Equals(c.Project, stack.Name, StringComparison.OrdinalIgnoreCase))
-            .Select(c => new PortainerContainer(c.Name, c.Service, c.Image, c.Reference, c.LocalDigest, c.State))
+            .Select(c => new PortainerContainer(c.Name, c.Service, c.Image, c.Reference, c.LocalDigest, c.State, c.Id))
             .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
             .Take(100)
             .ToList();
