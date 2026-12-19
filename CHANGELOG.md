@@ -8,6 +8,8 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-19
+
 Container plans now also update Portainer stacks, instead of skipping them although new images were shown.
 
 ### Added
