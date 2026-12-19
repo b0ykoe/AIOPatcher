@@ -726,7 +726,7 @@ public sealed class CveService(
             }
         }
 
-        await NotifyImageKevAsync(db, sets, ct);
+        await NotifyImageKevAsync(db, notifier, sets, ct);
     }
 
     private async Task<int> ScanImageAsync(AppDbContext db, ImagePackageSet set, HashSet<string> kev, int aliasBudget, DateTime now, CancellationToken ct)
@@ -819,10 +819,12 @@ public sealed class CveService(
 
     /// <summary>
     /// Neue KEV-Treffer in einem Image melden (einmal je CVE und Image), mit den laufenden Containern, die es nutzen. Läuft
-    /// keiner, bleibt der Treffer offen: Gemeldet wird er, sobald einer wieder läuft.
+    /// keiner, bleibt der Treffer offen: Gemeldet wird er, sobald einer wieder läuft. Ebenso, solange er auf allen Hosts akzeptiert ist.
     /// </summary>
-    private async Task NotifyImageKevAsync(AppDbContext db, List<ImagePackageSet> sets, CancellationToken ct)
+    public static async Task NotifyImageKevAsync(AppDbContext db, Notifier notifier, List<ImagePackageSet> sets, CancellationToken ct)
     {
+        var now = DateTime.UtcNow;
+        var acks = (await db.VulnerabilityAcks.AsNoTracking().ToListAsync(ct)).ToLookup(a => a.CveId, StringComparer.OrdinalIgnoreCase);
         var imageIds = sets.Select(s => s.ImageId).ToList();
         var kevHits = await db.ImageVulnerabilities
             .Where(v => imageIds.Contains(v.ImageId))
@@ -836,20 +838,22 @@ public sealed class CveService(
             if (fresh.Count > 0)
             {
                 var containers = (await db.Containers.Include(c => c.Host).Where(c => c.ImageId == set.ImageId).ToListAsync(ct)).Where(ContainerRules.IsRunning).ToList();
-                if (containers.Count == 0)
-                {
-                    current = current.Except(fresh).ToList();
-                }
+                var open = containers
+                    .Select(c => (Container: c, Hits: fresh.Where(h => !acks[h.CveId].Any(a => a.Covers(c.HostId, now))).ToList()))
+                    .Where(o => o.Hits.Count > 0).ToList();
+                current = current.Where(h => !fresh.Contains(h) || open.Any(o => o.Hits.Contains(h))).ToList();
 
-                var details = string.Join("; ", fresh.Take(5).Select(h => $"{h.CveId} ({h.KevName})")) + (fresh.Count > 5 ? " …" : "");
-                foreach (var site in containers.GroupBy(c => c.Host!.SiteId))
+                foreach (var group in open.GroupBy(o => o.Container.Host!.SiteId))
                 {
-                    var first = site.First();
+                    var site = group.Select(o => o.Container).ToList();
+                    var hits = group.SelectMany(o => o.Hits).Distinct().ToList();
+                    var details = string.Join("; ", hits.Take(5).Select(h => $"{h.CveId} ({h.KevName})")) + (hits.Count > 5 ? " …" : "");
+                    var first = site[0];
                     var where = string.Join(", ", site.Select(c => $"{c.Host!.Name}/{c.Name}").Distinct().Take(10));
                     notifier.Publish(new Notification(NotificationEvents.KevDetected,
                         L.T($"{where}: aktiv ausgenutzte Lücke im Container-Image", $"{where}: actively exploited vulnerability in container image"),
                         L.T("Im Image steckt: ", "The image contains: ") + details,
-                        NotificationSeverity.Critical, site.Key, site.Select(c => c.HostId).Distinct().Count() == 1 ? first.HostId : null,
+                        NotificationSeverity.Critical, group.Key, site.Select(c => c.HostId).Distinct().Count() == 1 ? first.HostId : null,
                         site.Select(c => c.HostId).Distinct().Count() == 1 ? $"/hosts/{first.HostId}?tab=containers" : "/hosts"));
                 }
             }

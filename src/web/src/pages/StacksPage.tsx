@@ -11,7 +11,7 @@ import { useUrlValue } from "../urlState";
 import { CardTitle, EmptyState, errorText, JobStatusBadge, notifyError, StatCard } from "../components/ui";
 import { confirmStackUpdate } from "../components/stackUpdate";
 import { ContainerTable, containerStacks } from "../components/ContainerTable";
-import { blockerShort, countUpdates, isRunning } from "../containers";
+import { blockerShort, countUpdates, failedUpdateOf, isRunning } from "../containers";
 
 const stateColor = { outdated: "blue", current: "teal", unknown: "gray" } as const;
 
@@ -57,7 +57,7 @@ export function StacksPage() {
       stacks: stacks.length + agentStacks.length,
       outdated: stacks.filter((s) => s.updateAvailable).length + agentStacks.filter((s) => countUpdates(s.items) > 0).length,
       containers: stacks.reduce((n, s) => n + s.containers.length, 0) + agentStacks.reduce((n, s) => n + s.items.length, 0),
-      failed: (data?.servers ?? []).reduce((n, s) => n + s.stacks.filter((x) => x.lastJob?.status === "Failed").length, 0),
+      failed: stacks.filter((s) => s.lastJob?.status === "Failed").length + agentStacks.filter((s) => failedUpdateOf(s.items)).length,
     };
   }, [data]);
 

@@ -15,17 +15,12 @@ export function RecipeState({ recipe }: { recipe: ContainerRecipe }) {
 
   const installed = recipe.installed && <Text size="xs" c="dimmed">{t("containers.recipeInstalled", { version: recipe.installed })}</Text>;
   const checked = recipe.checkedAt ? t("security.checked", { when: formatRelative(recipe.checkedAt) }) : "";
-  if (recipe.checkError) {
-    return (
-      <Group gap="xs">
-        <Tooltip label={[recipe.checkError, checked].filter(Boolean).join(" ")} multiline w={300}>
-          <Text size="xs" c="dimmed" style={{ cursor: "help" }}>{t("containers.recipeCheckFailed")}</Text>
-        </Tooltip>
-        {installed}
-      </Group>
-    );
-  }
-
+  const failed = recipe.checkError && (
+    <Tooltip label={[recipe.checkError, checked].filter(Boolean).join(" ")} multiline w={300}>
+      <Text size="xs" c="dimmed" style={{ cursor: "help" }}>{t("containers.recipeCheckFailed")}</Text>
+    </Tooltip>
+  );
+  if (failed && !recipe.available) return <Group gap="xs">{failed}{installed}</Group>;
   if (!recipe.checkedAt) return <Text size="xs" c="dimmed">{t("containers.recipeUnchecked")}</Text>;
   return (
     <Group gap="xs">
@@ -37,6 +32,7 @@ export function RecipeState({ recipe }: { recipe: ContainerRecipe }) {
       {recipe.available
         ? <Text size="xs" c="dimmed">{recipe.installed ? `${recipe.installed} → ${recipe.available}` : recipe.available}</Text>
         : installed}
+      {failed /* die Version ist von der letzten gelungenen Prüfung und zählt weiter als Update */}
     </Group>
   );
 }

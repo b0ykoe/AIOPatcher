@@ -8,6 +8,13 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+
+- **OPNsense updates on the overview:** a firewall with a firmware update now shows up under what needs you, with the installed
+  and the new version, instead of only under **Settings → Integrations**.
+- **Own notification for firewalls:** the event **Firmware updates (OPNsense)** replaces the message that used to arrive as
+  "New security updates", although OPNsense does not say whether an update closes a vulnerability.
+
 ### Improved
 
 - **One update state for every view:** overview, host list, host page, hypervisor card, reports, CSV exports and shared sites now
@@ -32,6 +39,13 @@ Written for users, not as a list of commits.
 
 ### Fixed
 
+- With **Container checks** turned off, old results kept counting as updates. They are now dropped, and the Containers tab says
+  that the checks are off. After turning them on again, all images are checked anew.
+- The figure **Update failed** under **Inventory → Stacks** only knew Portainer stacks. It now includes stacks the agent updates,
+  and the stack itself shows a badge with a link to the failed job until the next update works or you mark the job as seen.
+- Apps with their own update script (e.g. mailcow): if checking for a new version failed, the known new version still counted as
+  an update but was no longer shown. Both are visible now.
+- **Inventory → Programs** no longer includes revoked hosts.
 - **Inventory → Stacks** offered **Update stack** for the stack AIOPatcher or Portainer itself runs in. That update would have
   switched itself off halfway; it is now blocked, please update such a stack by hand.
 
@@ -42,6 +56,8 @@ Written for users, not as a list of commits.
 - **Reports:** a host with an actively exploited vulnerability in a running container, or with one that has no update yet, is no
   longer compliant. Accept the vulnerability on the security page if you can live with the risk. Held security updates keep
   aging as before.
+- **Notifications:** channels that had "New security updates" selected also get **Firmware updates (OPNsense)** automatically. Turn
+  it off in the channel if you do not want it.
 - CSV exports have new columns at the end (container updates, program updates, held). The existing columns stay where they were.
 - Shared sites also send the number of container, program and held updates per host to the other instance.
 

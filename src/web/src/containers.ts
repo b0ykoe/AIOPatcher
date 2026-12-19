@@ -26,6 +26,9 @@ export function countUpdates(containers: ContainerItem[]): number {
   return containers.filter(isUpdate).length + apps.size;
 }
 
+/** Job, mit dem das letzte Update dieses Stacks gescheitert ist; null = nicht gescheitert. */
+export const failedUpdateOf = (stack: Pick<ContainerItem, "failedUpdateJob">[]) => stack.find((c) => c.failedUpdateJob)?.failedUpdateJob ?? null;
+
 const blockers = ["portainer", "portainerOff", "portainerOffline", "stackStopped", "stackSelf", "noFile", "noService", "backup", "agent", "recipe", "self", "autoRemove", "pinned", "dependents", "partnerGone", "noEngine"] as const;
 type Blocker = (typeof blockers)[number];
 const known = (blocker: string): blocker is Blocker => (blockers as readonly string[]).includes(blocker);

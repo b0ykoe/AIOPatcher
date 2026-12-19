@@ -35,10 +35,10 @@ public static class SoftwareEndpoints
         return Results.Ok(apps.Select(a => new SoftwareDto(a.Id, a.Name, a.Version, a.Publisher, a.Source, a.PackageId, a.AvailableVersion, a.Url, InfoUrl(a.Source, a.PackageId, host.OsName))));
     }
 
-    /// <summary>Alle Programme über alle Hosts: wie verbreitet, welche Versionen, wo veraltet.</summary>
+    /// <summary>Alle Programme über alle Hosts (ohne widerrufene): wie verbreitet, welche Versionen, wo veraltet.</summary>
     public static async Task<List<SoftwareSummaryDto>> Summary(bool? onlyUpdates, string? source, Guid? siteId, AppDbContext db, CancellationToken ct)
     {
-        var query = db.InstalledApps.AsQueryable();
+        var query = db.InstalledApps.Where(a => !a.Host!.IsRevoked);
         if (siteId is not null)
         {
             query = query.Where(a => a.Host!.SiteId == siteId);

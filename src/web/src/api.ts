@@ -302,6 +302,8 @@ export interface ContainerItem {
   composeFiles?: string | null;
   /** sein Stack in einer verbundenen Portainer-Instanz: Darüber lässt er sich aktualisieren, aber nur der ganze Stack */
   portainer?: ContainerPortainer | null;
+  /** der letzte Update-Job seines Stacks ist gescheitert (Job-Id) */
+  failedUpdateJob?: string | null;
 }
 
 export interface ContainerPortainer {
@@ -895,6 +897,16 @@ export interface Overview {
   attention: RunAttention | null;
   /** Jobs, die zuletzt gescheitert sind (ohne "mit Fehlern erledigt"); null = keine. */
   failedJobs: FailedJobs | null;
+  /** OPNsense-Firewalls mit offenem Firmware-Update */
+  firmware?: FirmwareUpdate[] | null;
+}
+
+export interface FirmwareUpdate {
+  id: string;
+  name: string;
+  current: string | null;
+  latest: string | null;
+  packages: number;
 }
 
 export interface FailedJobs {
@@ -1375,6 +1387,7 @@ export const notificationEvents = [
   "RunFinished",
   "KevDetected",
   "ContainerUpdates",
+  "FirmwareUpdates",
   "CertificateExpiring",
   "AgentUpdateFailed",
   "RebootCheckFailed",

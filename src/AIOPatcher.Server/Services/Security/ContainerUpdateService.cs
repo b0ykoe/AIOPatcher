@@ -119,11 +119,6 @@ public sealed class ContainerUpdateService(
         {
             try
             {
-                if (!features.IsOn(Feature.ContainerChecks))
-                {
-                    continue;
-                }
-
                 using var scope = scopes.CreateScope();
                 await RunOnceAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>(), DateTime.UtcNow, stoppingToken);
             }
@@ -146,8 +141,22 @@ public sealed class ContainerUpdateService(
     public async Task CheckReferencesAsync(AppDbContext db, IEnumerable<string> references, TimeSpan recheckAfter, DateTime now, CancellationToken ct) =>
         await CheckAsync(db, references.Distinct().ToDictionary(r => r, _ => recheckAfter), now, ct);
 
-    public async Task RunOnceAsync(AppDbContext db, DateTime now, CancellationToken ct) =>
+    public async Task RunOnceAsync(AppDbContext db, DateTime now, CancellationToken ct)
+    {
+        if (!features.IsOn(Feature.ContainerChecks))
+        {
+            await ForgetAsync(db, ct);
+            return;
+        }
+
         await CheckAsync(db, await DueIntervalsAsync(db, schedule, ct), now, ct);
+    }
+
+    /// <summary>
+    /// Prüfung abgeschaltet: die Ergebnisse verwerfen. Sonst zählte ein altes "neues Image" überall weiter als Update, auch wenn es
+    /// längst eingespielt ist. Nach dem Einschalten wird neu geprüft.
+    /// </summary>
+    public static Task ForgetAsync(AppDbContext db, CancellationToken ct) => db.ImageChecks.ExecuteDeleteAsync(ct);
 
     /// <summary>Je Image das kürzeste Intervall der Hosts, auf denen es läuft (Standard oder abweichender Wert des Hosts).</summary>
     public static async Task<Dictionary<string, TimeSpan>> DueIntervalsAsync(AppDbContext db, ScanSchedule schedule, CancellationToken ct)
@@ -160,6 +169,11 @@ public sealed class ContainerUpdateService(
 
     private async Task CheckAsync(AppDbContext db, Dictionary<string, TimeSpan> recheckAfter, DateTime now, CancellationToken ct)
     {
+        if (!features.IsOn(Feature.ContainerChecks))
+        {
+            return;
+        }
+
         var references = recheckAfter.Keys.ToList();
         var checks = await db.ImageChecks.Where(i => references.Contains(i.Reference)).ToDictionaryAsync(i => i.Reference, ct);
 

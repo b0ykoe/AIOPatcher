@@ -46,6 +46,11 @@ public static class FeatureEndpoints
             await ComposeCache.ForgetAsync(db, null, ct); // gespeicherte Compose-Dateien aller Hosts weg
         }
 
+        if (f == Feature.ContainerChecks && !request.Enabled)
+        {
+            await AIOPatcher.Server.Services.Security.ContainerUpdateService.ForgetAsync(db, ct);
+        }
+
         audit.Add("feature.changed", $"{f}: {(request.Enabled ? "on" : "off")}");
         await db.SaveChangesAsync(ct);
         return Results.Ok(List(features));

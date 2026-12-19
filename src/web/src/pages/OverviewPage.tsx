@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { Alert, Anchor, Badge, Button, Card, Group, Progress, SimpleGrid, Stack, Text, ThemeIcon, Title, Tooltip } from "@mantine/core";
 import {
   IconAlertTriangle, IconBug, IconCalendarCog, IconCircleCheck, IconClock, IconClockPlay, IconHandStop, IconHeartbeat, IconListCheck, IconPackage, IconPlugConnectedX, IconPlus,
-  IconCheck, IconRefresh, IconServer, IconShieldCheck, IconShieldExclamation, IconUsersGroup, IconWand,
+  IconCheck, IconRefresh, IconServer, IconShieldCheck, IconShieldExclamation, IconUsersGroup, IconWall, IconWand,
 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, describeJob, formatDateTime, formatRelative, formatWindowStart, openKev, totalUpdates, type BulkJobResult, type HostSummary, type Job, type Overview, type Runbook, type RunSummary } from "../api";
@@ -111,6 +111,7 @@ export function OverviewPage() {
   const supportEnding = active.filter((h) => h.support?.state === "EndingSoon");
   const offline = active.filter((h) => h.status === "Offline");
   const unplanned = active.filter((h) => !h.planId && !h.planExcluded);
+  const firmware = o?.firmware ?? [];
   const doublePatch = active.filter((h) => h.autoPatch.enabled && h.nativeAutoUpdatesEnabled);
   // Läufe, die auf einen Menschen warten: Freigabe vor einer Gruppe oder nach einem Fehler angehalten.
   const lastRuns = plans.map((p) => p.lastRun).filter((r): r is RunSummary => r !== null);
@@ -245,6 +246,15 @@ export function OverviewPage() {
         <Button size="compact-xs" variant="light" color={over ? "red" : "orange"} component={Link} to="/inventory?tab=os">
           {t("support.showHosts")}
         </Button>
+      ),
+    });
+  }
+  if (firmware.length > 0) {
+    todos.push({
+      key: "firmware", color: "blue", icon: <IconWall size={14} />, title: t("simple.firmwareTitle", { count: firmware.length }),
+      text: firmware.slice(0, 4).map((f) => `${f.name}: ${f.current ?? "?"} → ${f.latest ?? "?"}`).join(", ") + (firmware.length > 4 ? ` +${firmware.length - 4}` : ""),
+      action: can.admin && (
+        <Button size="compact-xs" component={Link} to="/settings/integrations" variant="light" color="blue">{t("simple.showRun")}</Button>
       ),
     });
   }

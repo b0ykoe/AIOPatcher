@@ -40,6 +40,9 @@ public enum NotificationEvents
 
     /// <summary>Ein reaktiver Patch-Plan hat wegen eines Ereignisses (z. B. aktiv ausgenutzte Lücke) einen Lauf gestartet.</summary>
     RunTriggered = 65536,
+
+    /// <summary>OPNsense: neue Firmware-Version verfügbar.</summary>
+    FirmwareUpdates = 131072,
 }
 
 public enum ChannelType

@@ -5,7 +5,7 @@ import { IconAlertTriangle, IconArrowRight, IconArrowsSort, IconBox, IconDownloa
 import { useTranslation } from "react-i18next";
 import { api, formatDateTime, formatRelative, type ContainerItem, type ContainerManagement, type ContainerRecipe, type ContainerVulnList } from "../api";
 import { useCan } from "../App";
-import { blockerLong, blockerOf, blockerShort, countUpdates, isRunning, isStackUpdate, isUpdate, projectOf } from "../containers";
+import { blockerLong, blockerOf, blockerShort, countUpdates, failedUpdateOf, isRunning, isStackUpdate, isUpdate, projectOf } from "../containers";
 import { FeatureOffHint, useFeatures } from "../features";
 import { t as tGlobal } from "../i18n";
 import { CardTitle, confirmAction, errorText, notifyError, notifySuccess } from "./ui";
@@ -326,6 +326,7 @@ function StackCard({ stack, showCves, canUpdate, loading, onUpdate, onRecipe, ch
     : running === 0 ? [items.some(crashed) ? "red" : "gray", t("containers.stackStopped")]
     : ["orange", t("containers.stackPartial", { running, count: items.length })];
   const fresh = items.filter(isUpdate).length;
+  const failedJob = failedUpdateOf(items);
   const portainer = items.find((c) => c.portainer)?.portainer;
   const withRecipe = items.find((c) => c.recipe);
   const recipe = withRecipe?.recipe;
@@ -359,7 +360,16 @@ function StackCard({ stack, showCves, canUpdate, loading, onUpdate, onRecipe, ch
   );
   return (
     <Card p={0}>
-      <CardTitle inset icon={<Icon size={18} style={{ flexShrink: 0 }} opacity={0.7} />} badge={<Badge size="sm" color={color} style={{ flexShrink: 0 }}>{label}</Badge>}
+      <CardTitle inset icon={<Icon size={18} style={{ flexShrink: 0 }} opacity={0.7} />} badge={
+        <>
+          <Badge size="sm" color={color} style={{ flexShrink: 0 }}>{label}</Badge>
+          {failedJob && (
+            <Anchor component={Link} to={`/jobs/${failedJob}`} underline="never" style={{ flexShrink: 0, lineHeight: 1 }}>
+              <Badge size="sm" color="red" style={{ cursor: "pointer" }}>{t("stacks.statFailed")}</Badge>
+            </Anchor>
+          )}
+        </>
+      }
         description={description}
         actions={(fresh > 0 || (canUpdate && recipe?.allowed) || link || menu) && (
           <>
@@ -657,6 +667,8 @@ export function ContainerTable({ containers, hostId, onRechecked, host, onlyOutd
             </Group>
           </Group>
           {can.operate && !isOn("AppUpdates") && updates > 0 && <Box mt="sm"><FeatureOffHint feature="AppUpdates" /></Box>}
+          {/* Im Inventar steht der Hinweis einmal oben auf der Seite */}
+          {!host && !isOn("ContainerChecks") && <Box mt="sm"><FeatureOffHint feature="ContainerChecks" /></Box>}
           {/* Gibt es etwas aufzuräumen, steht der Hinweis zur Freigabe dort, wo er gebraucht wird */}
           {cleanup.length === 0 && manager.hint}
         </Card>

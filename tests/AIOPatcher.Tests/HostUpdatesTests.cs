@@ -4,11 +4,14 @@ using AIOPatcher.Server.Data;
 using AIOPatcher.Server.Endpoints;
 using AIOPatcher.Server.Options;
 using AIOPatcher.Server.Services;
+using AIOPatcher.Server.Services.Integrations;
 using AIOPatcher.Server.Services.Modules;
 using AIOPatcher.Server.Services.Notifications;
 using AIOPatcher.Server.Services.Security;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace AIOPatcher.Tests;
 
@@ -165,6 +168,115 @@ public sealed class HostUpdatesTests : IDisposable
         Assert.Equal(NotificationEvents.KevDetected, message.Event);
     }
 
+    /// <summary>KEV im Image: akzeptierte melden sich nicht, auf den übrigen Hosts schon; abgelaufene Freigaben holen es nach.</summary>
+    [Fact]
+    public async Task ImageKev_SkipsAcceptedHosts()
+    {
+        Container("web", "running", "CVE-2026-2000");
+        var other = Host("db01");
+        _db.Containers.Add(new ContainerInfo { Host = other, Name = "web", Image = "web:1", State = "running", ImageId = "sha256:web" });
+        Kev("CVE-2026-2000");
+        var set = new ImagePackageSet { ImageId = "sha256:web", Packages = "[]", Format = "dpkg" };
+        _db.ImagePackageSets.Add(set);
+        var ack = new VulnerabilityAck { CveId = "CVE-2026-2000", CreatedBy = "test", CreatedAt = _now };
+        _db.VulnerabilityAcks.Add(ack);
+        await _db.SaveChangesAsync();
+
+        var notifier = new Notifier();
+        await CveService.NotifyImageKevAsync(_db, notifier, [set], default);
+        Assert.False(notifier.Reader.TryRead(out _));
+        Assert.Null(set.NotifiedKevCves);
+
+        ack.HostId = _host.Id; // nur noch auf web01 akzeptiert
+        await _db.SaveChangesAsync();
+        await CveService.NotifyImageKevAsync(_db, notifier, [set], default);
+        Assert.True(notifier.Reader.TryRead(out var message));
+        Assert.Equal((NotificationEvents.KevDetected, (Guid?)other.Id), (message.Event, message.HostId));
+        Assert.StartsWith("db01/web:", message.Title);
+        Assert.False(notifier.Reader.TryRead(out _));
+        Assert.Equal("CVE-2026-2000", set.NotifiedKevCves);
+    }
+
+    [Fact]
+    public async Task Overview_ListsFirewallsWithUpdates_AndProgramsSkipRevokedHosts()
+    {
+        Firewall("fw-a", updates: true);
+        Firewall("fw-b", updates: false);
+        Firewall("fw-off", updates: true, enabled: false);
+        Program("Example.Editor", "2.0");
+        await _db.SaveChangesAsync();
+        var firmware = Assert.Single((await Overview()).Firmware!);
+        Assert.Equal(("fw-a", "26.1", "26.1.2", 12), (firmware.Name, firmware.Current, firmware.Latest, firmware.Packages));
+        Assert.Single(await SoftwareEndpoints.Summary(true, null, null, _db, default));
+
+        _host.IsRevoked = true;
+        await _db.SaveChangesAsync();
+        Assert.Empty(await SoftwareEndpoints.Summary(null, null, null, _db, default));
+    }
+
+    [Fact]
+    public void Firewall_HasItsOwnEvent_OncePerUpdate()
+    {
+        var fw = new Integration { Name = "fw", Type = IntegrationType.Opnsense, ProtectedSecret = "x" };
+        var update = new OpnsenseFirmware("26.1", "26.1.2", true, 12, false, null);
+        var message = OpnsenseMonitor.NewUpdate(fw, null, update)!;
+        Assert.Equal((NotificationEvents.FirmwareUpdates, "26.1 → 26.1.2 (12 packages)"), (message.Event, message.Message));
+        Assert.Null(OpnsenseMonitor.NewUpdate(fw, update, update));
+        Assert.Null(OpnsenseMonitor.NewUpdate(fw, null, update with { UpdatesAvailable = false }));
+    }
+
+    /// <summary>OPNsense kam bisher als "Neue Security-Updates": Solche Kanäle bekommen das neue Ereignis mit, andere nicht.</summary>
+    [Fact]
+    public async Task Migration_KeepsFirewallMessages_ForChannelsThatHadThem()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        var migrator = db.GetService<IMigrator>();
+        // Kanäle anlegen, solange die Datenbank zum Modell passt, erst dann auf den alten Stand zurück
+        await migrator.MigrateAsync();
+        db.NotificationChannels.Add(new NotificationChannel { Name = "all", ProtectedConfig = "x", Events = NotificationEvents.NewSecurityUpdates | NotificationEvents.JobFailed });
+        db.NotificationChannels.Add(new NotificationChannel { Name = "jobs", ProtectedConfig = "x", Events = NotificationEvents.JobFailed });
+        await db.SaveChangesAsync();
+        await migrator.MigrateAsync("20261219141000_PortainerStacksInPlans");
+
+        await migrator.MigrateAsync();
+        var channels = await db.NotificationChannels.AsNoTracking().ToDictionaryAsync(c => c.Name);
+        Assert.Equal(NotificationEvents.NewSecurityUpdates | NotificationEvents.JobFailed | NotificationEvents.FirmwareUpdates, channels["all"].Events);
+        Assert.Equal(NotificationEvents.JobFailed, channels["jobs"].Events);
+        Assert.Equal(NotificationChannel.ImportantEvents, channels["all"].InstantEvents);
+    }
+
+    /// <summary>Wie bei Portainer zählt nur der letzte Job eines Stacks; abgehakte erinnern nicht mehr.</summary>
+    [Fact]
+    public async Task FailedContainerUpdate_MarksTheStack_UntilTheNextOneWorks()
+    {
+        Container("web", "running", "CVE-2026-2000");
+        Container("cache", "running", "CVE-2026-2001");
+        Container("tool", "running", "CVE-2026-2002");
+        foreach (var c in _db.Containers.Local.Where(c => c.Name != "tool"))
+        {
+            c.ComposeProject = "shop";
+        }
+
+        Job("tool", JobStatus.Succeeded, hoursAgo: 5);
+        var failed = Job("web,tool", JobStatus.Failed, hoursAgo: 3);
+        Job("tool", JobStatus.Succeeded, hoursAgo: 2);
+        await _db.SaveChangesAsync();
+        Assert.Equal([("cache", failed.Id), ("tool", null), ("web", failed.Id)], await Failed());
+
+        failed.AcknowledgedAt = _now;
+        await _db.SaveChangesAsync();
+        Assert.All(await Failed(), c => Assert.Null(c.Job));
+
+        failed.AcknowledgedAt = null;
+        Job("cache", JobStatus.Succeeded, hoursAgo: 1);
+        await _db.SaveChangesAsync();
+        Assert.All(await Failed(), c => Assert.Null(c.Job));
+
+        async Task<List<(string Name, Guid? Job)>> Failed() => (await HostEndpoints.ContainersAsync(_db, _host.Id, default)).Select(c => (c.Name, c.FailedUpdateJob)).ToList();
+    }
+
     // --- Hilfen --------------------------------------------------------------------------------------
 
     /// <summary>Stand der Agent-Version wie im Betrieb, ohne Agent-Dateien auf dem Server.</summary>
@@ -193,6 +305,19 @@ public sealed class HostUpdatesTests : IDisposable
 
     private void Update(string name, bool security = false, string? cves = null, int days = 1) =>
         _db.PendingUpdates.Add(new PendingUpdate { Host = _host, Name = name, IsSecurity = security, Cves = cves, IsKev = cves is not null, FirstSeenAt = _now.AddDays(-days) });
+
+    private PatchJob Job(string containers, JobStatus status, int hoursAgo)
+    {
+        var job = new PatchJob { HostId = _host.Id, Type = JobType.ContainerUpdate, RequestedBy = "admin:test", Packages = containers, Status = status, FinishedAt = _now.AddHours(-hoursAgo) };
+        _db.Jobs.Add(job);
+        return job;
+    }
+
+    private void Firewall(string name, bool updates, bool enabled = true) => _db.Integrations.Add(new Integration
+    {
+        Name = name, Type = IntegrationType.Opnsense, ProtectedSecret = "x", Enabled = enabled,
+        StatusJson = JsonSerializer.Serialize(new OpnsenseFirmware("26.1", updates ? "26.1.2" : "26.1", updates, updates ? 12 : 0, false, null), new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+    });
 
     private void Hold(string pattern) => _db.PackageHolds.Add(new PackageHold { Pattern = pattern, CreatedBy = "test" });
 

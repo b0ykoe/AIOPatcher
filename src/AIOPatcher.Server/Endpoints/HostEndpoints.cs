@@ -115,10 +115,12 @@ public static class HostEndpoints
     /// <param name="BaseImage">Selbst gebaut per Compose: Basis-Image; UpdateAvailable bezieht sich dann darauf (Update = neu bauen).</param>
     /// <param name="ComposeFiles">Compose-Dateien laut Labels, durch Komma getrennt (für die Stack-Zeile).</param>
     /// <param name="Portainer">Sein Stack in einer verbundenen Portainer-Instanz: Darüber lässt er sich aktualisieren, aber nur der ganze Stack.</param>
+    /// <param name="FailedUpdateJob">Der letzte Update-Job seines Stacks ist gescheitert (und nicht als gesehen abgehakt); null = nicht.</param>
     public sealed record ContainerDto(string Name, string Image, string? State, bool UpdateAvailable, DateTime? CheckedAt, string? CheckError, bool Pinned, DateTime? SeenAt = null,
         string? Compose = null, string? UpdateBlocker = null, int? ExitCode = null, DateTime? StartedAt = null, DateTime? FinishedAt = null, string? Health = null,
         string? RestartPolicy = null, bool LocalImage = false, string? BaseImage = null, ContainerVulnsDto? Vulns = null, ContainerRecipeDto? Recipe = null,
-        string? ComposeFiles = null, bool NewImage = false, string? Cleanup = null, ContainerPortainerDto? Portainer = null);
+        string? ComposeFiles = null, bool NewImage = false, string? Cleanup = null, ContainerPortainerDto? Portainer = null,
+        Guid? FailedUpdateJob = null);
 
     /// <param name="Containers">Container im ganzen Stack.</param>
     /// <param name="Blocker">Warum er sich nicht ausrollen lässt (<see cref="PortainerHostStacks"/>); null = geht.</param>
@@ -216,7 +218,11 @@ public static class HostEndpoints
         FailedJobsDto? FailedJobs = null,
         int HeldUpdates = 0,
         int ProgramUpdates = 0,
-        int KevCves = 0);
+        int KevCves = 0,
+        IReadOnlyList<FirmwareUpdateDto>? Firmware = null);
+
+    /// <summary>OPNsense-Firewall mit offenem Firmware-Update (Einstellungen → Integrationen).</summary>
+    public sealed record FirmwareUpdateDto(Guid Id, string Name, string? Current, string? Latest, int Packages);
 
     /// <summary>Fehlgeschlagene Jobs der letzten Tage (Startseite: „Was dich braucht"). Bei genau einem: der Job selbst.</summary>
     public sealed record FailedJobsDto(int Count, int Days, Guid? JobId, string? HostName);
@@ -455,7 +461,14 @@ public static class HostEndpoints
             FailedJobs: await FailedJobsAsync(db, siteId, ct),
             HeldUpdates: hosts.Sum(h => h.HeldUpdates),
             ProgramUpdates: hosts.Sum(h => h.ProgramUpdates),
-            KevCves: updates.Values.SelectMany(u => u.KevCves).Distinct().Count());
+            KevCves: updates.Values.SelectMany(u => u.KevCves).Distinct().Count(),
+            Firmware: (await db.Integrations.AsNoTracking()
+                    .Where(i => i.Type == IntegrationType.Opnsense && i.Enabled && (siteId == null || i.SiteId == null || i.SiteId == siteId))
+                    .OrderBy(i => i.Name).ToListAsync(ct))
+                .Select(i => (Integration: i, Firmware: OpnsenseMonitor.Parse(i.StatusJson)))
+                .Where(x => x.Firmware is { UpdatesAvailable: true })
+                .Select(x => new FirmwareUpdateDto(x.Integration.Id, x.Integration.Name, x.Firmware!.ProductVersion, x.Firmware.LatestVersion, x.Firmware.PackageUpdates))
+                .ToList());
     }
 
     /// <summary>Wie viele Jobs sind zuletzt gescheitert? „Mit Fehlern erledigt" zählt bewusst nicht mit (das hält niemanden auf).</summary>
@@ -1301,6 +1314,7 @@ public static class HostEndpoints
                 c.UpdateRecipeVersion, c.UpdateRecipeAvailable, c.UpdateRecipeCheckedAt, c.UpdateRecipeError);
         }
 
+        var failedUpdates = await FailedContainerUpdatesAsync(db, hostId, containers, ct);
         return containers.Select(c =>
         {
             var check = state.Check(c);
@@ -1310,8 +1324,43 @@ public static class HostEndpoints
                 c.ExitCode, c.StartedAt, c.FinishedAt, c.Health, c.RestartPolicy, c.LocalImage, c.BaseImage, Vulns(c), Recipe(c), c.ComposeFiles,
                 state.HasNewImage(c), ContainerRules.Cleanup(c),
                 stack is null ? null : new ContainerPortainerDto(stack.IntegrationId, stack.Stack.Id, stack.Name, stack.Portainer, stack.Stack.Git, stack.Stack.GitRef,
-                    stack.Containers.Count, stack.Blocker));
+                    stack.Containers.Count, stack.Blocker),
+                stack is null && failedUpdates.TryGetValue(StackKey(c), out var failed) ? failed : null); // Portainer-Stacks haben eigene Jobs
         }).ToList();
+    }
+
+    /// <summary>Was zusammen aktualisiert wird: das Compose-Projekt, sonst der einzelne Container.</summary>
+    private static (string? Project, string? Name) StackKey(ContainerInfo c) => c.ComposeProject is { } project ? (project, null) : (null, c.Name);
+
+    /// <summary>
+    /// Stacks, deren letzter Update-Job gescheitert ist, mit dem Job. Wie bei Portainer zählt nur der jüngste; abgehakte
+    /// (Startseite: "Als gesehen") erinnern niemanden mehr.
+    /// </summary>
+    private static async Task<Dictionary<(string? Project, string? Name), Guid>> FailedContainerUpdatesAsync(AppDbContext db, Guid hostId,
+        IReadOnlyCollection<ContainerInfo> containers, CancellationToken ct)
+    {
+        var jobs = await db.Jobs.AsNoTracking()
+            .Where(j => j.HostId == hostId && j.Type == JobType.ContainerUpdate && j.Packages != null && j.FinishedAt != null
+                        && (j.Status == JobStatus.Succeeded || j.Status == JobStatus.SucceededWithErrors || j.Status == JobStatus.Failed || j.Status == JobStatus.Rejected))
+            .OrderByDescending(j => j.FinishedAt).Take(50)
+            .Select(j => new { j.Id, j.Status, j.Packages, j.AcknowledgedAt })
+            .ToListAsync(ct);
+        var keys = containers.GroupBy(c => c.Name).ToDictionary(g => g.Key, g => StackKey(g.First()));
+        var seen = new HashSet<(string?, string?)>();
+        var failed = new Dictionary<(string? Project, string? Name), Guid>();
+        foreach (var job in jobs)
+        {
+            var stacks = job.Packages!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(keys.ContainsKey).Select(n => keys[n]);
+            foreach (var key in stacks.Distinct().ToList())
+            {
+                if (seen.Add(key) && job.Status is JobStatus.Failed or JobStatus.Rejected && job.AcknowledgedAt is null)
+                {
+                    failed.TryAdd(key, job.Id);
+                }
+            }
+        }
+
+        return failed;
     }
 
     /// <summary>Relevante Lücken im Image eines Containers (KEV oder EPSS ab 5 %), schlimmste zuerst.</summary>

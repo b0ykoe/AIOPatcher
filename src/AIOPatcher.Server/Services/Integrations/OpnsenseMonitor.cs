@@ -56,12 +56,9 @@ public sealed class OpnsenseMonitor(IServiceScopeFactory scopes, OpnsenseClientF
             integration.StatusJson = JsonSerializer.Serialize(firmware, Json);
             integration.LastError = null;
 
-            if (firmware.UpdatesAvailable && previous?.UpdatesAvailable != true)
+            if (NewUpdate(integration, previous, firmware) is { } message)
             {
-                notifier.Publish(new Notification(NotificationEvents.NewSecurityUpdates,
-                    L.T($"OPNsense {integration.Name}: Update verfügbar", $"OPNsense {integration.Name}: update available"),
-                    $"{firmware.ProductVersion} → {firmware.LatestVersion ?? "?"} ({firmware.PackageUpdates} {L.T("Pakete", "packages")})",
-                    NotificationSeverity.Warning, integration.SiteId, LinkPath: "/settings/integrations"));
+                notifier.Publish(message);
             }
 
             if (integration.SiteId is { } siteId)
@@ -78,6 +75,13 @@ public sealed class OpnsenseMonitor(IServiceScopeFactory scopes, OpnsenseClientF
         await db.SaveChangesAsync(ct);
         return firmware;
     }
+
+    /// <summary>Meldung zu einem neu gefundenen Update; null = keins oder schon bekannt. Ob es eine Lücke schließt, sagt OPNsense nicht.</summary>
+    public static Notification? NewUpdate(Integration integration, OpnsenseFirmware? previous, OpnsenseFirmware firmware) =>
+        !firmware.UpdatesAvailable || previous?.UpdatesAvailable == true ? null : new Notification(NotificationEvents.FirmwareUpdates,
+            L.T($"OPNsense {integration.Name}: Update verfügbar", $"OPNsense {integration.Name}: update available"),
+            $"{firmware.ProductVersion} → {firmware.LatestVersion ?? "?"} ({firmware.PackageUpdates} {L.T("Pakete", "packages")})",
+            NotificationSeverity.Warning, integration.SiteId, LinkPath: "/settings/integrations");
 
     public static OpnsenseFirmware? Parse(string? statusJson)
     {

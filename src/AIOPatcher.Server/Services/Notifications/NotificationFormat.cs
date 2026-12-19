@@ -50,6 +50,7 @@ public static class NotificationFormat
         NotificationEvents.MonitoringDisconnected => L.T("Monitoring getrennt", "Monitoring disconnected"),
         NotificationEvents.BackupProblem => L.T("Backup-Problem", "Backup problem"),
         NotificationEvents.SharingActivity => L.T("Site-Sharing", "Site sharing"),
+        NotificationEvents.FirmwareUpdates => L.T("Firmware-Updates", "Firmware updates"),
         NotificationEvents.RunTriggered => L.T("Reaktiver Patch-Plan ausgelöst", "Reactive patch plan triggered"),
         _ => L.T("Test", "Test"),
     };

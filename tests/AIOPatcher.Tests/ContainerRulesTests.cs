@@ -134,6 +134,26 @@ public sealed class ContainerRulesTests : IDisposable
         Assert.Null((await _db.ImageChecks.SingleAsync(i => i.Reference == leftover.Reference)).NotifiedDigest);
     }
 
+    /// <summary>Prüfung aus: Ein altes Ergebnis zählt nirgends weiter, und "Neu prüfen" legt keins an.</summary>
+    [Fact]
+    public async Task ChecksTurnedOff_ForgetOldResults()
+    {
+        var web = Compose("blog", "web");
+        await _db.SaveChangesAsync();
+        Assert.True((await ContainerUpdateState.LoadAsync(_db, [web], default)).HasNewImage(web));
+
+        var features = await Features();
+        await features.SetAsync(_db, Feature.ContainerChecks, false, "admin:test", default);
+        var service = new ContainerUpdateService(null!, new StubFactory(_ => throw new InvalidOperationException("registry asked")), new AIOPatcherOptions(), new Notifier(),
+            NullLogger<ContainerUpdateService>.Instance, features, new ScanSchedule());
+        await service.RunOnceAsync(_db, _now, default);
+        await service.RecheckHostAsync(_db, web.HostId, _now, default);
+
+        Assert.Equal(0, await _db.ImageChecks.CountAsync());
+        var state = await ContainerUpdateState.LoadAsync(_db, [web], default);
+        Assert.Equal((false, (ImageCheck?)null), (state.HasNewImage(web), state.Check(web)));
+    }
+
     // --- Lücken in Images --------------------------------------------------------------------------------
 
     private const string Cve = "CVE-2026-4242";
