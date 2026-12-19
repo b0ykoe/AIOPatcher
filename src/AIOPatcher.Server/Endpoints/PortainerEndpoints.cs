@@ -25,9 +25,11 @@ public static class PortainerEndpoints
         IReadOnlyList<StackJobDto> Jobs);
 
     /// <param name="UpdateState">"outdated", "current" oder "unknown" (Images nicht prüfbar oder noch nicht geprüft).</param>
-    /// <param name="Blocker">Warum kein Update geht: "kubernetes" oder "offline" (Umgebung nicht erreichbar); sonst null.</param>
+    /// <param name="Blocker">Warum er nicht als Update zählt (<see cref="PortainerHostStacks.BlockerOf"/>); null = geht.</param>
+    /// <param name="UpdateAvailable">Zählt als Update: neues Image, und nichts spricht dagegen, ihn auszurollen.</param>
     public sealed record StackDto(int Id, string Name, string Type, int EnvironmentId, string? EnvironmentName, bool Active, bool Git, string? GitRef,
-        DateTime? UpdatedAt, string UpdateState, int OutdatedImages, IReadOnlyList<StackContainerDto> Containers, StackJobDto? LastJob, string? Blocker);
+        DateTime? UpdatedAt, string UpdateState, int OutdatedImages, IReadOnlyList<StackContainerDto> Containers, StackJobDto? LastJob, string? Blocker,
+        bool UpdateAvailable = false);
 
     /// <param name="ImageState">"outdated", "current", "local" (ohne Registry-Digest) oder "unknown".</param>
     public sealed record StackContainerDto(string Name, string? Service, string Image, string? State, string ImageState);
@@ -73,7 +75,7 @@ public static class PortainerEndpoints
             return new PortainerServerDto(i.Id, i.Name, i.Site?.Name, i.BaseUrl, i.Enabled, i.LastCheckAt, i.LastError, status?.Version,
                 freeze is null ? null : new HostEndpoints.FreezeInfoDto(freeze.Id, freeze.Name, freeze.SiteId, freeze.EndsAt),
                 status?.Environments ?? [],
-                status is null ? [] : BuildStacks(status, checks, history),
+                status is null ? [] : BuildStacks(status, checks, history, i.Enabled),
                 history.Select(Dto).ToList());
         }).ToList();
 
@@ -90,8 +92,9 @@ public static class PortainerEndpoints
         return new StacksOverviewDto(features.IsOn(Feature.AppUpdates), features.IsOn(Feature.ContainerChecks), servers, hosts);
     }
 
-    /// <summary>Stack-Zeilen: veraltete zuerst, dann nach Name.</summary>
-    public static IReadOnlyList<StackDto> BuildStacks(PortainerStatus status, IReadOnlyDictionary<string, ImageCheck> checks, IReadOnlyList<StackUpdateJob> jobs)
+    /// <summary>Stack-Zeilen: Updates zuerst, dann veraltete, die sich nicht ausrollen lassen, dann nach Name.</summary>
+    public static IReadOnlyList<StackDto> BuildStacks(PortainerStatus status, IReadOnlyDictionary<string, ImageCheck> checks, IReadOnlyList<StackUpdateJob> jobs,
+        bool enabled = true)
     {
         var environments = status.Environments.ToDictionary(e => e.Id);
         return status.Stacks.Select(s =>
@@ -102,12 +105,13 @@ public static class PortainerEndpoints
                 var state = outdated > 0 ? "outdated" : containers.Count > 0 && containers.All(c => c.ImageState is "current" or "local") && containers.Any(c => c.ImageState == "current")
                     ? "current" : "unknown";
                 var env = environments.GetValueOrDefault(s.EnvironmentId);
-                var blocker = s.Type == PortainerClient.KubernetesStack ? "kubernetes" : env is { Status: 2 } ? "offline" : null;
+                var blocker = PortainerHostStacks.BlockerOf(enabled, s, env);
                 var last = jobs.Where(j => j.StackId == s.Id).MaxBy(j => j.CreatedAt);
                 return new StackDto(s.Id, s.Name, s.Type switch { PortainerClient.SwarmStack => "swarm", PortainerClient.KubernetesStack => "kubernetes", _ => "compose" },
-                    s.EnvironmentId, env?.Name, s.Status != 2, s.Git, s.GitRef, s.UpdatedAt, state, outdated, containers, last is null ? null : Dto(last), blocker);
+                    s.EnvironmentId, env?.Name, s.Status != 2, s.Git, s.GitRef, s.UpdatedAt, state, outdated, containers, last is null ? null : Dto(last), blocker,
+                    outdated > 0 && blocker is null);
             })
-            .OrderBy(s => s.UpdateState == "outdated" ? 0 : 1)
+            .OrderBy(s => s.UpdateAvailable ? 0 : s.UpdateState == "outdated" ? 1 : 2)
             .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -126,7 +130,8 @@ public static class PortainerEndpoints
     }
 
     /// <summary>Stack mit neuen Images neu ausrollen (als Job). Gesperrt bei Patchpause, abgeschaltetem Schalter oder laufendem Job.</summary>
-    private static async Task<IResult> UpdateStack(Guid id, int stackId, ClaimsPrincipal user, AppDbContext db, FeatureFlags features, AuditLog audit,
+    /// <remarks>(Öffentlich für Tests.)</remarks>
+    public static async Task<IResult> UpdateStack(Guid id, int stackId, ClaimsPrincipal user, AppDbContext db, FeatureFlags features, AuditLog audit,
         PortainerStackUpdates updates, CancellationToken ct)
     {
         if (!features.IsOn(Feature.AppUpdates))
@@ -149,6 +154,13 @@ public static class PortainerEndpoints
         if (stack.Type == PortainerClient.KubernetesStack)
         {
             return Results.Problem(L.T("Kubernetes-Stacks werden nicht unterstützt.", "Kubernetes stacks are not supported."), statusCode: StatusCodes.Status409Conflict);
+        }
+
+        // Das Update risse genau den ab, der es ausführt: Der Stack bliebe halb aktualisiert stehen.
+        if (PortainerHostStacks.IsSelf(stack))
+        {
+            return Results.Problem(L.T("Der Stack enthält AIOPatcher oder Portainer selbst; das Update würde sich mittendrin abschalten. Bitte von Hand aktualisieren.",
+                "The stack contains AIOPatcher or Portainer itself; the update would switch itself off halfway. Please update it by hand."), statusCode: StatusCodes.Status409Conflict);
         }
 
         var now = DateTime.UtcNow;

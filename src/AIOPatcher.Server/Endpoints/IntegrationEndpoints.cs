@@ -102,10 +102,16 @@ public static class IntegrationEndpoints
             status.Groups.Count(g => ProxmoxBackupMonitor.IsStale(g, status.CheckedAt)), status.Groups.Count, status.CheckedAt);
     }
 
-    private static PortainerSummaryDto? PortainerSummary(Integration integration) =>
-        integration.Type == IntegrationType.Portainer && PortainerMonitor.Parse(integration.StatusJson) is { } status
-            ? new PortainerSummaryDto(status.Version, status.Environments.Count, status.Stacks.Count, status.OutdatedStacks?.Count ?? 0, status.CheckedAt)
-            : null;
+    /// <summary>Kurzstand je Portainer-Instanz; Updates zählen nach derselben Regel wie auf der Stacks-Seite.</summary>
+    private static async Task<Dictionary<Guid, PortainerSummaryDto>> PortainerSummariesAsync(AppDbContext db, IEnumerable<Integration> integrations, CancellationToken ct)
+    {
+        var statuses = integrations.Where(i => i.Type == IntegrationType.Portainer)
+            .Select(i => (Integration: i, Status: PortainerMonitor.Parse(i.StatusJson)!)).Where(x => x.Status is not null).ToList();
+        var references = statuses.SelectMany(x => x.Status.Stacks).SelectMany(s => s.Containers).Select(c => c.Reference).OfType<string>().Distinct().ToList();
+        var checks = await PortainerMonitor.ChecksAsync(db, references, ct);
+        return statuses.ToDictionary(x => x.Integration.Id, x => new PortainerSummaryDto(x.Status.Version, x.Status.Environments.Count, x.Status.Stacks.Count,
+            PortainerHostStacks.Updates(x.Integration.Enabled, x.Status, checks).Count, x.Status.CheckedAt));
+    }
 
     private static async Task<string> TestPortainerAsync(PortainerClientFactory factory, Integration integration, CancellationToken ct)
     {
@@ -153,16 +159,19 @@ public static class IntegrationEndpoints
         return integration.LastError is { } error ? Results.Problem(error, statusCode: StatusCodes.Status502BadGateway) : Results.NoContent();
     }
 
-    private static async Task<List<IntegrationDto>> List(AppDbContext db, CancellationToken ct) =>
-        (await db.Integrations
+    private static async Task<List<IntegrationDto>> List(AppDbContext db, CancellationToken ct)
+    {
+        var rows = await db.Integrations
             .OrderBy(i => i.Name)
             .Select(i => new { Integration = i, Mapped = db.Hosts.Count(h => h.IntegrationId == i.Id) })
-            .ToListAsync(ct))
-        .Select(x => new IntegrationDto(x.Integration.Id, x.Integration.Name, x.Integration.Type, x.Integration.SiteId, x.Integration.BaseUrl,
+            .ToListAsync(ct);
+        var portainer = await PortainerSummariesAsync(db, rows.Select(r => r.Integration), ct);
+        return rows.Select(x => new IntegrationDto(x.Integration.Id, x.Integration.Name, x.Integration.Type, x.Integration.SiteId, x.Integration.BaseUrl,
             x.Integration.TlsFingerprintSha256, x.Integration.KeepSnapshots, x.Integration.Enabled, x.Integration.LastCheckAt, x.Integration.LastError, x.Mapped,
             x.Integration.Type == IntegrationType.Opnsense ? OpnsenseMonitor.Parse(x.Integration.StatusJson) : null, Summary(x.Integration),
-            PortainerSummary(x.Integration)))
+            portainer.GetValueOrDefault(x.Integration.Id)))
         .ToList();
+    }
 
     private static async Task<IResult> RefreshOpnsense(Guid id, AppDbContext db, OpnsenseMonitor monitor, CancellationToken ct)
     {

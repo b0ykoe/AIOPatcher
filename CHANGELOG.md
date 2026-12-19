@@ -8,6 +8,18 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Improved
+
+- **Portainer stacks count the same everywhere:** stacks that cannot be redeployed (stopped in Portainer, environment not
+  reachable, integration turned off, contains AIOPatcher or Portainer itself) no longer count as updates under
+  **Inventory → Stacks**, in the integration settings and in notifications, just like in the host list and in plans. The
+  table still shows the new image and says why it stays.
+
+### Fixed
+
+- **Inventory → Stacks** offered **Update stack** for the stack AIOPatcher or Portainer itself runs in. That update would have
+  switched itself off halfway; it is now blocked, please update such a stack by hand.
+
 ## [0.25.0] - 2026-12-19
 
 Container plans now also update Portainer stacks, instead of skipping them although new images were shown.

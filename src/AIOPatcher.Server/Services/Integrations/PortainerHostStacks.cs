@@ -35,6 +35,9 @@ public sealed class PortainerHostStacks
     /// <summary>Enthält AIOPatcher oder Portainer: Das Update risse genau den ab, der es ausführt.</summary>
     public const string Self = "stackSelf";
 
+    /// <summary>Kubernetes-Stacks rollt AIOPatcher nicht aus.</summary>
+    public const string Kubernetes = "kubernetes";
+
     public static readonly PortainerHostStacks None = new([]);
 
     private readonly Dictionary<string, HostStack> _byContainer;
@@ -43,6 +46,26 @@ public sealed class PortainerHostStacks
 
     public HostStack? Of(ContainerInfo container) =>
         container.UpdateBlocker == "portainer" && container.ContainerId is { } id ? _byContainer.GetValueOrDefault(id) : null;
+
+    /// <summary>
+    /// Warum ein Stack nicht als Update zählt; null = er lässt sich ausrollen. Die eine Regel für alle: Host-Liste, Startseite,
+    /// Pläne, Stacks-Seite, Integrationen und Benachrichtigung.
+    /// </summary>
+    public static string? BlockerOf(bool enabled, PortainerStack stack, PortainerEnvironment? environment) =>
+        stack.Type == PortainerClient.KubernetesStack ? Kubernetes
+        : !enabled ? Off
+        : IsSelf(stack) ? Self
+        : environment is { Status: 2 } ? Offline
+        : stack.Status == PortainerClient.StatusInactive ? Stopped
+        : null;
+
+    /// <summary>Stacks mit neuem Image, die sich ausrollen lassen: Das sind die Updates einer Portainer-Instanz.</summary>
+    public static List<PortainerStack> Updates(bool enabled, PortainerStatus status, IReadOnlyDictionary<string, ImageCheck> checks) =>
+        status.Stacks.Where(s => s.Containers.Any(c => PortainerClient.IsOutdated(c, checks) == true)
+                                 && BlockerOf(enabled, s, status.Environments.FirstOrDefault(e => e.Id == s.EnvironmentId)) is null).ToList();
+
+    /// <summary>Läuft in dem Stack AIOPatcher oder Portainer selbst? Dann nie von hier ausrollen, auch nicht von Hand.</summary>
+    public static bool IsSelf(PortainerStack stack) => stack.Containers.Any(IsSelf);
 
     /// <summary>Stacks der Container, die laut Agent zu Portainer gehören. Fragt die Integrationen nur ab, wenn es welche gibt.</summary>
     public static async Task<PortainerHostStacks> LoadAsync(AppDbContext db, IEnumerable<ContainerInfo> containers, CancellationToken ct)
@@ -67,11 +90,7 @@ public sealed class PortainerHostStacks
         var byContainer = new Dictionary<string, HostStack>(StringComparer.Ordinal);
         foreach (var (integration, stack, environment) in found.OrderByDescending(f => f.Integration.Enabled)) // zweimal angebunden: die aktive zählt
         {
-            var blocker = !integration.Enabled ? Off
-                : stack.Containers.Any(IsSelf) ? Self
-                : environment is { Status: 2 } ? Offline
-                : stack.Status == PortainerClient.StatusInactive ? Stopped
-                : null;
+            var blocker = BlockerOf(integration.Enabled, stack, environment);
             var hostStack = new HostStack(integration.Id, integration.Name, stack,
                 stack.Containers.Select(c => new HostStackContainer(c, PortainerClient.IsOutdated(c, checks),
                     c.Reference is null ? null : checks.GetValueOrDefault(c.Reference)?.RemoteDigestSince)).ToList(), blocker);

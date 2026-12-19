@@ -66,7 +66,8 @@ public sealed class PortainerMonitor(IServiceScopeFactory scopes, PortainerClien
             }
 
             var checks = await ChecksAsync(db, references, ct);
-            var outdated = status.Stacks.Where(s => s.Containers.Any(c => PortainerClient.IsOutdated(c, checks) == true)).ToList();
+            // Nur was sich ausrollen lässt: Wer eine Nachricht bekommt, soll das Update auch finden
+            var outdated = PortainerHostStacks.Updates(integration.Enabled, status, checks);
             status = status with { OutdatedStacks = outdated.Select(s => s.Id).ToList() };
             integration.StatusJson = JsonSerializer.Serialize(status, Json);
             integration.LastError = null;

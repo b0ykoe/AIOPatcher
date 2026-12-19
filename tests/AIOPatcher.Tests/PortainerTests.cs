@@ -228,7 +228,60 @@ public sealed class PortainerTests : IDisposable
         Assert.Equal("bob", rows[0].LastJob!.RequestedBy);
         Assert.Equal("current", rows[1].UpdateState);
         Assert.Equal(["current", "local"], rows[1].Containers.Select(c => c.ImageState));
-        Assert.Equal(("unknown", "offline", "swarm"), (rows[2].UpdateState, rows[2].Blocker, rows[2].Type));
+        Assert.Equal(("unknown", "portainerOffline", "swarm"), (rows[2].UpdateState, rows[2].Blocker, rows[2].Type));
+        Assert.Equal([true, false, false], rows.Select(r => r.UpdateAvailable));
+    }
+
+    /// <summary>Stacks-Seite, Integrationen und Benachrichtigung zählen nur, was sich ausrollen lässt (wie Host-Liste und Pläne).</summary>
+    [Fact]
+    public void Stacks_ThatCannotBeRolledOut_AreNoUpdates()
+    {
+        static PortainerStack Outdated(int id, string name, string image, int environment = 1, int status = 1, int type = 2) =>
+            new(id, name, type, environment, status, false, null, null, null, [new PortainerContainer(name + "-1", "x", image, "docker.io/library/nginx:1", Digest, "running")]);
+        var status = new PortainerStatus("2.21", [new PortainerEnvironment(1, "docker01", 2, 1, null), new PortainerEnvironment(2, "away", 2, 2, null)],
+        [
+            Outdated(1, "a-patcher", "ghcr.io/example/aiopatcher-server:latest"), Outdated(2, "b-portainer", "portainer/portainer-ce:lts"), Outdated(3, "c-away", "nginx:1", environment: 2),
+            Outdated(4, "d-stopped", "nginx:1", status: 2), Outdated(5, "e-kube", "nginx:1", type: 3), Outdated(6, "z-web", "nginx:1"),
+        ], Now);
+        var checks = new Dictionary<string, ImageCheck> { ["docker.io/library/nginx:1"] = new() { Reference = "docker.io/library/nginx:1", RemoteDigest = NewDigest } };
+
+        var rows = PortainerEndpoints.BuildStacks(status, checks, []);
+        Assert.All(rows, r => Assert.Equal("outdated", r.UpdateState));
+        Assert.Equal(["z-web", "a-patcher", "b-portainer", "c-away", "d-stopped", "e-kube"], rows.Select(r => r.Name)); // Updates zuerst
+        Assert.Equal([null, "stackSelf", "stackSelf", "portainerOffline", "stackStopped", "kubernetes"], rows.Select(r => r.Blocker));
+        Assert.Equal(["z-web"], rows.Where(r => r.UpdateAvailable).Select(r => r.Name));
+        Assert.Equal(["z-web"], PortainerHostStacks.Updates(true, status, checks).Select(s => s.Name));
+
+        Assert.Empty(PortainerHostStacks.Updates(false, status, checks)); // Integration abgeschaltet
+        Assert.Equal("portainerOff", PortainerEndpoints.BuildStacks(status, checks, [], enabled: false).Single(r => r.Name == "z-web").Blocker);
+    }
+
+    /// <summary>Das Update risse genau den ab, der es ausführt. Der Server lehnt es ab, egal woher die Anfrage kommt.</summary>
+    [Theory]
+    [InlineData("ghcr.io/example/aiopatcher-server:latest", false)]
+    [InlineData("portainer/portainer-ce:lts", false)]
+    [InlineData("portainer/agent:lts", false)]
+    [InlineData("nginx:1", true)]
+    public async Task UpdateStack_RefusesTheStackThatRunsTheUpdate(string image, bool allowed)
+    {
+        var integration = NewIntegration();
+        integration.StatusJson = System.Text.Json.JsonSerializer.Serialize(new PortainerStatus("2.21", [new PortainerEnvironment(1, "docker01", 2, 1, null)],
+            [new PortainerStack(3, "tools", 2, 1, 1, false, null, null, null,
+                [new PortainerContainer("tools-db-1", "db", "postgres:16", null, null, "running"), new PortainerContainer("tools-x-1", "x", image, null, null, "running")])], Now),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        _db.Integrations.Add(integration);
+        await _db.SaveChangesAsync();
+
+        var factory = new PortainerClientFactory(_http, () => _portainer);
+        var features = new FeatureFlags(new AIOPatcherOptions());
+        await features.SetAsync(_db, Feature.AppUpdates, true, "admin:test", CancellationToken.None);
+        var monitor = new PortainerMonitor(null!, factory, new Notifier(), features, NullLogger<PortainerMonitor>.Instance);
+        var updates = new PortainerStackUpdates(null!, factory, monitor, new Notifier(), NullLogger<PortainerStackUpdates>.Instance);
+        var result = await PortainerEndpoints.UpdateStack(integration.Id, 3, new System.Security.Claims.ClaimsPrincipal(), _db, features,
+            new AuditLog(_db, new Microsoft.AspNetCore.Http.HttpContextAccessor()), updates, CancellationToken.None);
+
+        Assert.Equal(allowed ? 200 : 409, ((Microsoft.AspNetCore.Http.IStatusCodeHttpResult)result).StatusCode);
+        Assert.Equal(allowed ? 1 : 0, await _db.StackUpdateJobs.CountAsync());
     }
 
     [Fact]

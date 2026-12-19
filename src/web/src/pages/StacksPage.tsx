@@ -11,7 +11,7 @@ import { useUrlValue } from "../urlState";
 import { CardTitle, EmptyState, errorText, JobStatusBadge, notifyError, StatCard } from "../components/ui";
 import { confirmStackUpdate } from "../components/stackUpdate";
 import { ContainerTable, containerStacks } from "../components/ContainerTable";
-import { countUpdates, isRunning } from "../containers";
+import { blockerShort, countUpdates, isRunning } from "../containers";
 
 const stateColor = { outdated: "blue", current: "teal", unknown: "gray" } as const;
 
@@ -55,7 +55,7 @@ export function StacksPage() {
     const agentStacks = (data?.hosts ?? []).flatMap((h) => containerStacks(h.containers.filter((c) => !c.portainer || !listed.has(c.portainer.integrationId))));
     return {
       stacks: stacks.length + agentStacks.length,
-      outdated: stacks.filter((s) => s.updateState === "outdated").length + agentStacks.filter((s) => countUpdates(s.items) > 0).length,
+      outdated: stacks.filter((s) => s.updateAvailable).length + agentStacks.filter((s) => countUpdates(s.items) > 0).length,
       containers: stacks.reduce((n, s) => n + s.containers.length, 0) + agentStacks.reduce((n, s) => n + s.items.length, 0),
       failed: (data?.servers ?? []).reduce((n, s) => n + s.stacks.filter((x) => x.lastJob?.status === "Failed").length, 0),
     };
@@ -118,7 +118,7 @@ export function StacksPage() {
       )}
 
       {data.servers.map((server) => {
-        const stacks = server.stacks.filter((s) => filter === "all" || s.updateState === "outdated");
+        const stacks = server.stacks.filter((s) => filter === "all" || s.updateAvailable);
         const offline = server.environments.filter((e) => e.error || e.status === 2);
         return (
           <Stack key={server.id} gap="md">
@@ -249,11 +249,10 @@ function StackRow({ stack, server, canUpdate, onUpdate, onLog }: {
   const can = useCan();
   const busy = stack.lastJob !== null && isActiveJob(stack.lastJob.status);
   const shown = stack.containers.slice(0, 4);
-  const blocked = stack.blocker !== null || server.freeze !== null || !server.enabled;
-  const blockReason = stack.blocker === "kubernetes" ? t("stacks.blockKubernetes")
-    : stack.blocker === "offline" ? t("stacks.blockOffline")
-    : server.freeze ? t("stacks.blockFreeze")
-    : !server.enabled ? t("stacks.disabled") : "";
+  // Angehaltene zählen nicht als Update, von Hand ausrollen (und damit starten) geht aber
+  const blocked = (stack.blocker !== null && stack.blocker !== "stackStopped") || server.freeze !== null;
+  const why = stack.blocker && t(`stacks.block_${stack.blocker}`);
+  const held = stack.updateState === "outdated" && !stack.updateAvailable;
   return (
     <Table.Tr>
       <Table.Td>
@@ -280,7 +279,7 @@ function StackRow({ stack, server, canUpdate, onUpdate, onLog }: {
                 <Tooltip label={`${c.name} · ${c.state ?? "?"}`}>
                   <Text size="xs" ff="monospace" lineClamp={1} c={c.state === "running" ? undefined : "dimmed"}>{c.image}</Text>
                 </Tooltip>
-                {c.imageState === "outdated" && <Badge size="xs" color="blue">{t("stacks.newImage")}</Badge>}
+                {c.imageState === "outdated" && <Badge size="xs" color={held ? "gray" : "blue"}>{t("stacks.newImage")}</Badge>}
                 {c.imageState === "local" && <Badge size="xs" color="gray" variant="outline">{t("stacks.local")}</Badge>}
               </Group>
             ))}
@@ -289,9 +288,10 @@ function StackRow({ stack, server, canUpdate, onUpdate, onLog }: {
         )}
       </Table.Td>
       <Table.Td>
-        <Tooltip label={t(`stacks.stateHint_${stack.updateState}`)} multiline maw={280}>
-          <Badge size="sm" color={stateColor[stack.updateState]} style={{ minWidth: "max-content" }}>
+        <Tooltip label={held && why ? why : t(`stacks.stateHint_${stack.updateState}`)} multiline maw={280}>
+          <Badge size="sm" color={held ? "gray" : stateColor[stack.updateState]} style={{ minWidth: "max-content" }}>
             {stack.updateState === "outdated" ? t("stacks.stateOutdated", { count: stack.outdatedImages }) : t(`stacks.state_${stack.updateState}`)}
+            {held && stack.blocker && ` · ${blockerShort(stack.blocker)}`}
           </Badge>
         </Tooltip>
       </Table.Td>
@@ -307,8 +307,8 @@ function StackRow({ stack, server, canUpdate, onUpdate, onLog }: {
       </Table.Td>
       <Table.Td ta="right">
         {can.operate && stack.type !== "kubernetes" && (
-          <Tooltip label={blockReason} disabled={!blocked}>
-            <Button size="compact-xs" variant="light" color={stack.updateState === "outdated" ? "blue" : undefined} leftSection={<IconCloudDownload size={14} />}
+          <Tooltip label={why ?? t("stacks.blockFreeze")} disabled={!blocked} multiline maw={280}>
+            <Button size="compact-xs" variant="light" color={stack.updateAvailable ? "blue" : undefined} leftSection={<IconCloudDownload size={14} />}
               loading={busy} disabled={!canUpdate || blocked} onClick={onUpdate}>
               {t("stacks.update")}
             </Button>

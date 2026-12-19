@@ -21,7 +21,7 @@ public sealed record PortainerStack(int Id, string Name, int Type, int Environme
     DateTime? UpdatedAt, IReadOnlyList<PortainerContainer> Containers);
 
 /// <summary>Zustand einer Portainer-Instanz (gespeichert in Integration.StatusJson).</summary>
-/// <param name="OutdatedStacks">Stacks mit neuerem Image in der Registry beim letzten Abruf (für Benachrichtigungen nur Neue).</param>
+/// <param name="OutdatedStacks">Stacks, die beim letzten Abruf ein Update hatten (<see cref="PortainerHostStacks.Updates"/>; für Benachrichtigungen nur Neue).</param>
 public sealed record PortainerStatus(string? Version, IReadOnlyList<PortainerEnvironment> Environments, IReadOnlyList<PortainerStack> Stacks,
     DateTime CheckedAt, IReadOnlyList<int>? OutdatedStacks = null);
 

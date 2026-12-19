@@ -1529,8 +1529,10 @@ export interface PortainerStack {
   outdatedImages: number;
   containers: { name: string; service: string | null; image: string; state: string | null; imageState: "outdated" | "current" | "local" | "unknown" }[];
   lastJob: StackJob | null;
-  /** Warum kein Update geht: "kubernetes" oder "offline" */
-  blocker: "kubernetes" | "offline" | null;
+  /** Warum er nicht als Update zählt; "stackStopped" lässt sich von Hand trotzdem ausrollen */
+  blocker: "kubernetes" | "portainerOff" | "portainerOffline" | "stackStopped" | "stackSelf" | null;
+  /** Zählt als Update: neues Image, und nichts spricht dagegen, ihn auszurollen */
+  updateAvailable: boolean;
 }
 
 export interface StackJob {
