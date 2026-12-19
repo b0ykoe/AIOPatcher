@@ -433,6 +433,12 @@ public static class AgentEndpoints
                 continue;
             }
 
+            if (await ContainerManagementEndpoints.RefusedByProtectionAsync(db, candidate, ct) is { } kept)
+            {
+                (candidate.Status, candidate.FinishedAt, candidate.Summary) = (JobStatus.Rejected, now, kept);
+                continue;
+            }
+
             // Gerade abgebrochen (Dashboard, Fensterende, Plan)? Dann den nächsten nehmen.
             if (!await JobPlanner.TryClaimAsync(db, candidate, now, ct))
             {

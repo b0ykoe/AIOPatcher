@@ -83,10 +83,11 @@ public static class PortainerEndpoints
         var dockerHosts = await db.Hosts.AsNoTracking().Include(h => h.Site)
             .Where(h => !h.IsRevoked && (siteId == null || h.SiteId == siteId) && db.Containers.Any(c => c.HostId == h.Id))
             .OrderBy(h => h.Name).ToListAsync(ct);
+        var protections = await ContainerProtections.LoadAsync(db, dockerHosts.Select(h => h.Id).ToList(), ct);
         var hosts = new List<DockerHostDto>();
         foreach (var h in dockerHosts)
         {
-            hosts.Add(new DockerHostDto(h.Id, h.Name, h.Site?.Name, await HostEndpoints.ContainersAsync(db, h.Id, ct, features), ContainerManagementEndpoints.Management(h)));
+            hosts.Add(new DockerHostDto(h.Id, h.Name, h.Site?.Name, await HostEndpoints.ContainersAsync(db, h.Id, ct, features), ContainerManagementEndpoints.Management(h, protections)));
         }
 
         return new StacksOverviewDto(features.IsOn(Feature.AppUpdates), features.IsOn(Feature.ContainerChecks), servers, hosts);

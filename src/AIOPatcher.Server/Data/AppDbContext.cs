@@ -33,6 +33,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<DebianCveUrgency> DebianUrgencies => Set<DebianCveUrgency>();
     public DbSet<ContainerInfo> Containers => Set<ContainerInfo>();
     public DbSet<ComposeCacheEntry> ComposeCache => Set<ComposeCacheEntry>();
+    public DbSet<ContainerProtection> ContainerProtections => Set<ContainerProtection>();
     public DbSet<ImageCheck> ImageChecks => Set<ImageCheck>();
     public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
     public DbSet<InstalledApp> InstalledApps => Set<InstalledApp>();
@@ -280,6 +281,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.ReportedSha256).HasMaxLength(64);
             e.Property(x => x.Sha256).HasMaxLength(64);
             e.Property(x => x.ProtectedContent).HasMaxLength(200000);
+        });
+
+        b.Entity<ContainerProtection>(e =>
+        {
+            e.HasOne(x => x.Host).WithMany().HasForeignKey(x => x.HostId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.HostId, x.Scope, x.Name }).IsUnique();
+            e.Property(x => x.Scope).HasMaxLength(20);
+            e.Property(x => x.Name).HasMaxLength(200);
+            e.Property(x => x.CreatedBy).HasMaxLength(200);
         });
 
         b.Entity<ContainerInfo>(e =>

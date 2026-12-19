@@ -16,7 +16,7 @@ namespace AIOPatcher.Server.Services;
 /// Beides zusammen beantwortet <see cref="ContainerUpdateState"/>; Ansichten, Zähler und Meldungen fragen dort.</item>
 /// <item>Apps mit eigenem Update-Skript (mailcow) zählen einmal je App und nur, wenn es eine neue Version gibt.</item>
 /// <item>Aufräumen: Dienst steht nicht mehr in der Compose-Datei, die Datei fehlt, oder der Container ist der alte Stand eines
-/// abgebrochenen Updates. Zählt nie als Update.</item>
+/// abgebrochenen Updates. Zählt nie als Update. Ansichten fragen <see cref="ContainerUpdateState.Cleanup"/>, das Geschütztes auslässt.</item>
 /// </list>
 /// </summary>
 public static class ContainerRules

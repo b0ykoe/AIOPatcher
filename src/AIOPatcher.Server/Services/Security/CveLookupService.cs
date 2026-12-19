@@ -35,7 +35,7 @@ public sealed partial class CveLookupService(
     /// <param name="Package">Betroffenes Paket im Image, mit Version.</param>
     /// <param name="Update">In der Registry liegt ein neueres Image, das sich hier einspielen lässt (<see cref="ContainerUpdateState.IsUpdate"/>): Aktualisieren hilft sofort.</param>
     /// <param name="Running">Läuft er? Nur dann ist die Lücke gerade angreifbar; gestoppte zählen nicht als Befund, stehen aber daneben.</param>
-    /// <param name="Cleanup">Überbleibsel ("noFile", "noService", "backup", siehe <see cref="ContainerRules.Cleanup"/>): Entfernen statt aktualisieren.</param>
+    /// <param name="Cleanup">Überbleibsel ("noFile", "noService", "backup", siehe <see cref="ContainerUpdateState.Cleanup"/>): Entfernen statt aktualisieren.</param>
     /// <param name="Blocker">Es gibt ein neues Image, es lässt sich aber nicht von hier einspielen (z. B. "portainer", "recipe"); sonst null.</param>
     /// <param name="StoppedAt">Seit wann er steht; null, wenn er läuft oder nie gelaufen ist.</param>
     /// <param name="Stack">Das Update kommt über Portainer: Dieser Stack wird dafür als Ganzes neu ausgerollt.</param>
@@ -44,7 +44,7 @@ public sealed partial class CveLookupService(
     {
         public static AffectedContainer Of(ContainerInfo c, string hostName, string? package, ContainerUpdateState state)
         {
-            var (running, cleanup) = (ContainerRules.IsRunning(c), ContainerRules.Cleanup(c));
+            var (running, cleanup) = (ContainerRules.IsRunning(c), state.Cleanup(c));
             return new AffectedContainer(c.HostId, hostName, c.Name, c.Image, package, state.IsUpdate(c), false, running, cleanup,
                 cleanup is null && state.HasNewImage(c) ? state.Blocker(c) : null, running ? null : c.FinishedAt, state.IsStackUpdate(c) ? state.Stack(c)!.Name : null);
         }

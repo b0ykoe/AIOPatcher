@@ -31,6 +31,7 @@ export function ContainerManagementHelp() {
             <List.Item>{t("managerHelp.what2")}</List.Item>
             <List.Item>{t("managerHelp.what3")}</List.Item>
             <List.Item>{t("managerHelp.what4")}</List.Item>
+            <List.Item>{t("managerHelp.what5")}</List.Item>
           </List>
           <Text size="xs" c="dimmed" mt="sm">{t("managerHelp.stepsNote")}</Text>
         </Card>

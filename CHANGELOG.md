@@ -8,6 +8,30 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+### Added
+
+- **Protect from deletion:** protect a stack, a single container or a whole server that you want to keep although it rarely
+  runs, such as an invoicing app you only start now and then. It is then no longer listed under **Clean up** and cannot be
+  deleted from the dashboard, nor can the volumes of a protected stack. Updating, starting and stopping still work. You find
+  it in the "…" menu of the stack, the container or the server; it needs admin rights.
+- **Pick several stacks at once:** checkboxes in the stack list, with a bar to start, restart, stop, update, protect or delete
+  everything you picked on a server. For old ones, **Select** picks what has not been used for 90 days or a year.
+
+### Improved
+
+- **Inventory → Stacks, rebuilt as a compact list:** tiles at the top show every server and what needs attention there, a click
+  shows only that server. Below, one row per stack that expands to its containers, grouped into **Active**, **Stopped** and
+  **Clean up**, with search and filters. The Containers tab of a host uses the same list.
+
+### Fixed
+
+- **"Update failed" goes away** once the stack is up to date again, for example after you updated it by hand.
+
+### Upgrade notes
+
+- Protected volumes are also skipped by the agent itself from this version on; until a host's agent is updated, only the
+  server checks this.
+
 ## [0.26.0] - 2026-12-19
 
 ### Added

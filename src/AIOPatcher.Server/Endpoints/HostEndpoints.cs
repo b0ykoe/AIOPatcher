@@ -116,11 +116,12 @@ public static class HostEndpoints
     /// <param name="ComposeFiles">Compose-Dateien laut Labels, durch Komma getrennt (für die Stack-Zeile).</param>
     /// <param name="Portainer">Sein Stack in einer verbundenen Portainer-Instanz: Darüber lässt er sich aktualisieren, aber nur der ganze Stack.</param>
     /// <param name="FailedUpdateJob">Der letzte Update-Job seines Stacks ist gescheitert (und nicht als gesehen abgehakt); null = nicht.</param>
+    /// <param name="Protected">Vor dem Löschen geschützt, wodurch: "host", "stack" oder "container" (<see cref="ContainerProtections"/>); null = nicht.</param>
     public sealed record ContainerDto(string Name, string Image, string? State, bool UpdateAvailable, DateTime? CheckedAt, string? CheckError, bool Pinned, DateTime? SeenAt = null,
         string? Compose = null, string? UpdateBlocker = null, int? ExitCode = null, DateTime? StartedAt = null, DateTime? FinishedAt = null, string? Health = null,
         string? RestartPolicy = null, bool LocalImage = false, string? BaseImage = null, ContainerVulnsDto? Vulns = null, ContainerRecipeDto? Recipe = null,
         string? ComposeFiles = null, bool NewImage = false, string? Cleanup = null, ContainerPortainerDto? Portainer = null,
-        Guid? FailedUpdateJob = null);
+        Guid? FailedUpdateJob = null, string? Protected = null);
 
     /// <param name="Containers">Container im ganzen Stack.</param>
     /// <param name="Blocker">Warum er sich nicht ausrollen lässt (<see cref="PortainerHostStacks"/>); null = geht.</param>
@@ -665,7 +666,7 @@ public static class HostEndpoints
             host.IntegrationId, host.Integration?.Name, host.ExternalId, await ContainersAsync(db, id, ct, features), agentUpdate,
             host.ProtocolVersion, ModulesOf(host), BrokenSourcesOf(host), features.IsOn(Feature.AptSourceFixes),
             features.IsOn(Feature.RebootCheck) ? RebootCheck.Result(host) : null,
-            host.UpdateScanHours, host.ImageCheckHours, lastScanAt, host.MappingManual, ContainerManagementEndpoints.Management(host), release,
+            host.UpdateScanHours, host.ImageCheckHours, lastScanAt, host.MappingManual, ContainerManagementEndpoints.Management(host, await ContainerProtections.LoadAsync(db, [id], ct)), release,
             await OtherPlansAsync(db, id, ct)));
     }
 
@@ -987,7 +988,8 @@ public static class HostEndpoints
     }
 
     /// <param name="Project">Nur dieses Compose-Projekt ("Stack aktualisieren"); null = alle Container des Hosts, auch die ohne Compose.</param>
-    public sealed record ContainerUpdateAllRequest(string? Project = null);
+    /// <param name="Containers">Nur diese ("Aktualisieren" für eine Auswahl); null = alle.</param>
+    public sealed record ContainerUpdateAllRequest(string? Project = null, IReadOnlyList<string>? Containers = null);
 
     /// <param name="Skipped">Container mit neuem Image, die nicht dabei sind, mit Grund (Blocker-Schlüssel wie in <see cref="ContainerDto"/> oder "recipe").</param>
     public sealed record ContainerUpdateAllResult(Guid Id, IReadOnlyList<string> Containers, IReadOnlyList<ContainerSkipDto> Skipped);
@@ -999,11 +1001,11 @@ public static class HostEndpoints
     /// Apps mit Update-Skript laufen für sich, Fälle zum Aufräumen sind keine Updates. Gestoppte sind dabei; der Agent legt sie neu
     /// an, startet sie aber nicht.
     /// </summary>
-    public static (List<string> Update, List<ContainerSkipDto> Skipped) UpdateAllSelection(IEnumerable<ContainerDto> containers, string? project)
+    public static (List<string> Update, List<ContainerSkipDto> Skipped) UpdateAllSelection(IEnumerable<ContainerDto> containers, string? project, IReadOnlyCollection<string>? only = null)
     {
         var update = new List<string>();
         var skipped = new List<ContainerSkipDto>();
-        foreach (var c in containers.Where(c => project is null || c.Compose?.Split('/')[0] == project))
+        foreach (var c in containers.Where(c => (project is null || c.Compose?.Split('/')[0] == project) && (only is null || only.Contains(c.Name))))
         {
             if (c.UpdateAvailable)
             {
@@ -1043,7 +1045,7 @@ public static class HostEndpoints
         }
 
         var project = string.IsNullOrWhiteSpace(request?.Project) ? null : request.Project.Trim();
-        var (names, skipped) = UpdateAllSelection(await ContainersAsync(db, id, ct, features), project);
+        var (names, skipped) = UpdateAllSelection(await ContainersAsync(db, id, ct, features), project, request?.Containers);
         if (names.Count == 0)
         {
             return Results.Problem(skipped.Count > 0
@@ -1072,7 +1074,7 @@ public static class HostEndpoints
                 : L.T($"Stack {project} aktualisieren ({taken.Count} Container)", $"Update stack {project} ({taken.Count} containers)"),
         };
         db.Jobs.Add(job);
-        audit.Add("job.created", $"ContainerUpdate {(project is null ? "all" : $"stack {project}")}: {string.Join(", ", taken)} for {host.Name}",
+        audit.Add("job.created", $"ContainerUpdate {(project is not null ? $"stack {project}" : request?.Containers is null ? "all" : "selected")}: {string.Join(", ", taken)} for {host.Name}",
             siteId: host.SiteId, hostId: host.Id);
         if (await JobPlanner.SaveAsync(db, ct) is { } refused)
         {
@@ -1314,7 +1316,7 @@ public static class HostEndpoints
                 c.UpdateRecipeVersion, c.UpdateRecipeAvailable, c.UpdateRecipeCheckedAt, c.UpdateRecipeError);
         }
 
-        var failedUpdates = await FailedContainerUpdatesAsync(db, hostId, containers, ct);
+        var failedUpdates = await FailedContainerUpdatesAsync(db, hostId, containers, state, ct);
         return containers.Select(c =>
         {
             var check = state.Check(c);
@@ -1322,10 +1324,11 @@ public static class HostEndpoints
             return new ContainerDto(c.Name, c.Image, c.State, state.IsAgentUpdate(c), check?.CheckedAt, check?.Error, c.Reference is null && !c.LocalImage, c.SeenAt,
                 c.ComposeProject is null ? null : $"{c.ComposeProject}/{c.ComposeService}", agentCan || stack is not null ? c.UpdateBlocker : "agent",
                 c.ExitCode, c.StartedAt, c.FinishedAt, c.Health, c.RestartPolicy, c.LocalImage, c.BaseImage, Vulns(c), Recipe(c), c.ComposeFiles,
-                state.HasNewImage(c), ContainerRules.Cleanup(c),
+                state.HasNewImage(c), state.Cleanup(c),
                 stack is null ? null : new ContainerPortainerDto(stack.IntegrationId, stack.Stack.Id, stack.Name, stack.Portainer, stack.Stack.Git, stack.Stack.GitRef,
                     stack.Containers.Count, stack.Blocker),
-                stack is null && failedUpdates.TryGetValue(StackKey(c), out var failed) ? failed : null); // Portainer-Stacks haben eigene Jobs
+                stack is null && failedUpdates.TryGetValue(StackKey(c), out var failed) ? failed : null, // Portainer-Stacks haben eigene Jobs
+                state.Protections.Of(c));
         }).ToList();
     }
 
@@ -1334,11 +1337,13 @@ public static class HostEndpoints
 
     /// <summary>
     /// Stacks, deren letzter Update-Job gescheitert ist, mit dem Job. Wie bei Portainer zählt nur der jüngste; abgehakte
-    /// (Startseite: "Als gesehen") erinnern niemanden mehr.
+    /// (Startseite: "Als gesehen") erinnern niemanden mehr. Erledigt hat es sich auch, wenn der ganze Stack inzwischen auf dem
+    /// Stand der Registry ist (z. B. von Hand aktualisiert, oder nur ein anderer Stack desselben Jobs ist gescheitert).
     /// </summary>
     private static async Task<Dictionary<(string? Project, string? Name), Guid>> FailedContainerUpdatesAsync(AppDbContext db, Guid hostId,
-        IReadOnlyCollection<ContainerInfo> containers, CancellationToken ct)
+        IReadOnlyCollection<ContainerInfo> containers, ContainerUpdateState state, CancellationToken ct)
     {
+        var settled = containers.GroupBy(StackKey).Where(g => g.Any(Compared) && !g.Any(Open)).Select(g => g.Key).ToHashSet();
         var jobs = await db.Jobs.AsNoTracking()
             .Where(j => j.HostId == hostId && j.Type == JobType.ContainerUpdate && j.Packages != null && j.FinishedAt != null
                         && (j.Status == JobStatus.Succeeded || j.Status == JobStatus.SucceededWithErrors || j.Status == JobStatus.Failed || j.Status == JobStatus.Rejected))
@@ -1353,7 +1358,7 @@ public static class HostEndpoints
             var stacks = job.Packages!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(keys.ContainsKey).Select(n => keys[n]);
             foreach (var key in stacks.Distinct().ToList())
             {
-                if (seen.Add(key) && job.Status is JobStatus.Failed or JobStatus.Rejected && job.AcknowledgedAt is null)
+                if (seen.Add(key) && job.Status is JobStatus.Failed or JobStatus.Rejected && job.AcknowledgedAt is null && !settled.Contains(key))
                 {
                     failed.TryAdd(key, job.Id);
                 }
@@ -1361,6 +1366,10 @@ public static class HostEndpoints
         }
 
         return failed;
+
+        // Nur was sich vergleichen lässt, kann sich erledigt haben; ohne Antwort der Registry bleibt der Hinweis stehen
+        bool Compared(ContainerInfo c) => c.UpdateRecipe is not null ? c.UpdateRecipeCheckedAt is not null : c.LocalDigest is not null && state.Remote(c) is not null;
+        bool Open(ContainerInfo c) => c.UpdateRecipe is not null ? c.UpdateRecipeAvailable is not null : state.HasNewImage(c);
     }
 
     /// <summary>Relevante Lücken im Image eines Containers (KEV oder EPSS ab 5 %), schlimmste zuerst.</summary>

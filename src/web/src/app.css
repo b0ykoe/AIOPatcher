@@ -482,6 +482,18 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
 }
 
+/* Inventar → Stacks: Server-Kacheln; die letzte Reihe streckt sich, so bleibt nie eine Lücke */
+.server-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-sm);
+}
+
+.server-grid > * {
+  flex: 1 1 17rem;
+  min-width: 0;
+}
+
 /* Host-Seite (Überblick): Inhalt links breit, Auslastung und Steckbrief rechts */
 .overview-grid {
   display: grid;

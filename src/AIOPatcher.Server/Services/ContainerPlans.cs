@@ -43,7 +43,7 @@ public static class ContainerPlans
             .ToListAsync(ct);
         var state = await ContainerUpdateState.LoadAsync(db, containers, ct);
         return containers
-            .Where(c => state.HasNewImage(c) && ContainerRules.Cleanup(c) is null)
+            .Where(c => state.HasNewImage(c) && state.Cleanup(c) is null)
             .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
             // Apps mit eigenem Update-Skript (z. B. mailcow) laufen für sich, siehe HostEndpoints.UpdateAllSelection und AppsAsync
             .ToLookup(c => c.HostId, c => new Candidate(c, state.Remote(c)!, ContainerRules.Blocker(c), state.Stack(c)));

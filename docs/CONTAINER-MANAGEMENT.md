@@ -18,8 +18,15 @@ The same guide is in the dashboard under **Getting started → Discover more →
 
 - Volumes are never deleted unless you tick the extra box (with a warning) in the dialog.
 - Leftovers of old stacks (compose file gone, or the service is no longer in it) are listed under **Clean up** at the end
-  of the Containers tab. Stopped ones can be deleted in one go there; the dialog names every container, and running ones
-  are never part of it.
+  of the list, in the Containers tab and under *Inventory → Stacks*.
+- With the checkboxes you pick several stacks and containers of one server and start, stop, update, protect or delete them
+  together. The checkbox of **Stopped** and **Clean up** picks only what is stopped and not protected, **Select** also by age
+  ("Not used for 90 days"). The dialog names every container before anything is deleted.
+- **Protect from deletion** is for what you want to keep although it is rarely running, such as an invoicing app you only
+  start now and then: a stack, a single container or the whole server ("…" menu or the bar at the bottom). Protected items
+  are not listed under **Clean up** and cannot be deleted from the dashboard, nor can the volumes of a protected stack.
+  Updating, starting and stopping still work. Protection is stored on the server by name, so it survives recreating the
+  containers; it needs admin rights, but no permission on the host. It does not stop anybody from deleting on the host itself.
 - "Reclaim space" shows how much can be freed (from `docker system df` in the last container report).
 - Compose editing: the dashboard reads the file from the host, shows a diff before saving, and the agent checks the new
   file with `docker compose config`. Only if that passes does it keep a backup (`<file>.bak-<timestamp>`) and replace

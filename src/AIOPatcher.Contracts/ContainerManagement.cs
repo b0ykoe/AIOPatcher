@@ -163,9 +163,10 @@ public static partial class ContainerOps
 /// <param name="Images">clean: Image-IDs aus dem Scan.</param>
 /// <param name="VolumeNames">clean: Volume-Namen aus dem Scan (Daten weg).</param>
 /// <param name="BuildCache">clean: Build-Cache leeren.</param>
+/// <param name="KeepProjects">clean: geschützte Stacks (setzt der Server); ihre Volumes lässt der Agent stehen, auch wenn sie ausgewählt sind.</param>
 public sealed record ContainerManageRequest(string Op, IReadOnlyList<string>? Containers = null, string? Project = null, bool Volumes = false,
     string? Content = null, string? ExpectedSha256 = null, bool Up = false,
-    IReadOnlyList<string>? Images = null, IReadOnlyList<string>? VolumeNames = null, bool BuildCache = false);
+    IReadOnlyList<string>? Images = null, IReadOnlyList<string>? VolumeNames = null, bool BuildCache = false, IReadOnlyList<string>? KeepProjects = null);
 
 /// <summary>Antwort auf "read": Inhalt der Compose-Datei eines Stacks.</summary>
 public sealed record ComposeFileResult(string Project, string Path, string Content, string Sha256);

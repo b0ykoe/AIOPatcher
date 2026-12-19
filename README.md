@@ -310,9 +310,12 @@ tested against real systems, but against mocked APIs and unit tests):
     updates whole stacks, which also starts their stopped containers; stacks from Git get the latest state of the
     repository. Stacks that contain AIOPatcher or Portainer itself and stacks stopped in Portainer are not counted, the
     reason is next to them.
+  - **Inventory → Stacks** lists the stacks of all servers: pick a server, search, filter (active, stopped, updates, clean up)
+    and expand a stack to see its containers. The Containers tab of a host shows the same list.
   - **Clean up:** containers whose Compose file is gone or whose service is no longer in it are listed separately at the end
-    of the tab. They are not updates. With [container management](docs/CONTAINER-MANAGEMENT.md) allowed on the host, they
-    can be deleted there; volumes only if you tick the box.
+    of the list. They are not updates. With [container management](docs/CONTAINER-MANAGEMENT.md) allowed on the host, they
+    can be deleted there; volumes only if you tick the box. Stacks, containers or whole servers you want to keep can be
+    protected from deletion.
   - **Status:** running, stopped (with exit code), restarting or unhealthy, also for stopped containers. A notification
     (*Container stopped or unhealthy*) is sent when a running container stops or its health check turns unhealthy;
     a clean exit (code 0) without a restart policy (one-off jobs) is not reported.

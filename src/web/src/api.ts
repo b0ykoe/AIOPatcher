@@ -304,6 +304,8 @@ export interface ContainerItem {
   portainer?: ContainerPortainer | null;
   /** der letzte Update-Job seines Stacks ist gescheitert (Job-Id) */
   failedUpdateJob?: string | null;
+  /** vor dem Löschen geschützt, wodurch: ganzer Server, sein Stack oder er selbst; null = nicht */
+  protected?: "host" | "stack" | "container" | null;
 }
 
 export interface ContainerPortainer {
@@ -335,6 +337,14 @@ export interface ContainerManagement {
   composeEdit: boolean | null;
   composeRoot: string | null;
   disk: DockerDiskUsage[] | null;
+  /** vor dem Löschen geschützt, auch Stacks, zu denen es gerade keinen Container gibt */
+  protection?: ContainerProtection | null;
+}
+
+export interface ContainerProtection {
+  host: boolean;
+  stacks: string[];
+  containers: string[];
 }
 
 /** Auftrag an docker.manage (siehe ContainerOps im Server). */

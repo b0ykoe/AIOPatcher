@@ -1,23 +1,50 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Anchor, Badge, Button, Card, Code, Group, Loader, Modal, SegmentedControl, SimpleGrid, Stack, Table, Text, Tooltip } from "@mantine/core";
-import { IconAlertTriangle, IconBox, IconBrandDocker, IconCloudDownload, IconHistory, IconRefresh, IconStack2 } from "@tabler/icons-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Alert, Anchor, Badge, Box, Button, Card, Code, Group, Loader, Modal, Select, Stack, Table, Text, Tooltip } from "@mantine/core";
+import { IconBrandDocker, IconCloudDownload, IconHistory, IconRefresh, IconServer, IconShieldLock, IconStack2 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useCan } from "../App";
 import { api, describeRequester, formatDateTime, formatRelative, isActiveJob, type PortainerServer, type PortainerStack, type StackJob, type StacksOverview } from "../api";
 import { FeatureOffHint } from "../features";
 import { useSiteScope } from "../siteScope";
-import { useUrlValue } from "../urlState";
-import { CardTitle, EmptyState, errorText, JobStatusBadge, notifyError, StatCard } from "../components/ui";
+import { useUrlText, useUrlValue } from "../urlState";
+import { CardTitle, EmptyState, errorText, JobStatusBadge, notifyError } from "../components/ui";
 import { confirmStackUpdate } from "../components/stackUpdate";
-import { ContainerTable, containerStacks } from "../components/ContainerTable";
-import { blockerShort, countUpdates, failedUpdateOf, isRunning } from "../containers";
+import { ContainerTable, countFilters, StackFilterBar, StackSummary } from "../components/ContainerTable";
+import { blockerShort, isRunning, matchesFilter, rowMatches, stackFilters, stackRows, type StackFilter } from "../containers";
 
 const stateColor = { outdated: "blue", current: "teal", unknown: "gray" } as const;
 
+const ALL = "all";
+
+/** Portainer-Stacks in denselben Filtern wie die der Docker-Hosts; aufzuräumen gibt es dort nichts. */
+const portainerMatches = (s: PortainerStack, filter: StackFilter, query: string) =>
+  (filter === "all" || (filter === "outdated" ? s.updateAvailable : filter === "active" ? s.containers.some(isRunning) : filter === "stopped" && !s.containers.some(isRunning)))
+  && (query === "" || [s.name, s.environmentName, ...s.containers.flatMap((c) => [c.name, c.image])].some((x) => x?.toLowerCase().includes(query)));
+
+/** Kachel eines Servers (wie die Umgebungen in Portainer): was dort liegt und was zu tun ist; ein Klick zeigt nur ihn. */
+function ServerTile({ icon, name, detail, selected, onSelect, guarded, children }: {
+  icon: ReactNode; name: string; detail: string; selected: boolean; onSelect: () => void; guarded?: boolean; children?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Card component="button" type="button" padding="sm" aria-pressed={selected} onClick={onSelect}
+      style={{ cursor: "pointer", textAlign: "left", color: "inherit", font: "inherit", borderColor: selected ? "var(--mantine-color-violet-5)" : undefined }}>
+      <Group gap={6} wrap="nowrap">
+        {icon}
+        <Text fw={700} size="sm" truncate>{name}</Text>
+        {guarded && <IconShieldLock size={14} style={{ flexShrink: 0 }} aria-label={t("manager.protectedHost")} />}
+      </Group>
+      <Text size="xs" c="dimmed" mt={2} truncate>{detail}</Text>
+      {children && <Group gap={6} mt="xs" wrap="wrap">{children}</Group>}
+    </Card>
+  );
+}
+
 /**
- * Inventar → Stacks: Stacks der Docker-Hosts mit Agent (wie im Containers-Reiter, je Host) und aus Portainer, jeweils mit
- * Hinweis auf neue Images und "Stack aktualisieren". Leerzustand nur, wenn es weder Docker-Hosts noch Portainer gibt.
+ * Inventar → Stacks, ein Portainer in klein: oben die Server als Kacheln, darunter Suche und Filter, dann je Server eine kompakte
+ * Liste seiner Stacks (dieselbe wie im Containers-Reiter) bzw. die Stacks aus Portainer. Leerzustand nur, wenn es weder
+ * Docker-Hosts noch Portainer gibt.
  */
 export function StacksPage() {
   const { t } = useTranslation();
@@ -26,7 +53,11 @@ export function StacksPage() {
   const [data, setData] = useState<StacksOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [filter, setFilter] = useUrlValue<"outdated" | "all">("show", "all", ["outdated", "all"]);
+  const [filter, setFilter] = useUrlValue<StackFilter>("show", "all", stackFilters);
+  const [server, setServer] = useUrlValue<string>("server", ALL);
+  const [search, setSearch] = useUrlText("q");
+  /** Auswahl der Kästchen: immer nur auf einem Server, jeder Job läuft auf einem */
+  const [selection, setSelection] = useState<{ host: string; keys: ReadonlySet<string> }>({ host: "", keys: new Set() });
   const [log, setLog] = useState<StackJob | null>(null);
 
   const load = useCallback(() => {
@@ -46,21 +77,7 @@ export function StacksPage() {
     return () => clearInterval(timer);
   }, [load, running]);
 
-  // Portainer-Stacks und Stacks der Docker-Hosts (Compose-Projekt bzw. einzelner Container ohne Compose) zusammen
   const hosts = data?.hosts ?? [];
-  const totals = useMemo(() => {
-    const stacks = (data?.servers ?? []).flatMap((s) => s.stacks);
-    // Stacks, die Portainer und der Agent melden, nur einmal zählen
-    const listed = new Set((data?.servers ?? []).map((s) => s.id));
-    const agentStacks = (data?.hosts ?? []).flatMap((h) => containerStacks(h.containers.filter((c) => !c.portainer || !listed.has(c.portainer.integrationId))));
-    return {
-      stacks: stacks.length + agentStacks.length,
-      outdated: stacks.filter((s) => s.updateAvailable).length + agentStacks.filter((s) => countUpdates(s.items) > 0).length,
-      containers: stacks.reduce((n, s) => n + s.containers.length, 0) + agentStacks.reduce((n, s) => n + s.items.length, 0),
-      failed: stacks.filter((s) => s.lastJob?.status === "Failed").length + agentStacks.filter((s) => failedUpdateOf(s.items)).length,
-    };
-  }, [data]);
-
   const refresh = async (server: PortainerServer) => {
     setBusy(server.id);
     try {
@@ -90,35 +107,75 @@ export function StacksPage() {
     );
   }
 
+  // --- Server, Suche, Filter: Zahlen und Listen aus denselben Zeilen ---------------------------------
+  const docker = hosts.map((host) => ({ host, rows: stackRows(host.containers, host.containerManagement?.protection) }));
+  const tiles = docker.length + data.servers.length;
+  // Ein Link auf einen Server, den es nicht mehr gibt, zeigt alle
+  const active = [...hosts, ...data.servers].some((s) => s.id === server) ? server : ALL;
+  const on = (id: string) => active === ALL || active === id;
+  const query = search.trim().toLowerCase();
+  const shownHosts = docker.filter((d) => on(d.host.id));
+  const shownServers = data.servers.filter((s) => on(s.id));
+  const count = Object.fromEntries(stackFilters.map((f) => [f, countFilters(shownHosts.flatMap((d) => d.rows).filter((r) => rowMatches(r, query)))[f]
+    + shownServers.flatMap((s) => s.stacks).filter((s) => portainerMatches(s, f, query)).length])) as Record<StackFilter, number>;
+  const size = (stacks: number, containers: number) => `${t("containers.stackCount", { count: stacks })} · ${t("containers.stackContainers", { count: containers })}`;
+  const live = (rows: ReturnType<typeof stackRows>) => rows.filter((r) => r.group !== "cleanup").length;
+  const choose = (id: string) => {
+    setServer(id);
+    setSelection({ host: "", keys: new Set() });
+  };
+  // Stacks, die Portainer und der Agent melden, in der Summe nur einmal zählen
+  const listed = new Set(data.servers.map((s) => s.id));
+  const own = hosts.flatMap((h) => h.containers.filter((c) => !c.portainer || !listed.has(c.portainer.integrationId)));
+  const ownStacks = docker.reduce((n, d) => n + live(d.rows.filter((r) => !r.items.some((c) => c.portainer && listed.has(c.portainer.integrationId)))), 0);
+  const portainerStacks = data.servers.flatMap((s) => s.stacks);
+  const outdated = portainerStacks.filter((s) => s.updateAvailable).length;
+  const portainerBadge = (n: number) => n > 0 && <Badge size="xs" color="blue">{t("stacks.outdatedCount", { count: n })}</Badge>;
+  const visible = (filter === "all" && query === "") || count[filter] > 0;
+
   return (
     <Stack gap="md">
-      <SimpleGrid cols={{ base: 2, md: 4 }}>
-        <StatCard label={t("stacks.statStacks")} value={totals.stacks} icon={<IconStack2 size={20} />} color="violet" />
-        <StatCard label={t("stacks.statOutdated")} value={totals.outdated} icon={<IconCloudDownload size={20} />} color="blue" />
-        <StatCard label={t("stacks.statContainers")} value={totals.containers} icon={<IconBox size={20} />} color="teal" />
-        <StatCard label={t("stacks.statFailed")} value={totals.failed} icon={<IconAlertTriangle size={20} />} color="red" />
-      </SimpleGrid>
-
-      <Group justify="space-between" gap="xs">
-        <Stack gap={4}>
-          {!data.updatesEnabled && can.operate && <FeatureOffHint feature="AppUpdates" />}
-          {!data.imageChecksEnabled && <FeatureOffHint feature="ContainerChecks" />}
-        </Stack>
-        <SegmentedControl size="xs" value={filter} onChange={(v) => setFilter(v as "outdated" | "all")}
-          data={[{ value: "outdated", label: t("stacks.onlyOutdated") }, { value: "all", label: t("stacks.all", { count: totals.stacks }) }]} />
-      </Group>
-
-      {/* Docker-Hosts mit Agent: dieselben Stack-Karten wie im Containers-Reiter, je Host mit Überschrift und Link */}
-      {hosts.filter((h) => filter === "all" || countUpdates(h.containers) > 0).map((h) => (
-        <ContainerTable key={h.id} containers={h.containers} hostId={h.id} host={{ name: h.name, siteName: h.siteName }} management={h.containerManagement}
-          onlyOutdated={filter === "outdated"} onRechecked={load} />
-      ))}
-      {filter === "outdated" && data.servers.length === 0 && totals.outdated === 0 && (
-        <Card><Text size="sm" c="dimmed">{t("stacks.noneOutdated")}</Text></Card>
+      {tiles > 1 && (
+        <>
+          <Box className="server-grid" visibleFrom="sm">
+            <ServerTile icon={<IconStack2 size={16} style={{ flexShrink: 0 }} />} name={t("stacks.allServers")} selected={active === ALL} onSelect={() => choose(ALL)}
+              detail={size(ownStacks + portainerStacks.length, own.length + portainerStacks.reduce((n, s) => n + s.containers.length, 0))}>
+              <StackSummary size="xs" containers={own} />
+              {portainerBadge(outdated)}
+            </ServerTile>
+            {docker.map(({ host, rows }) => (
+              <ServerTile key={host.id} icon={<IconServer size={16} style={{ flexShrink: 0 }} />} name={host.name} selected={active === host.id} onSelect={() => choose(host.id)}
+                guarded={host.containerManagement?.protection?.host} detail={[host.siteName, size(live(rows), host.containers.length)].filter(Boolean).join(" · ")}>
+                <StackSummary size="xs" containers={host.containers} />
+              </ServerTile>
+            ))}
+            {data.servers.map((s) => (
+              <ServerTile key={s.id} icon={<IconBrandDocker size={16} style={{ flexShrink: 0 }} />} name={s.name} selected={active === s.id} onSelect={() => choose(s.id)}
+                detail={`Portainer · ${size(s.stacks.length, s.stacks.reduce((n, x) => n + x.containers.length, 0))}`}>
+                {s.lastError ? <Badge size="xs" color="red">{t("stacks.envDown")}</Badge>
+                  : portainerBadge(s.stacks.filter((x) => x.updateAvailable).length) || <Badge size="xs" color="teal">{t("stacks.allCurrent")}</Badge>}
+              </ServerTile>
+            ))}
+          </Box>
+          <Select hiddenFrom="sm" aria-label={t("stacks.server")} leftSection={<IconServer size={16} />} allowDeselect={false} value={active} onChange={(v) => v && choose(v)}
+            data={[{ value: ALL, label: t("stacks.allServers") }, ...hosts.map((h) => ({ value: h.id, label: h.name })), ...data.servers.map((s) => ({ value: s.id, label: `${s.name} (Portainer)` }))]} />
+        </>
       )}
 
-      {data.servers.map((server) => {
-        const stacks = server.stacks.filter((s) => filter === "all" || s.updateAvailable);
+      {!data.updatesEnabled && can.operate && <FeatureOffHint feature="AppUpdates" />}
+      {!data.imageChecksEnabled && <FeatureOffHint feature="ContainerChecks" />}
+
+      <StackFilterBar count={count} filter={filter} onFilter={setFilter} query={search} onQuery={setSearch} />
+      {!visible && <Card><Text size="sm" c="dimmed">{t(filter === "outdated" && query === "" ? "stacks.noneOutdated" : "stacks.noMatch")}</Text></Card>}
+
+      {/* Docker-Hosts mit Agent: dieselbe Liste wie im Containers-Reiter, je Server mit Überschrift und Link */}
+      {shownHosts.filter((d) => d.rows.some((r) => matchesFilter(r, filter) && rowMatches(r, query))).map(({ host: h }) => (
+        <ContainerTable key={h.id} containers={h.containers} hostId={h.id} host={{ name: h.name, siteName: h.siteName }} management={h.containerManagement}
+          view={{ filter, query }} selection={selection.host === h.id ? selection.keys : undefined} onSelection={(keys) => setSelection({ host: h.id, keys })} onRechecked={load} />
+      ))}
+
+      {shownServers.filter((s) => (filter === "all" && query === "") || s.stacks.some((x) => portainerMatches(x, filter, query))).map((server) => {
+        const stacks = server.stacks.filter((s) => portainerMatches(s, filter, query));
         const offline = server.environments.filter((e) => e.error || e.status === 2);
         return (
           <Stack key={server.id} gap="md">
@@ -154,7 +211,7 @@ export function StacksPage() {
               )}
 
               {stacks.length === 0 ? (
-                <Text size="sm" c="dimmed" px="md" pb="md">{filter === "outdated" ? t("stacks.noneOutdated") : t("stacks.none")}</Text>
+                <Text size="sm" c="dimmed" px="md" pb="md">{t("stacks.none")}</Text>
               ) : (
                 <Table.ScrollContainer minWidth={960}>
                   <Table>

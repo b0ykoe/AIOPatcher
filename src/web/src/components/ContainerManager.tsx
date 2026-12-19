@@ -2,14 +2,14 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { ActionIcon, Alert, Anchor, Box, Button, Checkbox, Code, Group, Loader, Menu, Modal, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import {
-  IconAlertTriangle, IconDots, IconEraser, IconFileDiff, IconPencil, IconPlayerPlay, IconPlayerStop, IconPlus, IconRefresh, IconRotateClockwise, IconTrash,
+  IconAlertTriangle, IconDots, IconEraser, IconFileDiff, IconPencil, IconPlayerPlay, IconPlayerStop, IconPlus, IconRefresh, IconRotateClockwise, IconShieldLock, IconShieldOff,
+  IconTrash,
 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api, formatRelative, isActiveJob, type CachedCompose, type ComposeFile, type ComposeRead, type ContainerItem, type ContainerManageRequest, type ContainerManagement } from "../api";
 import { useCan } from "../App";
-import { isRunning as running } from "../containers";
+import { isRunning as running, protectedBy, type StackRow } from "../containers";
 import { FeatureOffHint, useFeatures } from "../features";
-import type { ContainerStack } from "./ContainerTable";
 import { errorText, notifyError, notifySuccess } from "./ui";
 import { PruneDialog } from "./PruneDialog";
 
@@ -78,12 +78,22 @@ interface ConfirmState {
 /** Was beim Löschen verschwindet und was bleibt: Nur ein Dienst mit Compose-Datei kommt mit "compose up" zurück. */
 const removeText = (c: ContainerItem) => (c.cleanup ? "manager.removeTextCleanup" : c.compose ? "manager.removeText" : "manager.removeTextSingle");
 
+/** Was geschützt wird: der ganze Server, Stacks oder einzelne Container (Namen). */
+export interface ProtectTarget { host?: boolean; stacks?: string[]; containers?: string[] }
+
+/** Worauf der Schutz dieser Zeilen wirkt: auf den Stack, bei einzelnen Containern auf den Namen. */
+export const protectTarget = (rows: StackRow[]): ProtectTarget => ({
+  stacks: rows.filter((r) => r.scope === "stack").map((r) => r.project!),
+  containers: rows.filter((r) => r.scope === "container").map((r) => r.title),
+});
+
 /**
  * Mini-Docker-Manager im Containers-Reiter (Funktion "Container verwalten", nur Admins, Host muss es in seiner policy.json
  * erlauben): Menüs je Container und Stack, "Platz freigeben", "Neuer Stack", Compose-Editor mit Diff. Jede Aktion läuft als
- * Job mit Live-Log; ohne Freigabe auf dem Host gibt es statt der Knöpfe einen Hinweis mit Anleitung.
+ * Job mit Live-Log; ohne Freigabe auf dem Host gibt es statt der Knöpfe einen Hinweis mit Anleitung. Der Schutz vor dem Löschen
+ * geht auch ohne Freigabe: Was geschützt ist, steht nicht unter "Aufräumen", und der Server lehnt das Löschen ab.
  */
-export function useContainerManager(hostId: string | undefined, management: ContainerManagement | null | undefined) {
+export function useContainerManager(hostId: string | undefined, management: ContainerManagement | null | undefined, onChanged?: () => void) {
   const { t } = useTranslation();
   const can = useCan();
   const { isOn } = useFeatures();
@@ -99,6 +109,18 @@ export function useContainerManager(hostId: string | undefined, management: Cont
   const active = shown && management!.agentSupports && management!.allowed !== false;
   const composeEdit = active && management!.composeEdit !== false;
   const root = management?.composeRoot ?? "/opt/stacks";
+  const protection = management?.protection;
+  const canProtect = !!hostId && can.admin && !!protection;
+
+  const protect = async (target: ProtectTarget, on: boolean) => {
+    try {
+      await api.post(`/api/hosts/${hostId}/containers/protect`, { protect: on, ...target });
+      notifySuccess(t(on ? "manager.protected" : "manager.unprotected"));
+      onChanged?.();
+    } catch (e) {
+      notifyError(e);
+    }
+  };
 
   const run = async (request: ContainerManageRequest) => {
     setBusy(true);
@@ -139,19 +161,33 @@ export function useContainerManager(hostId: string | undefined, management: Cont
     : !isOn("ContainerManagement") ? <FeatureOffHint feature="ContainerManagement" />
     : hint ?? <Text size="xs" c="dimmed">{t("manager.agentOld")}</Text>;
 
-  /** Container löschen: sagt vorher, was verschwindet und was bleibt. Volumes nur mit eigenem Haken. */
-  const remove = (list: ContainerItem[]) =>
-    ask({
+  /** Container löschen: sagt vorher, was verschwindet und was bleibt. Geschütztes bleibt stehen, Volumes nur mit eigenem Haken. */
+  const remove = (all: ContainerItem[]) => {
+    const list = all.filter((c) => !c.protected);
+    const kept = all.filter((c) => c.protected);
+    if (list.length > 0) ask({
       title: list.length === 1 ? t("manager.removeTitle", { name: list[0].name }) : t("manager.removeManyTitle", { count: list.length }),
       text: (
         <>
           {t(removeText(list.find((c) => c.cleanup) ?? list.find((c) => !c.compose) ?? list[0]))}
           {list.length > 1 && <><br /><br /><b>{t("manager.removeList")}</b> {names(list)}</>}
           {list.some(running) && <><br /><br /><b>{t("manager.removeRunning")}</b> {names(list.filter(running))}</>}
+          {kept.length > 0 && <><br /><br /><b>{t("manager.removeKept")}</b> {names(kept)}</>}
         </>
       ),
       label: t("manager.remove"), danger: true, volumes: t("manager.removeVolumes"), request: { op: "remove", containers: list.map((c) => c.name) },
     });
+  };
+
+  /** Schutz setzen bzw. aufheben; was über den Stack oder den Server geschützt ist, wird dort aufgehoben. */
+  const protectItem = (by: "host" | "stack" | "container" | "part" | null, own: "stack" | "container", target: ProtectTarget): ReactNode => !canProtect ? null
+    : by === "host" || (by === "stack" && own === "container") ? (
+      <Menu.Item disabled leftSection={<IconShieldLock size={14} />}>{t(by === "host" ? "manager.protectedByHost" : "manager.protectedByStack")}</Menu.Item>
+    ) : by === own ? (
+      <Menu.Item leftSection={<IconShieldOff size={14} />} onClick={() => void protect(target, false)}>{t("manager.unprotect")}</Menu.Item>
+    ) : (
+      <Menu.Item leftSection={<IconShieldLock size={14} />} onClick={() => void protect(target, true)}>{t("manager.protect")}</Menu.Item>
+    );
 
   const toolbar: ReactNode = active ? (
     <>
@@ -164,30 +200,34 @@ export function useContainerManager(hostId: string | undefined, management: Cont
     </>
   ) : null;
 
-  const containerMenu = (c: ContainerItem): ReactNode => !active ? null : (
+  const containerMenu = (c: ContainerItem): ReactNode => !active && !canProtect ? null : (
     <Menu position="bottom-end" withinPortal>
       <Menu.Target>
         <ActionIcon variant="subtle" color="gray" size="sm" aria-label={t("manager.actions", { name: c.name })}><IconDots size={16} /></ActionIcon>
       </Menu.Target>
       <Menu.Dropdown>
-        {running(c) ? (
+        {active && (running(c) ? (
           <>
             <Menu.Item leftSection={<IconRotateClockwise size={14} />} onClick={() => lifecycle("restart", [c], t("manager.restartTitle", { name: c.name }))}>{t("manager.restart")}</Menu.Item>
             <Menu.Item leftSection={<IconPlayerStop size={14} />} onClick={() => lifecycle("stop", [c], t("manager.stopTitle", { name: c.name }))}>{t("manager.stop")}</Menu.Item>
           </>
         ) : (
           <Menu.Item leftSection={<IconPlayerPlay size={14} />} onClick={() => lifecycle("start", [c], t("manager.startTitle", { name: c.name }))}>{t("manager.start")}</Menu.Item>
+        ))}
+        {active && <Menu.Divider />}
+        {protectItem(c.protected ?? null, "container", { containers: [c.name] })}
+        {active && !c.protected && (
+          <Menu.Item color="red" leftSection={<IconTrash size={14} />} onClick={() => remove([c])}>
+            {t("manager.remove")}
+          </Menu.Item>
         )}
-        <Menu.Divider />
-        <Menu.Item color="red" leftSection={<IconTrash size={14} />} onClick={() => remove([c])}>
-          {t("manager.remove")}
-        </Menu.Item>
       </Menu.Dropdown>
     </Menu>
   );
 
-  const stackMenu = (stack: ContainerStack): ReactNode => {
-    if (!active) return null;
+  const stackMenu = (stack: StackRow): ReactNode => {
+    if (!active && !canProtect) return null;
+    const by = protectedBy(stack, protection);
     const anyRunning = stack.items.some(running);
     const anyStopped = stack.items.some((c) => !running(c));
     const title = stack.title;
@@ -195,17 +235,18 @@ export function useContainerManager(hostId: string | undefined, management: Cont
     return (
       <Menu position="bottom-end" withinPortal>
         <Menu.Target>
-          <ActionIcon variant="light" size="sm" aria-label={t("manager.actions", { name: title })}><IconDots size={14} /></ActionIcon>
+          <ActionIcon variant="subtle" color="gray" size="sm" aria-label={t("manager.actions", { name: title })}><IconDots size={16} /></ActionIcon>
         </Menu.Target>
         <Menu.Dropdown>
-          {anyStopped && <Menu.Item leftSection={<IconPlayerPlay size={14} />} onClick={() => lifecycle("start", stack.items.filter((c) => !running(c)), t("manager.startTitle", { name: title }))}>{t("manager.start")}</Menu.Item>}
-          {anyRunning && <Menu.Item leftSection={<IconRotateClockwise size={14} />} onClick={() => lifecycle("restart", stack.items.filter(running), t("manager.restartTitle", { name: title }))}>{t("manager.restart")}</Menu.Item>}
-          {anyRunning && <Menu.Item leftSection={<IconPlayerStop size={14} />} onClick={() => lifecycle("stop", stack.items.filter(running), t("manager.stopTitle", { name: title }))}>{t("manager.stop")}</Menu.Item>}
-          {stack.project && composeEdit && files && (
+          {active && anyStopped && <Menu.Item leftSection={<IconPlayerPlay size={14} />} onClick={() => lifecycle("start", stack.items.filter((c) => !running(c)), t("manager.startTitle", { name: title }))}>{t("manager.start")}</Menu.Item>}
+          {active && anyRunning && <Menu.Item leftSection={<IconRotateClockwise size={14} />} onClick={() => lifecycle("restart", stack.items.filter(running), t("manager.restartTitle", { name: title }))}>{t("manager.restart")}</Menu.Item>}
+          {active && anyRunning && <Menu.Item leftSection={<IconPlayerStop size={14} />} onClick={() => lifecycle("stop", stack.items.filter(running), t("manager.stopTitle", { name: title }))}>{t("manager.stop")}</Menu.Item>}
+          {stack.scope === "stack" && composeEdit && files && (
             <Menu.Item leftSection={<IconPencil size={14} />} onClick={() => setEditor({ mode: "edit", project: stack.project! })}>{t("manager.edit")}</Menu.Item>
           )}
-          <Menu.Divider />
-          {stack.project && files ? (
+          {active && stack.items.length > 0 && <Menu.Divider />}
+          {protectItem(by, stack.scope, protectTarget([stack]))}
+          {!active || by !== null || stack.items.length === 0 ? null : stack.scope === "stack" && files ? (
             <Menu.Item color="red" leftSection={<IconTrash size={14} />}
               onClick={() => ask({ title: t("manager.downTitle", { name: title }), text: t("manager.downText", { count: stack.items.length }), label: t("manager.down"), danger: true,
                 volumes: t("manager.downVolumes"), request: { op: "down", project: stack.project! } })}>
@@ -247,7 +288,7 @@ export function useContainerManager(hostId: string | undefined, management: Cont
       </Modal>
 
       {/* Platz freigeben: erst scannen, dann nur Ausgewähltes löschen */}
-      {prune && hostId && <PruneDialog hostId={hostId} disk={disk} onClose={() => setPrune(false)} onSubmit={run} busy={busy} />}
+      {prune && hostId && <PruneDialog hostId={hostId} disk={disk} protection={protection} onClose={() => setPrune(false)} onSubmit={run} busy={busy} />}
 
       {editor && hostId && (
         <ComposeEditor hostId={hostId} mode={editor.mode} project={editor.project} root={root} onClose={() => setEditor(null)} onSubmit={run} busy={busy} />
@@ -255,7 +296,21 @@ export function useContainerManager(hostId: string | undefined, management: Cont
     </>
   ) : null;
 
-  return { active, hint, removeHint, remove, toolbar, containerMenu, stackMenu, dialogs };
+  /** Menü des Servers: alles darauf auf einmal schützen */
+  const hostMenu: ReactNode = canProtect ? (
+    <Menu position="bottom-end" withinPortal>
+      <Menu.Target>
+        <ActionIcon variant="light" size="sm" aria-label={t("common.actions")}><IconDots size={14} /></ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Item leftSection={protection!.host ? <IconShieldOff size={14} /> : <IconShieldLock size={14} />} onClick={() => void protect({ host: true }, !protection!.host)}>
+          {t(protection!.host ? "manager.unprotectHost" : "manager.protectHost")}
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  ) : null;
+
+  return { active, canProtect, hint, removeHint, remove, lifecycle, protect, toolbar, hostMenu, containerMenu, stackMenu, dialogs };
 }
 
 /**

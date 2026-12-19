@@ -18,7 +18,15 @@ public static class ContainerManagementEndpoints
     /// <summary>Was der Containers-Reiter für die Verwaltung braucht.</summary>
     /// <param name="Allowed">policy.json allowContainerManagement laut Agent; null = nicht gemeldet (älterer Agent).</param>
     /// <param name="Disk">"docker system df" der letzten Inventur (für "Platz freigeben").</param>
-    public sealed record ManagementDto(bool AgentSupports, bool? Allowed, bool? ComposeEdit, string? ComposeRoot, IReadOnlyList<DockerDiskUsage>? Disk);
+    public sealed record ManagementDto(bool AgentSupports, bool? Allowed, bool? ComposeEdit, string? ComposeRoot, IReadOnlyList<DockerDiskUsage>? Disk,
+        ProtectionDto? Protection = null);
+
+    /// <summary>Was auf dem Host vor dem Löschen geschützt ist (<see cref="ContainerProtections"/>), auch wenn es gerade keinen Container dazu gibt.</summary>
+    public sealed record ProtectionDto(bool Host, IReadOnlyList<string> Stacks, IReadOnlyList<string> Containers);
+
+    /// <param name="Protect">Schutz setzen oder aufheben.</param>
+    /// <param name="Host">Der ganze Server.</param>
+    public sealed record ProtectRequest(bool Protect, bool Host = false, IReadOnlyList<string>? Stacks = null, IReadOnlyList<string>? Containers = null);
 
     /// <param name="Status">Status des Lese- bzw. Scan-Jobs; File/Scan nur einmal, danach auf dem Server gelöscht.</param>
     /// <param name="Waits">Der Job wartet noch, weil auf dem Host vorher andere dran sind.</param>
@@ -32,12 +40,13 @@ public static class ContainerManagementEndpoints
     {
         var admin = app.MapGroup("/api/hosts/{id:guid}/containers").RequireAuthorization(UserAccounts.AdminPolicy);
         admin.MapPost("/manage", ManageAsync);
+        admin.MapPost("/protect", ProtectAsync);
         admin.MapGet("/compose/{jobId:guid}", ComposeAsync);
         admin.MapGet("/result/{jobId:guid}", ComposeAsync);
         admin.MapGet("/compose-cache/{project}", CachedComposeAsync);
     }
 
-    public static ManagementDto Management(ManagedHost host)
+    public static ManagementDto Management(ManagedHost host, ContainerProtections? protections = null)
     {
         var policy = PolicyReport.Parse(host.ReportedPolicy);
         List<DockerDiskUsage>? disk = null;
@@ -53,7 +62,8 @@ public static class ContainerManagementEndpoints
         }
 
         return new ManagementDto(ModuleJson.Supports(host, AgentModules.Docker, ModuleActions.Manage), policy?.AllowContainerManagement, policy?.AllowComposeEdit,
-            policy?.ComposeRoot, disk);
+            policy?.ComposeRoot, disk, protections is null ? null : new ProtectionDto(protections.HostProtected(host.Id),
+                protections.Names(host.Id, ContainerProtections.Stack), protections.Names(host.Id, ContainerProtections.Container)));
     }
 
     /// <summary>Warum der Auftrag für diesen Host nicht geht (Schalter, Agent, gemeldete Policy); null = geht.</summary>
@@ -108,7 +118,7 @@ public static class ContainerManagementEndpoints
         };
     }
 
-    private static async Task<IResult> ManageAsync(Guid id, ContainerManageRequest request, ClaimsPrincipal user, AppDbContext db, AuditLog audit,
+    public static async Task<IResult> ManageAsync(Guid id, ContainerManageRequest request, ClaimsPrincipal user, AppDbContext db, AuditLog audit,
         FeatureFlags features, CancellationToken ct)
     {
         var host = await db.Hosts.FindAsync([id], ct);
@@ -144,7 +154,17 @@ public static class ContainerManagementEndpoints
             return Results.Problem(L.T($"Einen Stack {request.Project} gibt es schon.", $"A stack {request.Project} already exists."), statusCode: StatusCodes.Status409Conflict);
         }
 
-        var clean = request with { Containers = request.Containers?.Distinct().ToList() };
+        var protections = await ContainerProtections.LoadAsync(db, [id], ct);
+        if (protections.Refuses(id, request, known.Select(k => (k.Name, k.ComposeProject))) is { } kept)
+        {
+            return Results.Problem(kept, statusCode: StatusCodes.Status409Conflict);
+        }
+
+        var clean = request with
+        {
+            Containers = request.Containers?.Distinct().ToList(),
+            KeepProjects = request.Op == ContainerOps.Clean && protections.Names(id, ContainerProtections.Stack) is { Count: > 0 } keep ? keep : null,
+        };
         var job = new PatchJob
         {
             HostId = id,
@@ -173,6 +193,92 @@ public static class ContainerManagementEndpoints
         }
 
         return Results.Ok(new { job.Id });
+    }
+
+    /// <summary>
+    /// Schutz vor dem Löschen setzen oder aufheben. Braucht weder den Schalter noch die Freigabe auf dem Host: Er nimmt Dinge auch
+    /// aus "Aufräumen" heraus, und wer das Löschen später erlaubt, hat dann schon vorgesorgt.
+    /// </summary>
+    public static async Task<IResult> ProtectAsync(Guid id, ProtectRequest request, ClaimsPrincipal user, AppDbContext db, AuditLog audit, CancellationToken ct)
+    {
+        var host = await db.Hosts.FindAsync([id], ct);
+        if (host is null || host.IsRevoked)
+        {
+            return Results.NotFound();
+        }
+
+        var stacks = (request.Stacks ?? []).Distinct().ToList();
+        var containers = (request.Containers ?? []).Distinct().ToList();
+        if ((!request.Host && stacks.Count == 0 && containers.Count == 0) || stacks.Count > ContainerProtections.MaxNames || containers.Count > ContainerProtections.MaxNames)
+        {
+            return Results.Problem(L.T($"1 bis {ContainerProtections.MaxNames} Stacks oder Container angeben.", $"Give 1 to {ContainerProtections.MaxNames} stacks or containers."),
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var known = await db.Containers.Where(c => c.HostId == id).Select(c => new { c.Name, c.ComposeProject }).ToListAsync(ct);
+        var unknown = !request.Protect ? null // aufheben geht auch, wenn der Stack schon weg ist
+            : stacks.FirstOrDefault(s => known.All(k => k.ComposeProject != s)) ?? containers.FirstOrDefault(c => known.All(k => k.Name != c));
+        if (unknown is not null)
+        {
+            return Results.Problem(L.T($"{unknown} ist auf diesem Host nicht bekannt.", $"{unknown} is not known on this host."), statusCode: StatusCodes.Status404NotFound);
+        }
+
+        var wanted = stacks.Select(s => (Scope: ContainerProtections.Stack, Name: s)).Concat(containers.Select(c => (Scope: ContainerProtections.Container, Name: c))).ToList();
+        if (request.Host)
+        {
+            wanted.Add((ContainerProtections.Host, ""));
+        }
+
+        var existing = await db.ContainerProtections.Where(p => p.HostId == id).ToListAsync(ct);
+        var changed = wanted.Where(w => existing.Any(e => e.Scope == w.Scope && e.Name == w.Name) != request.Protect).ToList();
+        if (changed.Count == 0)
+        {
+            return Results.NoContent();
+        }
+
+        if (request.Protect)
+        {
+            db.ContainerProtections.AddRange(changed.Select(w => new ContainerProtection
+            {
+                HostId = id, Scope = w.Scope, Name = w.Name, CreatedBy = user.Identity?.Name ?? "admin", CreatedAt = DateTime.UtcNow,
+            }));
+        }
+        else
+        {
+            db.ContainerProtections.RemoveRange(existing.Where(e => changed.Contains((e.Scope, e.Name))));
+        }
+
+        audit.Add(request.Protect ? "container.protect" : "container.unprotect",
+            $"{host.Name}: {AgentEndpoints.Truncate(string.Join(", ", changed.Select(w => w.Scope == ContainerProtections.Host ? "whole server" : $"{w.Scope} {w.Name}")), 2000)}",
+            siteId: host.SiteId, hostId: host.Id);
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
+    }
+
+    /// <summary>
+    /// Der Schutz kam, als der Löschauftrag schon wartete: Er geht dann nicht mehr an den Agent. null = darf laufen.
+    /// </summary>
+    public static async Task<string?> RefusedByProtectionAsync(AppDbContext db, PatchJob job, CancellationToken ct)
+    {
+        if (job.Type != JobType.ContainerManage || string.IsNullOrEmpty(job.Payload))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (JsonSerializer.Deserialize(job.Payload, PullJsonContext.Default.ContainerManageRequest) is not { } request)
+            {
+                return null;
+            }
+
+            var known = await db.Containers.Where(c => c.HostId == job.HostId).Select(c => new { c.Name, c.ComposeProject }).ToListAsync(ct);
+            return (await ContainerProtections.LoadAsync(db, [job.HostId], ct)).Refuses(job.HostId, request, known.Select(k => (k.Name, k.ComposeProject)));
+        }
+        catch (JsonException)
+        {
+            return null; // der Agent lehnt einen kaputten Auftrag selbst ab
+        }
     }
 
     /// <summary>Derselbe Auftrag desselben Bedieners, der auf dem Host noch offen ist; null = keiner.</summary>

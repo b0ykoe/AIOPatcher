@@ -184,7 +184,8 @@ public static partial class DockerManager
         var volumes = new List<string>();
         foreach (var name in (request.VolumeNames ?? []).Distinct())
         {
-            if (scan.Volumes.Any(v => v.Name == name))
+            // Volume eines geschützten Stacks: bleibt, auch wenn der Stack gerade ganz weg ist und es ungenutzt aussieht
+            if (scan.Volumes.Any(v => v.Name == name && (v.Project is null || request.KeepProjects?.Contains(v.Project) != true)))
             {
                 volumes.Add(name);
             }
@@ -204,7 +205,7 @@ public static partial class DockerManager
         var (refs, images, volumes, skipped) = PlanClean(scan, request);
         foreach (var item in skipped)
         {
-            log($"[agent] {item}: no longer unused (or gone), skipped.");
+            log($"[agent] {item}: in use again, gone or protected, skipped.");
         }
 
         var failed = new List<string>();
@@ -234,7 +235,7 @@ public static partial class DockerManager
 
         await LogDiskUsageAsync(log, ct);
         var summary = $"Deleted {images} images, {volumes.Count} volumes{(request.BuildCache ? ", build cache" : "")}" +
-                      (skipped.Count > 0 ? $"; skipped {skipped.Count} that are in use again" : "") + ".";
+                      (skipped.Count > 0 ? $"; skipped {skipped.Count} (in use again, gone or protected)" : "") + ".";
         return failed.Count == 0
             ? new TaskOutcome(JobOutcome.Succeeded, summary)
             : new TaskOutcome(JobOutcome.Failed, $"{summary} Docker refused some {string.Join(" and ", failed)} (see log).");

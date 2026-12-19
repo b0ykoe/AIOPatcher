@@ -479,6 +479,41 @@ namespace AIOPatcher.Server.Data.Migrations
                     b.ToTable("Containers");
                 });
 
+            modelBuilder.Entity("AIOPatcher.Server.Data.ContainerProtection", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("HostId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HostId", "Scope", "Name")
+                        .IsUnique();
+
+                    b.ToTable("ContainerProtections");
+                });
+
             modelBuilder.Entity("AIOPatcher.Server.Data.CveInfo", b =>
                 {
                     b.Property<string>("Id")
@@ -3294,6 +3329,17 @@ namespace AIOPatcher.Server.Data.Migrations
                 {
                     b.HasOne("AIOPatcher.Server.Data.ManagedHost", "Host")
                         .WithMany("Containers")
+                        .HasForeignKey("HostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Host");
+                });
+
+            modelBuilder.Entity("AIOPatcher.Server.Data.ContainerProtection", b =>
+                {
+                    b.HasOne("AIOPatcher.Server.Data.ManagedHost", "Host")
+                        .WithMany()
                         .HasForeignKey("HostId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();

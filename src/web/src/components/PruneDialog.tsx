@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Alert, Badge, Box, Button, Checkbox, Collapse, Group, Loader, Modal, ScrollArea, Stack, Table, Text, Tooltip, UnstyledButton } from "@mantine/core";
-import { IconAlertTriangle, IconChevronDown, IconChevronRight } from "@tabler/icons-react";
+import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconShieldLock } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { api, formatRelative, isActiveJob, type ComposeRead, type ContainerManageRequest, type DockerDiskUsage, type PruneScan } from "../api";
+import { api, formatRelative, isActiveJob, type ComposeRead, type ContainerManageRequest, type ContainerProtection, type DockerDiskUsage, type PruneScan, type UnusedVolume } from "../api";
 import { formatBytes } from "./ContainerManager";
 import { errorText } from "./ui";
 
@@ -51,8 +51,8 @@ function Section({ title, detail, checked, indeterminate, onToggleAll, open, onO
  * zeigt jede Position mit Größe und Alter bzw. Compose-Projekt und löscht nur die ausgewählten. Der Agent prüft beim
  * Löschen noch einmal und überspringt, was inzwischen wieder genutzt wird. Volumes sind ab Werk nicht ausgewählt.
  */
-export function PruneDialog({ hostId, disk, onClose, onSubmit, busy }: {
-  hostId: string; disk: DockerDiskUsage[]; onClose: () => void; onSubmit: (request: ContainerManageRequest) => Promise<void>; busy: boolean;
+export function PruneDialog({ hostId, disk, protection, onClose, onSubmit, busy }: {
+  hostId: string; disk: DockerDiskUsage[]; protection?: ContainerProtection | null; onClose: () => void; onSubmit: (request: ContainerManageRequest) => Promise<void>; busy: boolean;
 }) {
   const { t } = useTranslation();
   const [scan, setScan] = useState<PruneScan | null>(null);
@@ -101,6 +101,9 @@ export function PruneDialog({ hostId, disk, onClose, onSubmit, busy }: {
   }, [hostId, t]);
 
   const total = useMemo(() => (scan ? selectedSize(scan, images, volumes, cache) : 0), [scan, images, volumes, cache]);
+  // Volumes geschützter Stacks sehen ungenutzt aus, sobald der Stack ganz weg ist; der Server lehnt sie ebenso ab
+  const keeps = (v: UnusedVolume) => !!protection && (protection.host || protection.stacks.some((s) => v.project === s || v.name.startsWith(`${s}_`)));
+  const deletable = scan?.volumes.filter((v) => !keeps(v)) ?? [];
   const nothing = images.size === 0 && volumes.size === 0 && !cache;
 
   const toggle = (set: Set<string>, setter: (s: Set<string>) => void, key: string) => {
@@ -174,8 +177,8 @@ export function PruneDialog({ hostId, disk, onClose, onSubmit, busy }: {
               detail={volumes.size === 0 ? t("manager.volumesNoneSelected") : t("manager.sectionSelected", {
                 count: volumes.size, size: scan.volumeSizesKnown ? formatBytes(scan.volumes.filter((v) => volumes.has(v.name)).reduce((n, v) => n + (v.size ?? 0), 0)) : "?",
               })}
-              checked={scan.volumes.length > 0 && volumes.size === scan.volumes.length} indeterminate={volumes.size > 0 && volumes.size < scan.volumes.length}
-              onToggleAll={() => setVolumes(volumes.size === scan.volumes.length ? new Set() : new Set(scan.volumes.map((v) => v.name)))}
+              checked={deletable.length > 0 && volumes.size === deletable.length} indeterminate={volumes.size > 0 && volumes.size < deletable.length}
+              onToggleAll={() => setVolumes(volumes.size === deletable.length ? new Set() : new Set(deletable.map((v) => v.name)))}
               open={open === "volumes"} onOpen={() => setOpen(open === "volumes" ? null : "volumes")}>
               <Alert color="red" radius={0} p="xs" icon={<IconAlertTriangle size={16} />}><Text size="xs">{t("manager.volumesListWarning")}</Text></Alert>
               {scan.volumes.length === 0 ? <Text size="sm" c="dimmed" p="sm">{t("manager.noneVolumes")}</Text> : (
@@ -184,10 +187,12 @@ export function PruneDialog({ hostId, disk, onClose, onSubmit, busy }: {
                     <Table.Tbody>
                       {scan.volumes.map((v) => (
                         <Table.Tr key={v.name}>
-                          <Table.Td w={36}><Checkbox color="red" checked={volumes.has(v.name)} onChange={() => toggle(volumes, setVolumes, v.name)} aria-label={v.name} /></Table.Td>
+                          <Table.Td w={36}><Checkbox color="red" disabled={keeps(v)} checked={volumes.has(v.name)} onChange={() => toggle(volumes, setVolumes, v.name)} aria-label={v.name} /></Table.Td>
                           <Table.Td><Text size="xs" ff="monospace" style={{ overflowWrap: "anywhere" }}>{v.name}</Text></Table.Td>
                           <Table.Td>
-                            {v.project
+                            {keeps(v)
+                              ? <Badge size="sm" color="gray" leftSection={<IconShieldLock size={10} />}>{t("manager.protectedBadge")}</Badge>
+                              : v.project
                               ? <Tooltip label={t("manager.volumeProjectHint", { project: v.project })} multiline w={260}><Badge size="sm" color="orange">{t("manager.volumeProject", { project: v.project })}</Badge></Tooltip>
                               : <Text size="xs" c="dimmed">{t("manager.volumeNoProject")}</Text>}
                           </Table.Td>

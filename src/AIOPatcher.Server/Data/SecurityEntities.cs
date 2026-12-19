@@ -301,6 +301,25 @@ public sealed class ImageVulnerability
 }
 
 /// <summary>
+/// Vor dem Löschen geschützt (siehe <see cref="AIOPatcher.Server.Services.ContainerProtections"/>): ganzer Server, ein Stack oder ein
+/// einzelner Container. Nur Namen, kein Bezug auf <see cref="ContainerInfo"/>: Die Liste des Agents wird bei jeder Meldung ersetzt.
+/// </summary>
+public sealed class ContainerProtection
+{
+    public long Id { get; set; }
+    public Guid HostId { get; set; }
+    public ManagedHost? Host { get; set; }
+
+    /// <summary>"host", "stack" oder "container".</summary>
+    public required string Scope { get; set; }
+
+    /// <summary>Compose-Projekt bzw. Container; leer beim ganzen Server.</summary>
+    public required string Name { get; set; }
+    public required string CreatedBy { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
 /// Vorrat für den Compose-Editor (Mini-Docker-Manager): Inhalt einer Compose-Datei, verschlüsselt per Data Protection (kann
 /// Passwörter enthalten). Der Agent meldet je Datei einen Hash; den Inhalt holt der Server nur bei neuem Hash. Gelöscht, wenn
 /// der Host es nicht mehr erlaubt, der Funktionsschalter aus ist oder der Host entfernt wird.
