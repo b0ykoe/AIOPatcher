@@ -8,6 +8,8 @@ Written for users, not as a list of commits.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-19
+
 ### Added
 
 - **OPNsense updates on the overview:** a firewall with a firmware update now shows up under what needs you, with the installed
@@ -34,8 +36,8 @@ Written for users, not as a list of commits.
 - **Security and Containers agree:** containers of Portainer stacks now show a newer image on the security page and in the
   CVE search too, with the same reason if it cannot be installed. **Update containers** there also redeploys the affected
   Portainer stacks.
-- The figure **Without update** and the filter **No update** on the security page no longer include vulnerabilities for which a newer container image
-  is available.
+- **Security page:** the figure **Without update** and the filter **No update** no longer include vulnerabilities for which a newer
+  container image is available.
 
 ### Fixed
 
